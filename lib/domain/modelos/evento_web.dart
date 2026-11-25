@@ -55,8 +55,12 @@ class EventoWeb {
   // Vínculos al catálogo
   final String? libroId;
   final String? libroTitulo;
-  final String? autorId;
-  final String? autorNombre;
+  final List<String> autoresIds;
+  final List<String> autoresNombres;
+
+  // Getters de compatibilidad (primer autor)
+  String? get autorId => autoresIds.isNotEmpty ? autoresIds.first : null;
+  String? get autorNombre => autoresNombres.isNotEmpty ? autoresNombres.join(', ') : null;
 
   const EventoWeb({
     required this.id,
@@ -75,38 +79,52 @@ class EventoWeb {
     this.ciudad,
     this.libroId,
     this.libroTitulo,
-    this.autorId,
-    this.autorNombre,
+    this.autoresIds = const [],
+    this.autoresNombres = const [],
   });
 
   bool get esFuturo => fecha.isAfter(DateTime.now());
 
-  factory EventoWeb.fromMap(Map<String, dynamic> m) => EventoWeb(
-    id:              _str(m['id'])        ?? '',
-    titulo:          _str(m['titulo'])    ?? '',
-    descripcion:     _str(m['descripcion']) ?? '',
-    fecha:           _parseTs(m['fecha']),
-    lugar:           _str(m['lugar'])     ?? '',
-    imagenUrl:       _str(m['imagen_url']),
-    tipo:            TipoEventoExt.fromId(_str(m['tipo'])),
-    precio:          _str(m['precio']),
-    urlInscripcion:  _str(m['url_inscripcion']),
-    activo:          m['activo'] as bool? ?? (m['publicado'] as bool? ?? true),
-    eliminado:       m['eliminado'] as bool? ?? false,
-    subtitulo:       _str(m['subtitulo']),
-    hora:            _str(m['hora']),
-    ciudad:          _str(m['ciudad']),
-    libroId:         _str(m['libro_id']),
-    libroTitulo:     _str(m['libro_titulo']),
-    autorId:         _str(m['autor_id']),
-    autorNombre:     _str(m['autor_nombre']),
-  );
+  factory EventoWeb.fromMap(Map<String, dynamic> m) {
+    // Leer autores: nuevo formato (arrays) con fallback al campo único antiguo
+    final ids = _listStr(m['autores_ids'])
+        ?? (_str(m['autor_id']) != null ? [_str(m['autor_id'])!] : const <String>[]);
+    final nombres = _listStr(m['autores_nombres'])
+        ?? (_str(m['autor_nombre']) != null ? [_str(m['autor_nombre'])!] : const <String>[]);
+    return EventoWeb(
+      id:              _str(m['id'])        ?? '',
+      titulo:          _str(m['titulo'])    ?? '',
+      descripcion:     _str(m['descripcion']) ?? '',
+      fecha:           _parseTs(m['fecha']),
+      lugar:           _str(m['lugar'])     ?? '',
+      imagenUrl:       _str(m['imagen_url']),
+      tipo:            TipoEventoExt.fromId(_str(m['tipo'])),
+      precio:          _str(m['precio']),
+      urlInscripcion:  _str(m['url_inscripcion']),
+      activo:          m['activo'] as bool? ?? (m['publicado'] as bool? ?? true),
+      eliminado:       m['eliminado'] as bool? ?? false,
+      subtitulo:       _str(m['subtitulo']),
+      hora:            _str(m['hora']),
+      ciudad:          _str(m['ciudad']),
+      libroId:         _str(m['libro_id']),
+      libroTitulo:     _str(m['libro_titulo']),
+      autoresIds:      ids,
+      autoresNombres:  nombres,
+    );
+  }
 
   // Convierte cualquier valor a String de forma segura (int, double, String…)
   static String? _str(dynamic v) {
     if (v == null) return null;
     if (v is String) return v.isEmpty ? null : v;
     return v.toString();
+  }
+
+  static List<String>? _listStr(dynamic v) {
+    if (v == null) return null;
+    if (v is! List) return null;
+    final result = v.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+    return result.isEmpty ? null : result;
   }
 
   Map<String, dynamic> toMap() => {
@@ -126,14 +144,18 @@ class EventoWeb {
     if (ciudad != null && ciudad!.isNotEmpty)        'ciudad': ciudad,
     if (libroId != null) 'libro_id': libroId,
     if (libroTitulo != null) 'libro_titulo': libroTitulo,
-    if (autorId != null) 'autor_id': autorId,
-    if (autorNombre != null) 'autor_nombre': autorNombre,
+    if (autoresIds.isNotEmpty) 'autores_ids': autoresIds,
+    if (autoresNombres.isNotEmpty) 'autores_nombres': autoresNombres,
+    // Compat web: primer autor en campos singulares
+    if (autoresIds.isNotEmpty) 'autor_id': autoresIds.first,
+    if (autoresNombres.isNotEmpty) 'autor_nombre': autoresNombres.first,
   };
 
   EventoWeb copyWith({
     String? titulo, String? descripcion, DateTime? fecha, String? lugar,
     String? imagenUrl, TipoEvento? tipo, String? precio, String? urlInscripcion,
-    bool? activo, String? libroId, String? libroTitulo, String? autorId, String? autorNombre,
+    bool? activo, String? libroId, String? libroTitulo,
+    List<String>? autoresIds, List<String>? autoresNombres,
   }) => EventoWeb(
     id: id, titulo: titulo ?? this.titulo, descripcion: descripcion ?? this.descripcion,
     fecha: fecha ?? this.fecha, lugar: lugar ?? this.lugar,
@@ -143,7 +165,8 @@ class EventoWeb {
     subtitulo: subtitulo ?? this.subtitulo, hora: hora ?? this.hora,
     ciudad: ciudad ?? this.ciudad,
     libroId: libroId ?? this.libroId, libroTitulo: libroTitulo ?? this.libroTitulo,
-    autorId: autorId ?? this.autorId, autorNombre: autorNombre ?? this.autorNombre,
+    autoresIds: autoresIds ?? this.autoresIds,
+    autoresNombres: autoresNombres ?? this.autoresNombres,
   );
 
   static DateTime _parseTs(dynamic v) {

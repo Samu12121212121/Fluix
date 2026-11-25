@@ -15,6 +15,7 @@ class Cliente extends Equatable {
   final String? nif;
   final String? direccion;
   final String? localidad;
+  final String? codigoPostal;
   final double totalGastado;
   final DateTime? ultimaVisita;
   final int numeroReservas;
@@ -41,6 +42,7 @@ class Cliente extends Equatable {
     this.nif,
     this.direccion,
     this.localidad,
+    this.codigoPostal,
     this.totalGastado = 0.0,
     this.ultimaVisita,
     this.numeroReservas = 0,
@@ -70,6 +72,7 @@ class Cliente extends Equatable {
       nif: datos['nif'],
       direccion: datos['direccion'],
       localidad: datos['localidad'],
+      codigoPostal: datos['codigo_postal'],
       totalGastado: (datos['total_gastado'] ?? 0.0).toDouble(),
       numeroReservas: datos['numero_reservas'] ?? 0,
       ultimaVisita: datos['ultima_visita'] != null
@@ -103,6 +106,7 @@ class Cliente extends Equatable {
       'nif': nif,
       'direccion': direccion,
       'localidad': localidad,
+      'codigo_postal': codigoPostal,
       'total_gastado': totalGastado,
       'ultima_visita': ultimaVisita?.toIso8601String(),
       'numero_reservas': numeroReservas,
@@ -139,6 +143,7 @@ class Cliente extends Equatable {
     String? nif,
     String? direccion,
     String? localidad,
+    String? codigoPostal,
     double? totalGastado,
     DateTime? ultimaVisita,
     int? numeroReservas,
@@ -162,6 +167,7 @@ class Cliente extends Equatable {
       nif: nif ?? this.nif,
       direccion: direccion ?? this.direccion,
       localidad: localidad ?? this.localidad,
+      codigoPostal: codigoPostal ?? this.codigoPostal,
       totalGastado: totalGastado ?? this.totalGastado,
       ultimaVisita: ultimaVisita ?? this.ultimaVisita,
       numeroReservas: numeroReservas ?? this.numeroReservas,
@@ -189,6 +195,7 @@ class Cliente extends Equatable {
         nif,
         direccion,
         localidad,
+        codigoPostal,
         totalGastado,
         ultimaVisita,
         numeroReservas,

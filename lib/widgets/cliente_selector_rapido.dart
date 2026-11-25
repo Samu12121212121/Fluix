@@ -8,12 +8,20 @@ class ClienteSeleccionado {
   final String nombre;
   final String? telefono;
   final String? correo;
+  final String? nif;
+  final String? direccion;
+  final String? localidad;
+  final String? codigoPostal;
 
   const ClienteSeleccionado({
     required this.id,
     required this.nombre,
     this.telefono,
     this.correo,
+    this.nif,
+    this.direccion,
+    this.localidad,
+    this.codigoPostal,
   });
 }
 
@@ -346,11 +354,16 @@ class _ClienteSelectorRapidoState extends State<ClienteSelectorRapido> {
                             trailing: const Icon(Icons.check_circle_outline,
                                 size: 18, color: Color(0xFF00796B)),
                             onTap: () {
+                              final d = doc.data() as Map<String, dynamic>;
                               final sel = ClienteSeleccionado(
                                 id: doc.id,
                                 nombre: nombre,
                                 telefono: telefono.isEmpty ? null : telefono,
                                 correo: correo.isEmpty ? null : correo,
+                                nif: d['nif'] as String?,
+                                direccion: d['direccion'] as String?,
+                                localidad: d['localidad'] as String?,
+                                codigoPostal: d['codigo_postal'] as String?,
                               );
                               _ctrl.text = sel.nombre;
                               setState(() => _mostrarLista = false);

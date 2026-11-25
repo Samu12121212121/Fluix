@@ -236,8 +236,18 @@ class _FormularioFacturaScreenState extends State<FormularioFacturaScreen> {
       onSeleccionado: (c) {
         setState(() {
           _ctrlNombre.text = c.nombre;
-          if (c.telefono != null && _ctrlTelefono.text.isEmpty) _ctrlTelefono.text = c.telefono!;
-          if (c.correo != null && _ctrlCorreo.text.isEmpty) _ctrlCorreo.text = c.correo!;
+          if ((c.telefono ?? '').isNotEmpty && _ctrlTelefono.text.isEmpty) _ctrlTelefono.text = c.telefono!;
+          if ((c.correo ?? '').isNotEmpty && _ctrlCorreo.text.isEmpty) _ctrlCorreo.text = c.correo!;
+          // Auto-rellenar datos fiscales si el cliente tiene NIF
+          if ((c.nif ?? '').isNotEmpty) {
+            _tipoCliente = TipoClienteFactura.empresaAutonomo;
+            _mostrarDatosFiscales = true;
+            if (_ctrlNif.text.isEmpty) _ctrlNif.text = c.nif!;
+            if (_ctrlRazonSocial.text.isEmpty) _ctrlRazonSocial.text = c.nombre;
+            if (_ctrlDireccion.text.isEmpty && (c.direccion ?? '').isNotEmpty) _ctrlDireccion.text = c.direccion!;
+            if (_ctrlCiudad.text.isEmpty && (c.localidad ?? '').isNotEmpty) _ctrlCiudad.text = c.localidad!;
+            if (_ctrlCodigoPostal.text.isEmpty && (c.codigoPostal ?? '').isNotEmpty) _ctrlCodigoPostal.text = c.codigoPostal!;
+          }
         });
       },
     ),

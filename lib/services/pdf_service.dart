@@ -189,7 +189,9 @@ class PdfService {
           'telefono': pdfCfg.telefono ?? '',
           'correo':   pdfCfg.email ?? '',
           'web':      pdfCfg.web ?? '',
-          'iban':     pdfCfg.iban ?? '',
+          'iban':          pdfCfg.iban ?? '',
+          'iban_titular':  pdfCfg.ibanTitular ?? '',
+          'iban_banco':    pdfCfg.ibanBanco ?? '',
           'logo_url': pdfCfg.logoUrl ?? '',
         };
       }
@@ -240,7 +242,9 @@ class PdfService {
         'telefono': (data['telefono'] ?? perfil['telefono'] ?? cfg['telefono'] ?? '').toString(),
         'correo':   (data['correo'] ?? data['email'] ?? data['email_contacto'] ?? perfil['correo'] ?? cfg['correo'] ?? '').toString(),
         'web':      (data['web'] ?? data['url'] ?? '').toString(),
-        'iban':     (data['iban_empresa'] ?? cfg['iban'] ?? pagos['transferencia_iban'] ?? '').toString(),
+        'iban':         (data['iban_empresa'] ?? cfg['iban'] ?? pagos['transferencia_iban'] ?? '').toString(),
+        'iban_titular': (cfg['iban_titular'] ?? '').toString(),
+        'iban_banco':   (cfg['iban_banco'] ?? '').toString(),
         'logo_url': (data['logo_url'] ?? perfil['logo_url'] ?? '').toString(),
       };
     } catch (e) {
@@ -284,6 +288,8 @@ class PdfService {
     String? telefonoEmpresa,
     String? correoEmpresa,
     String? ibanEmpresa,
+    String? ibanTitularEmpresa,
+    String? ibanBancoEmpresa,
     Uint8List? logoBytes,
     Uint8List? qrVerifactuBytes,
     bool esVerifactu = false,
@@ -862,15 +868,18 @@ class PdfService {
                     'Método: ${_lblPago(factura.metodoPago)}',
                     style: pw.TextStyle(fontSize: 10),
                   ),
-                  if (factura.metodoPago == MetodoPagoFactura.transferencia &&
-                      ibanEmpresa != null &&
-                      ibanEmpresa.isNotEmpty) ...[
+                  if (ibanEmpresa != null && ibanEmpresa.isNotEmpty) ...[
                     pw.SizedBox(height: 4),
                     pw.Text(
                       'IBAN: $ibanEmpresa',
-                      style: pw.TextStyle(
-                          fontSize: 10, fontWeight: pw.FontWeight.bold),
+                      style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
                     ),
+                    if (ibanTitularEmpresa != null && ibanTitularEmpresa.isNotEmpty)
+                      pw.Text('Titular: $ibanTitularEmpresa',
+                          style: pw.TextStyle(fontSize: 9)),
+                    if (ibanBancoEmpresa != null && ibanBancoEmpresa.isNotEmpty)
+                      pw.Text('Banco: $ibanBancoEmpresa',
+                          style: pw.TextStyle(fontSize: 9)),
                   ],
                 ],
               ),
@@ -1103,6 +1112,8 @@ class PdfService {
       telefonoEmpresa: telefonoEmpresa?.isNotEmpty == true ? telefonoEmpresa : null,
       correoEmpresa: correoEmpresa?.isNotEmpty == true ? correoEmpresa : null,
       ibanEmpresa: ibanEmpresa?.isNotEmpty == true ? ibanEmpresa : null,
+      ibanTitularEmpresa: empresa['iban_titular']?.isNotEmpty == true ? empresa['iban_titular'] : null,
+      ibanBancoEmpresa: empresa['iban_banco']?.isNotEmpty == true ? empresa['iban_banco'] : null,
       logoBytes: logoBytes,
       qrVerifactuBytes: qrBytes,
       esVerifactu: esVerifactu,
@@ -1136,7 +1147,9 @@ class PdfService {
     final dirEmpresa    = empresa['direccion']?.isNotEmpty == true ? empresa['direccion'] : null;
     final telEmpresa    = empresa['telefono']?.isNotEmpty == true ? empresa['telefono'] : null;
     final correoEmpresa = empresa['correo']?.isNotEmpty == true ? empresa['correo'] : null;
-    final ibanEmpresa   = empresa['iban']?.isNotEmpty == true ? empresa['iban'] : null;
+    final ibanEmpresa        = empresa['iban']?.isNotEmpty == true ? empresa['iban'] : null;
+    final ibanTitularEmpresa = empresa['iban_titular']?.isNotEmpty == true ? empresa['iban_titular'] : null;
+    final ibanBancoEmpresa   = empresa['iban_banco']?.isNotEmpty == true ? empresa['iban_banco'] : null;
 
     switch (tpl.estiloLayout) {
       // 'linea' → Minimalista, Púrpura: acento de línea + header blanco
@@ -1219,6 +1232,8 @@ class PdfService {
           telefonoEmpresa: telEmpresa,
           correoEmpresa: correoEmpresa,
           ibanEmpresa: ibanEmpresa,
+          ibanTitularEmpresa: ibanTitularEmpresa,
+          ibanBancoEmpresa: ibanBancoEmpresa,
           logoBytes: logoBytes,
           qrVerifactuBytes: qrBytes,
           esVerifactu: esVerifactu,
@@ -4332,7 +4347,7 @@ class PdfService {
           pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
             pw.Text('Pago: ${_lblPago(factura.metodoPago)}',
                 style: pw.TextStyle(fontSize: 8, color: colGris)),
-            if (ibanEmpresa?.isNotEmpty == true && factura.metodoPago == MetodoPagoFactura.transferencia)
+            if (ibanEmpresa?.isNotEmpty == true)
               pw.Text('IBAN: $ibanEmpresa', style: pw.TextStyle(fontSize: 8, color: colTxt, fontWeight: pw.FontWeight.bold)),
           ]),
         ],
@@ -4539,11 +4554,12 @@ class PdfService {
               ),
             ]),
             // Forma de pago
-            if (factura.metodoPago != null) ...[
+            if (factura.metodoPago != null || ibanEmpresa?.isNotEmpty == true) ...[
               pw.SizedBox(height: 14),
-              pw.Text('Forma de pago: ${_lblPago(factura.metodoPago)}',
-                  style: pw.TextStyle(fontSize: 9, color: colGris)),
-              if (ibanEmpresa?.isNotEmpty == true && factura.metodoPago == MetodoPagoFactura.transferencia)
+              if (factura.metodoPago != null)
+                pw.Text('Forma de pago: ${_lblPago(factura.metodoPago)}',
+                    style: pw.TextStyle(fontSize: 9, color: colGris)),
+              if (ibanEmpresa?.isNotEmpty == true)
                 pw.Text('IBAN: $ibanEmpresa', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: colTxt)),
             ],
             // Notas

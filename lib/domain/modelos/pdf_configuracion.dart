@@ -107,13 +107,13 @@ class ConfigTipoDocPdf {
   static const presupuesto = ConfigTipoDocPdf(
     titulo: 'Presupuesto', etiquetaCliente: 'Cliente', diasVencimiento: 30,
     pieLegal: 'Documento sin validez fiscal. No constituye factura a efectos del R.D. 1619/2012.',
-    mostrarPago: false, mostrarColumnaIva: true, mostrarImportes: true,
+    mostrarPago: true, mostrarColumnaIva: true, mostrarImportes: true,
     mostrarFirma: false, mostrarVerifactu: false, tipoIvaDefecto: 21.0,
   );
   static const proforma = ConfigTipoDocPdf(
     titulo: 'Proforma', etiquetaCliente: 'Cliente', diasVencimiento: 30,
     pieLegal: 'Factura proforma. No constituye factura a efectos del R.D. 1619/2012.',
-    mostrarPago: false, mostrarColumnaIva: true, mostrarImportes: true,
+    mostrarPago: true, mostrarColumnaIva: true, mostrarImportes: true,
     mostrarFirma: false, mostrarVerifactu: false, tipoIvaDefecto: 21.0,
   );
   static const albaran = ConfigTipoDocPdf(

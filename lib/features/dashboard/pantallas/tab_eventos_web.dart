@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/app_config_provider.dart';
@@ -1035,12 +1036,23 @@ class _PantallaEditorEventoState extends State<_PantallaEditorEvento> {
   // Vínculos al catálogo
   String? _libroId;
   String? _libroTitulo;
-  String? _autorId;
-  String? _autorNombre;
+  List<String> _autoresIds    = [];
+  List<String> _autoresNombres = [];
+  // Cache de autores disponibles (cargados desde Firestore)
+  List<Map<String, dynamic>> _autoresDisponibles = [];
+  StreamSubscription<List<Map<String, dynamic>>>? _autoresSub;
 
   @override
   void initState() {
     super.initState();
+    _autoresSub = widget.svc.obtenerAutores(widget.empresaId).listen((lista) {
+      final seen = <String>{};
+      final uniq = lista.where((a) {
+        final id = a['id']?.toString() ?? '';
+        return id.isNotEmpty && seen.add(id);
+      }).toList();
+      if (mounted) setState(() => _autoresDisponibles = uniq);
+    });
     if (widget.evento != null) {
       final e = widget.evento!;
       _tituloCtrl.text    = e.titulo;
@@ -1055,15 +1067,16 @@ class _PantallaEditorEventoState extends State<_PantallaEditorEvento> {
       _fecha     = e.fecha;
       _imagenUrl = e.imagenUrl;
       _activo    = e.activo;
-      _libroId   = e.libroId;
-      _libroTitulo = e.libroTitulo;
-      _autorId   = e.autorId;
-      _autorNombre = e.autorNombre;
+      _libroId       = e.libroId;
+      _libroTitulo   = e.libroTitulo;
+      _autoresIds    = List.from(e.autoresIds);
+      _autoresNombres = List.from(e.autoresNombres);
     }
   }
 
   @override
   void dispose() {
+    _autoresSub?.cancel();
     _tituloCtrl.dispose(); _subtituloCtrl.dispose(); _descCtrl.dispose();
     _lugarCtrl.dispose();  _ciudadCtrl.dispose();    _horaCtrl.dispose();
     _precioCtrl.dispose(); _urlCtrl.dispose();
@@ -1266,45 +1279,79 @@ class _PantallaEditorEventoState extends State<_PantallaEditorEvento> {
               },
             ),
             const Divider(height: 1),
-            // Selector de autor con buscador
-            StreamBuilder<List<Map<String, dynamic>>>(
-              stream: widget.svc.obtenerAutores(widget.empresaId),
-              builder: (_, snap) {
-                final autores = snap.data ?? [];
-                final autoresIds = <String>{};
-                final autoresUniq = autores.where((a) {
-                  final id = a['id']?.toString() ?? '';
-                  return id.isNotEmpty && autoresIds.add(id);
-                }).toList();
-                return _fieldRow('Autor', GestureDetector(
-                  onTap: () => _abrirSelectorBuscable(
-                    context: context,
-                    titulo: 'Seleccionar autor',
-                    items: autoresUniq,
-                    getId: (i) => i['id']?.toString() ?? '',
-                    getNombre: (i) => i['nombre']?.toString() ?? '',
-                    valorActual: _autorId,
-                    color: color,
-                    onSeleccionar: (id, nombre) => setState(() {
-                      _autorId = id;
-                      _autorNombre = nombre;
-                    }),
+            // UI de selección multi-autor
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const SizedBox(
+                  width: 80,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text('Autores', style: TextStyle(
+                        fontSize: 12, color: Colors.grey,
+                        fontWeight: FontWeight.w500)),
                   ),
-                  child: Row(children: [
-                    Expanded(child: Text(
-                      _autorNombre ?? 'Sin autor vinculado',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: _autorNombre != null ? const Color(0xFF0F172A) : Colors.grey,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                ),
+                Expanded(child: Wrap(
+                  spacing: 6, runSpacing: 4,
+                  children: [
+                    ..._autoresNombres.asMap().entries.map((entry) => Chip(
+                      label: Text(entry.value,
+                          style: const TextStyle(fontSize: 11)),
+                      deleteIcon: const Icon(Icons.close_rounded, size: 14),
+                      onDeleted: () => setState(() {
+                        _autoresIds.removeAt(entry.key);
+                        _autoresNombres.removeAt(entry.key);
+                      }),
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: color.withValues(alpha: 0.08),
+                      side: BorderSide(color: color.withValues(alpha: 0.25)),
+                      labelStyle: TextStyle(color: color),
+                      deleteIconColor: color.withValues(alpha: 0.6),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
                     )),
-                    Icon(Icons.search_rounded, size: 16, color: color.withValues(alpha: 0.5)),
-                  ]),
-                ));
-              },
+                    GestureDetector(
+                      onTap: () => _abrirSelectorBuscable(
+                        context: context,
+                        titulo: 'Añadir autor',
+                        items: _autoresDisponibles,
+                        getId: (i) => i['id']?.toString() ?? '',
+                        getNombre: (i) => i['nombre']?.toString() ?? '',
+                        valorActual: null,
+                        color: color,
+                        onSeleccionar: (id, nombre) {
+                          if (id != null && !_autoresIds.contains(id)) {
+                            setState(() {
+                              _autoresIds.add(id);
+                              _autoresNombres.add(nombre ?? '');
+                            });
+                          }
+                        },
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                              color: color.withValues(alpha: 0.4)),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.add_rounded, size: 14, color: color),
+                          const SizedBox(width: 4),
+                          Text('Añadir',
+                              style: TextStyle(
+                                  fontSize: 11, color: color,
+                                  fontWeight: FontWeight.w500)),
+                        ]),
+                      ),
+                    ),
+                  ],
+                )),
+              ]),
             ),
-            if (_libroTitulo != null || _autorNombre != null) ...[
+            if (_libroTitulo != null || _autoresNombres.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -1318,7 +1365,7 @@ class _PantallaEditorEventoState extends State<_PantallaEditorEvento> {
                   Expanded(child: Text(
                     [
                       if (_libroTitulo != null) _libroTitulo!,
-                      if (_autorNombre != null) _autorNombre!,
+                      if (_autoresNombres.isNotEmpty) _autoresNombres.join(', '),
                     ].join(' · '),
                     style: TextStyle(fontSize: 11.5, color: color,
                         fontWeight: FontWeight.w600),
@@ -1578,8 +1625,8 @@ class _PantallaEditorEventoState extends State<_PantallaEditorEvento> {
       activo:         _activo,
       libroId:        _libroId,
       libroTitulo:    _libroTitulo,
-      autorId:        _autorId,
-      autorNombre:    _autorNombre,
+      autoresIds:     _autoresIds,
+      autoresNombres: _autoresNombres,
     );
     try {
       await widget.svc.guardarEvento(widget.empresaId, evento);
