@@ -266,9 +266,11 @@ lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 > **Modelo comercial actual (decisión de negocio, nov. 2026):** ya **no hay precios fijos**.
 > Cada empresa paga según un **presupuesto a medida**. El acceso depende de que la empresa haya
 > pagado, y eso lo marca **la plataforma a mano** desde **Gestión de cuentas**, igual que los
-> **módulos por empresa** (`suscripcion/actual.modulos_override`). Los packs y precios de esta
-> sección son el **modelo antiguo**, que sigue en el código hasta completar la fase 2
-> (sección 19).
+> **módulos por empresa** (`suscripcion/actual.modulos_override`, única fuente). Desde la fase 2 el
+> panel ya no usa packs ni precios fijos (`estado`, `fecha_fin` = pagado hasta, `precio_acordado`,
+> `periodicidad`, subcolección `pagos`; sección 19). Los packs y precios de esta sección son el
+> **modelo antiguo**, que solo sigue en el código (`planes_config.dart`, `planesConfigV2.ts`, reglas
+> con `packs_activos` para cuentas antiguas).
 
 Definición en **dos sitios** que deben coincidir:
 `lib/core/config/planes_config.dart` (Flutter) y `functions/src/planesConfigV2.ts` (backend).
@@ -602,8 +604,10 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
 * **`perfil`** (7 / 10.241): datos de empresa, **certificado digital** (`gestion_certificado_screen`),
   **pantalla de pagos**, **auditoría de accesos**, **integraciones y API keys**
   (`integraciones_apis_popup`), **gestionar cuentas** (plataforma: crear cuenta con plan,
-  cambiar plan, estadísticas — CFs `crearCuentaConPlan`, `listarCuentasClientes`,
-  `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`), borrado de datos.
+  presupuesto a medida, registrar pagos y «pagado hasta», suspender/reactivar, módulos por empresa,
+  asociar clientes registrados, cobros pendientes y estadísticas — CFs `crearCuentaConPlan`,
+  `listarCuentasClientes`, `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`,
+  `buscarClientePorCorreo`, `asociarClienteAEmpresa`), borrado de datos.
 * **`suscripcion`**: `PantallaSuscripcionVencida`, `PantallaUpgradeModulo`.
 * **`soporte`**: formulario de soporte (CF `onNuevoContactoSoporte`), exportación Excel.
 
@@ -793,10 +797,11 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
 | `scheduledAlertaPreciosAntiguos` | 15/01 09:00 | Aviso de precios antiguos |
 | `fanNumero1Job` | día 1, 00:30 | Trofeo «fan n.º 1» |
 
-### 10.2 Callables (45)
+### 10.2 Callables (47)
 
-* **Cuentas y planes:** `crearCuentaConPlan`, `actualizarPlanEmpresa`, `actualizarPlanEmpresaV2`,
-  `actualizarModulosSegunPlan`, `migracionPlanesV2`, `listarCuentasClientes`,
+* **Cuentas y planes:** `crearCuentaConPlan`, `buscarClientePorCorreo`, `asociarClienteAEmpresa`,
+  `migracionPlanesV2`, y **retiradas en la fase 2** (devuelven error): `actualizarPlanEmpresa`,
+  `actualizarPlanEmpresaV2`, `actualizarModulosSegunPlan`; `listarCuentasClientes`,
   `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`, `asignarAdminPlataforma`,
   `inicializarEmpresa`, `crearEmpleadoConCredenciales`, `sendResetPasswordEmail`.
 * **Fiscal/VeriFactu:** `processInvoice`, `calculateFiscalModel`, `firmarXMLVerifactu`,
@@ -1163,30 +1168,64 @@ Rama `claude/acceso-empresas-fase1`.
 - [ ] Comprobar tras desplegar: una reserva de prueba en la web de Juanita y entrar en la app con
       una cuenta de Nazarí.
 
-### Fase 2 — Cobro a medida y asociación de clientes desde Gestión de cuentas
+### Fase 2 — Cobro a medida y asociación de clientes desde Gestión de cuentas ✅ terminada
 
-- [ ] **Modelo de suscripción a medida** en `empresas/{id}/suscripcion/actual`:
+Rama `claude/cobro-a-medida-fase2` (parte de la rama de la fase 1; fusionar primero ese PR).
+
+- [x] **Modelo de suscripción a medida** en `empresas/{id}/suscripcion/actual`:
       `estado` (`PENDIENTE` | `ACTIVA` | `SUSPENDIDA` | `VENCIDA`), `fecha_fin` (= **pagado hasta**),
-      `precio_acordado`, `periodicidad`, `notas_presupuesto`; `modulos_override` como **única**
-      fuente de módulos.
-- [ ] **Registrar pago y extender** (fecha, importe, método, concepto) → subcolección
-      `empresas/{id}/pagos` (historial) y actualizar `fecha_fin`/`estado`.
-- [ ] **Suspender / reactivar** una empresa a mano; mostrar «pagado hasta» y estado en la tarjeta.
-- [ ] Decidir y aplicar el estado inicial de una empresa nueva (`PENDIENTE` hasta el primer pago, o
-      `ACTIVA` con su `fecha_fin`).
-- [ ] **Asociar un cliente ya registrado a una empresa:** buscar por correo un perfil
-      `clienteFinal` y asociarlo con rol (`admin` / `staff`) mediante una Cloud Function solo para la
-      plataforma (pone `empresa_id`, `rol`, añade a `empresa_ids`). Hoy el panel solo crea cuentas
-      nuevas con contraseña y `vincularPropietarioAEmpresaExistente` funciona por correo y no tiene
-      pantalla.
-- [ ] Retirar el modelo de packs y precios fijos del panel: `actualizarPlanEmpresaV2` fuerza
-      `ACTIVA`, recalcula con precios fijos y **pisa** `configuracion/modulos` (`merge: false`).
-- [ ] Unificar los módulos en `modulos_override` (hoy hay tres sitios: `modulos_override`, que
-      gana, `configuracion/modulos` y `empresas.modulos_activos`).
-- [ ] Avisos: reutilizar `verificarSuscripciones` (avisos 7/3/1 días y 7 días de gracia) y avisar
-      también a la plataforma de las empresas que vencen.
-- [ ] Mostrar en el módulo Propietario los cobros pendientes y próximos vencimientos.
-- [ ] Actualizar este documento (secciones 5, 7.18 y 19).
+      `precio_acordado`, `periodicidad` (`mensual` | `trimestral` | `semestral` | `anual` | `puntual`),
+      `notas_presupuesto`; `modulos_override` como **única** fuente de módulos.
+      Lógica en `lib/services/cobro_medida_service.dart`; diálogos en
+      `lib/features/perfil/widgets/dialogos_cobro.dart`.
+- [x] **Registrar pago y extender** (fecha, importe, método, concepto) → subcolección
+      `empresas/{id}/pagos` (historial) y actualiza `fecha_fin`/`estado` (extiende desde la fecha
+      actual si no ha vencido, o desde hoy). Reglas: `pagos` solo la escribe la plataforma; la lee
+      también el admin/propietario de la empresa. Botones «Registrar pago» y «Pagos» en la tarjeta.
+- [x] **Suspender / reactivar** a mano (`SUSPENDIDA`; un pago no la levanta, hay que reactivar);
+      la tarjeta muestra «Pagado hasta» y el estado (`PENDIENTE`, `ACTIVA`, `SUSPENDIDA`, `VENCIDA`).
+- [x] **Estado inicial:** una empresa nueva nace **`PENDIENTE`** (sin `fecha_fin`) hasta el primer
+      pago. En la fase 2 `PENDIENTE` **no bloquea** el acceso (el bloqueo real es la fase 3).
+      Aplicado en el alta del panel (`gestionar_cuentas_screen.dart`) y en `crearCuentaConPlan`.
+      `webhookPagoWeb` sigue creando cuentas con el modelo antiguo (deuda pendiente).
+- [x] **Asociar un cliente ya registrado a una empresa:** botón «Asociar cliente» → CFs
+      `buscarClientePorCorreo` y `asociarClienteAEmpresa` (`functions/src/cobroMedida.ts`, solo
+      plataforma). Solo asocia perfiles `clienteFinal` sin empresa; pone `empresa_id`, `rol`
+      (`admin` | `staff`) y añade la empresa a `empresa_ids`.
+- [x] **Retirado el modelo de packs y precios fijos del panel:** fuera el formulario de upgrade, los
+      badges de packs y la «adopción de packs». Las CFs `actualizarPlanEmpresaV2`,
+      `actualizarPlanEmpresa` y `actualizarModulosSegunPlan` (pisaban `configuracion/modulos` y
+      forzaban `ACTIVA`) ahora devuelven `failed-precondition`. `planes_config.dart`, `PACKS`/`ADDONS`
+      y `migracionPlanesV2` siguen en el código, sin uso desde el panel.
+- [x] **Módulos unificados:** el panel solo lee/escribe `modulos_override`. `configuracion/modulos`
+      es la preferencia de cada empresa (qué módulos de los permitidos muestra) y
+      `empresas.modulos_activos` una copia solo para el selector del TPV. Una cuenta antigua sin
+      `modulos_override` ve en el selector lo que le daban sus packs y, al guardar, pasa a override.
+- [x] **Avisos:** `verificarSuscripciones` ignora `PENDIENTE`/`SUSPENDIDA`, mantiene los avisos
+      7/3/1 días y 7 de gracia a la empresa y manda **a la plataforma un resumen diario** (push +
+      notificación) con las que vencen o vencieron.
+- [x] **Cobros pendientes y vencimientos** en la pestaña Estadísticas (módulo Propietario): sin
+      primer pago, vencidas y las que vencen en 30 días, con presupuesto. El MRR se calcula con
+      `precio_acordado` mensualizado según la periodicidad.
+- [x] Actualizado este documento (secciones 5, 7.18, 10.2 y 19).
+- [x] Pruebas: reglas de `pagos` y `suscripcion` en el emulador de Firestore (8/8: la plataforma
+      crea pagos y suscripción `PENDIENTE`; admin/staff no crean ni editan pagos; el admin lee pagos y
+      suscripción y no la escribe; el staff no lee pagos). Test de Dart del cálculo de fechas en
+      `test/cobro_medida_service_test.dart` (escrito, **no ejecutado**).
+
+⚠️ **Sin verificar:** esta rama se escribió sin Flutter instalado, así que `flutter analyze`,
+`flutter test` y la compilación de las pantallas **no se han ejecutado**; tampoco las CFs nuevas en
+el emulador (`tsc` solo falla por el paquete `resend`, que ya faltaba). Hacerlo antes de fusionar.
+
+**Despliegue de la fase 2 (lo hace el propietario):**
+
+- [ ] Fusionar el PR de la fase 1 y después el de la fase 2.
+- [ ] `flutter analyze` y `flutter test` con Flutter 3.41.x; probar en la app: fijar presupuesto,
+      registrar pago, suspender/reactivar, asociar cliente.
+- [ ] Desplegar las CFs: `firebase deploy --only functions:buscarClientePorCorreo,functions:asociarClienteAEmpresa,functions:verificarSuscripciones,functions:crearCuentaConPlan,functions:actualizarPlanEmpresaV2,functions:actualizarPlanEmpresa,functions:actualizarModulosSegunPlan`
+- [ ] **Antes de publicar la app:** `firebase deploy --only firestore:rules` (nueva regla `pagos`).
+- [ ] Cuentas que ya pagan (Nazarí, Juanita Taberna, Acentuarte…): registrar su presupuesto y su
+      «pagado hasta» (si no, el panel las muestra sin presupuesto y sin MRR).
 
 ### Fase 3 — Bloqueo real en el servidor
 

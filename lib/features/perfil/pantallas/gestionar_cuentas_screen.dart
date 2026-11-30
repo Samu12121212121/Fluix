@@ -7,6 +7,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:intl/intl.dart';
 import 'package:planeag_flutter/core/config/planes_config.dart';
+import 'package:planeag_flutter/features/perfil/widgets/dialogos_cobro.dart';
+import 'package:planeag_flutter/services/cobro_medida_service.dart';
 import 'package:planeag_flutter/services/contenido_web_service.dart';
 import 'package:planeag_flutter/core/utils/permisos_service.dart';
 import 'package:planeag_flutter/core/widgets/fluix_app_bar.dart';
@@ -26,21 +28,21 @@ class _CuentaCliente {
   final String estado;
   final DateTime? fechaFin;
   final bool activa;
-  // ── Campos V2 ──
-  final List<String> packsActivos;
-  final List<String> addonsActivos;
-  final int empleadosNomina;
-  final double precioTotal;
-  /// Precio mensual pactado manualmente (sobreescribe precioTotal en los cálculos).
-  final double? precioManual;
+  // ── Presupuesto a medida (suscripcion/actual) ──
+  /// Importe acordado por periodo (`precio_acordado`).
+  final double? precioAcordado;
+  /// mensual | trimestral | semestral | anual | puntual.
+  final String periodicidad;
+  final String notasPresupuesto;
 
   /// true si el cliente verá el onboarding en su próximo inicio de sesión
   /// (`empresas/{id}.onboarding_completado != true`).
   final bool onboardingPendiente;
 
-  /// Precio efectivo para cálculos: usa el manual si está fijado, si no el calculado.
-  double get precioEfectivo => (precioManual != null && precioManual! > 0) ? precioManual! : precioTotal;
-  bool get tienePrecioManual => precioManual != null && precioManual! > 0;
+  /// Importe equivalente por mes del presupuesto acordado (para MRR y rankings).
+  double get precioEfectivo => CobroMedidaService.precioMensual(precioAcordado, periodicidad);
+  bool get tienePresupuesto => precioAcordado != null && precioAcordado! > 0;
+  bool get suspendida => estado == CobroMedidaService.estadoSuspendida;
 
   const _CuentaCliente({
     required this.empresaId,
@@ -52,11 +54,9 @@ class _CuentaCliente {
     required this.estado,
     required this.fechaFin,
     required this.activa,
-    this.packsActivos = const [],
-    this.addonsActivos = const [],
-    this.empleadosNomina = 0,
-    this.precioTotal = 0,
-    this.precioManual,
+    this.precioAcordado,
+    this.periodicidad = 'anual',
+    this.notasPresupuesto = '',
     this.onboardingPendiente = false,
   });
 
@@ -73,11 +73,9 @@ class _CuentaCliente {
           ? DateTime.tryParse(m['fechaFin'].toString())
           : null,
       activa: m['activa'] as bool? ?? false,
-      packsActivos: _parseStringList(m['packsActivos']),
-      addonsActivos: _parseStringList(m['addonsActivos']),
-      empleadosNomina: (m['empleadosNomina'] as num?)?.toInt() ?? 0,
-      precioTotal: (m['precioTotal'] as num?)?.toDouble() ?? 0,
-      precioManual: (m['precioManual'] as num?)?.toDouble(),
+      precioAcordado: (m['precioAcordado'] as num?)?.toDouble(),
+      periodicidad: m['periodicidad'] as String? ?? 'anual',
+      notasPresupuesto: m['notasPresupuesto'] as String? ?? '',
       onboardingPendiente: m['onboardingPendiente'] as bool? ?? false,
     );
   }
@@ -168,10 +166,9 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
       String planNombre = 'Plan Gratuito';
       String estado = 'activa';
       bool activa = true;
-      List<String> packsActivos = [];
-      List<String> addonsActivos = [];
-      double precioTotal = 0;
-      double? precioManual;
+      double? precioAcordado;
+      String periodicidad = 'anual';
+      String notasPresupuesto = '';
 
       if (suscripcionDoc.exists) {
         final subData = suscripcionDoc.data()!;
@@ -181,18 +178,14 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
         activa = estado.toUpperCase() == 'ACTIVA';
         final fechaFinTs = subData['fecha_fin'] as Timestamp?;
         fechaFin = fechaFinTs?.toDate();
-        packsActivos = (subData['packs_activos'] as List?)?.cast<String>() ?? [];
-        addonsActivos = (subData['addons_activos'] as List?)?.cast<String>() ?? [];
-        precioTotal = (subData['precio_total'] as num?)?.toDouble() ?? 0;
-        precioManual = (subData['precio_manual'] as num?)?.toDouble();
-      }
-
-      int empleadosNomina = 0;
-      if (addonsActivos.contains('addon_nominas') || addonsActivos.contains('nominas')) {
-        final empSnap = await FirebaseFirestore.instance
-            .collection('empresas').doc(empresaId)
-            .collection('empleados').get();
-        empleadosNomina = empSnap.docs.length;
+        // `precio_manual` era el precio mensual del modelo antiguo.
+        precioAcordado = (subData['precio_acordado'] as num?)?.toDouble() ??
+            (subData['precio_manual'] as num?)?.toDouble();
+        periodicidad = subData['periodicidad'] as String? ??
+            (subData['precio_acordado'] == null && subData['precio_manual'] != null
+                ? 'mensual'
+                : 'anual');
+        notasPresupuesto = subData['notas_presupuesto'] as String? ?? '';
       }
 
       return _CuentaCliente(
@@ -205,11 +198,9 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
         estado: estado,
         fechaFin: fechaFin,
         activa: activa,
-        packsActivos: packsActivos,
-        addonsActivos: addonsActivos,
-        empleadosNomina: empleadosNomina,
-        precioTotal: precioTotal,
-        precioManual: precioManual,
+        precioAcordado: precioAcordado,
+        periodicidad: periodicidad,
+        notasPresupuesto: notasPresupuesto,
         onboardingPendiente: empresaData['onboarding_completado'] != true,
       );
     } catch (e) {
@@ -370,37 +361,27 @@ class _TarjetaCuenta extends StatelessWidget {
 
   const _TarjetaCuenta({required this.cuenta});
 
-  Color get _colorPlan {
-    if (cuenta.packsActivos.isNotEmpty || cuenta.addonsActivos.isNotEmpty) {
-      return const Color(0xFF7B1FA2);
-    }
-    return const Color(0xFF1976D2);
-  }
+  Color get _colorPlan => const Color(0xFF1976D2);
 
   String get _planLabel {
-    final partes = <String>['Base'];
-    for (final p in cuenta.packsActivos) {
-      final pack = PlanesConfig.todosPacks.where((pk) => pk.id == p).firstOrNull;
-      if (pack != null) partes.add(pack.nombre.replaceAll('Pack ', ''));
-    }
-    for (final a in cuenta.addonsActivos) {
-      final addon = PlanesConfig.todosAddons.where((ad) => ad.id == a).firstOrNull;
-      if (addon != null) partes.add(addon.nombre);
-    }
-    return partes.join(' + ');
+    if (!cuenta.tienePresupuesto) return 'Sin presupuesto';
+    final f = NumberFormat('#,##0.##', 'es');
+    return '${f.format(cuenta.precioAcordado)} € · ${cuenta.periodicidad}';
   }
 
   Color get _colorEstado {
     switch (cuenta.estado) {
       case 'ACTIVA': return Colors.green;
       case 'VENCIDA': return Colors.red;
+      case 'SUSPENDIDA': return Colors.deepOrange;
+      case 'PENDIENTE': return Colors.amber[800]!;
       case 'POR_VENCER': return Colors.orange;
       default: return Colors.grey;
     }
   }
 
   String get _diasRestantes {
-    if (cuenta.fechaFin == null) return '—';
+    if (cuenta.fechaFin == null) return 'Sin pagos';
     final diff = cuenta.fechaFin!.difference(DateTime.now()).inDays;
     if (diff < 0) return 'Vencida';
     if (diff == 0) return 'Vence hoy';
@@ -526,30 +507,103 @@ class _TarjetaCuenta extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            // Botón precio mensual manual
+            // Presupuesto a medida y cobro
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: () => _editarPrecio(context),
+                onPressed: () => _editarPresupuesto(context),
                 icon: Icon(
-                  cuenta.tienePrecioManual ? Icons.euro_rounded : Icons.euro_outlined,
+                  cuenta.tienePresupuesto ? Icons.euro_rounded : Icons.euro_outlined,
                   size: 16,
-                  color: cuenta.tienePrecioManual ? const Color(0xFF2E7D32) : const Color(0xFF455A64),
+                  color: cuenta.tienePresupuesto ? const Color(0xFF2E7D32) : const Color(0xFF455A64),
                 ),
-                label: Text(
-                  cuenta.tienePrecioManual
-                      ? 'Precio: ${cuenta.precioManual!.toStringAsFixed(0)} €/mes'
-                      : 'Fijar precio mensual',
-                ),
+                label: Text(cuenta.tienePresupuesto
+                    ? 'Presupuesto: $_planLabel'
+                    : 'Fijar presupuesto'),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: cuenta.tienePrecioManual ? const Color(0xFF2E7D32) : const Color(0xFF455A64),
-                  side: BorderSide(color: cuenta.tienePrecioManual ? const Color(0xFF2E7D32) : const Color(0xFF455A64)),
+                  foregroundColor: cuenta.tienePresupuesto ? const Color(0xFF2E7D32) : const Color(0xFF455A64),
+                  side: BorderSide(color: cuenta.tienePresupuesto ? const Color(0xFF2E7D32) : const Color(0xFF455A64)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
             ),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () => mostrarDialogRegistrarPago(
+                    context,
+                    empresaId: cuenta.empresaId,
+                    nombre: cuenta.nombre,
+                    periodicidad: cuenta.periodicidad,
+                    precioAcordado: cuenta.precioAcordado,
+                    fechaFinActual: cuenta.fechaFin,
+                  ),
+                  icon: const Icon(Icons.payments_outlined, size: 16),
+                  label: const Text('Registrar pago'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => mostrarHistorialPagos(
+                    context,
+                    empresaId: cuenta.empresaId,
+                    nombre: cuenta.nombre,
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                  label: const Text('Pagos'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => mostrarDialogSuspension(
+                    context,
+                    empresaId: cuenta.empresaId,
+                    nombre: cuenta.nombre,
+                    suspendida: cuenta.suspendida,
+                  ),
+                  icon: Icon(cuenta.suspendida ? Icons.play_circle_outline : Icons.pause_circle_outline, size: 16),
+                  label: Text(cuenta.suspendida ? 'Reactivar' : 'Suspender'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: cuenta.suspendida ? const Color(0xFF2E7D32) : Colors.deepOrange,
+                    side: BorderSide(color: cuenta.suspendida ? const Color(0xFF2E7D32) : Colors.deepOrange),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => mostrarDialogAsociarCliente(
+                    context,
+                    empresaId: cuenta.empresaId,
+                    nombre: cuenta.nombre,
+                  ),
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 16),
+                  label: const Text('Asociar cliente'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ]),
             const SizedBox(height: 6),
             // Botón selector de módulos
             SizedBox(
@@ -641,7 +695,7 @@ class _TarjetaCuenta extends StatelessWidget {
                 const SizedBox(width: 8),
                 _chip(
                   Icons.calendar_today,
-                  cuenta.fechaFin != null ? fmt.format(cuenta.fechaFin!) : '—',
+                  cuenta.fechaFin != null ? 'Pagado hasta ${fmt.format(cuenta.fechaFin!)}' : 'Sin pagos',
                   Colors.grey[600]!,
                 ),
                 const Spacer(),
@@ -683,67 +737,17 @@ class _TarjetaCuenta extends StatelessWidget {
     );
   }
 
-  void _editarPrecio(BuildContext context) {
-    final ctrl = TextEditingController(
-      text: cuenta.tienePrecioManual ? cuenta.precioManual!.toStringAsFixed(2) : '',
-    );
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Precio mensual — ${cuenta.nombre}',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(
-            'Precio calculado por packs: ${cuenta.precioTotal.toStringAsFixed(0)} €/mes\n'
-            'Deja vacío para usar el calculado automáticamente.',
-            style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: ctrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Precio real (€/mes)',
-              suffixText: '€',
-              border: OutlineInputBorder(),
-            ),
-            autofocus: true,
-          ),
-        ]),
-        actions: [
-          if (cuenta.tienePrecioManual)
-            TextButton(
-              onPressed: () async {
-                await FirebaseFirestore.instance
-                    .collection('empresas').doc(cuenta.empresaId)
-                    .collection('suscripcion').doc('actual')
-                    .update({'precio_manual': FieldValue.delete()});
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-              child: const Text('Quitar manual', style: TextStyle(color: Colors.red)),
-            ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () async {
-              final val = double.tryParse(ctrl.text.replaceAll(',', '.'));
-              if (val != null && val > 0) {
-                await FirebaseFirestore.instance
-                    .collection('empresas').doc(cuenta.empresaId)
-                    .collection('suscripcion').doc('actual')
-                    .update({'precio_manual': val});
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
+  Future<void> _editarPresupuesto(BuildContext context) {
+    return mostrarDialogPresupuesto(
+      context,
+      empresaId: cuenta.empresaId,
+      nombre: cuenta.nombre,
+      precioActual: cuenta.precioAcordado,
+      periodicidadActual: cuenta.periodicidad,
+      notasActuales: cuenta.notasPresupuesto,
     );
   }
 
-  /// Activa o desactiva el onboarding que verá el cliente al iniciar sesión.
-  /// Las cuentas nacen con él desactivado (las prepara la plataforma) y se
-  /// activa justo antes de entregarlas.
   Future<void> _alternarOnboarding(BuildContext context) async {
     final activar = !cuenta.onboardingPendiente;
     final confirmado = await showDialog<bool>(
@@ -906,15 +910,6 @@ class _FormNuevaCuentaState extends State<_FormNuevaCuenta> {
         }
       }
 
-      // Guardar módulos
-      await FirebaseFirestore.instance
-          .collection('empresas')
-          .doc(uid)
-          .collection('suscripcion')
-          .doc('actual')
-          .set({'modulos_override': _modulosSeleccionados.toList()},
-              SetOptions(merge: true));
-
       if (mounted) {
         Navigator.pop(context);
         await showDialog(
@@ -923,7 +918,7 @@ class _FormNuevaCuentaState extends State<_FormNuevaCuenta> {
           builder: (_) => _DialogCredenciales(
             email: email,
             tempPassword: password,
-            planNombre: 'Plan Base',
+            planNombre: 'Presupuesto a medida',
           ),
         );
       }
@@ -977,24 +972,28 @@ class _FormNuevaCuentaState extends State<_FormNuevaCuenta> {
       'tipo_tpv': 'bar',
       'creado': FieldValue.serverTimestamp(),
       'activo': true,
+      // Copia derivada de `suscripcion/actual.modulos_override` (la única
+      // fuente de módulos); solo la usa el selector de negocio del TPV.
       'modulos_activos': _modulosSeleccionados.toList(),
       // La plataforma prepara la cuenta antes de entregarla: el onboarding
       // no se muestra hasta que se active desde la tarjeta de la cuenta.
       'onboarding_completado': true,
     });
 
-    // Suscripción
+    // Suscripción a medida: nace PENDIENTE hasta el primer pago (la plataforma
+    // lo registra desde la tarjeta de la cuenta). Módulos: única fuente.
     batch.set(
       db.collection('empresas').doc(uid).collection('suscripcion').doc('actual'),
       {
         'plan': 'basico',
-        'plan_nombre': 'Plan Base',
-        'estado': 'ACTIVA',
+        'plan_nombre': 'A medida',
+        'estado': CobroMedidaService.estadoPendiente,
         'fecha_inicio': FieldValue.serverTimestamp(),
-        'fecha_fin': Timestamp.fromDate(
-            DateTime.now().add(const Duration(days: 365))),
-        'packs_activos': <String>[],
-        'addons_activos': <String>[],
+        'fecha_fin': null,
+        'precio_acordado': null,
+        'periodicidad': 'anual',
+        'notas_presupuesto': '',
+        'modulos_override': _modulosSeleccionados.toList(),
       },
     );
 
@@ -1436,354 +1435,6 @@ class _InfoStaffEmailState extends State<_InfoStaffEmail> {
           Text(cuerpo,
               style: const TextStyle(fontSize: 11, color: Color(0xFF6D4C41))),
         ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// BOTTOM SHEET: Formulario upgrade de plan V2 (packs + addons)
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _FormUpgradePlan extends StatefulWidget {
-  final _CuentaCliente cuenta;
-  const _FormUpgradePlan({required this.cuenta});
-
-  @override
-  State<_FormUpgradePlan> createState() => _FormUpgradePlanState();
-}
-
-class _FormUpgradePlanState extends State<_FormUpgradePlan> {
-  late Set<String> _packsSeleccionados;
-  late Set<String> _addonsSeleccionados;
-  late TextEditingController _empleadosCtrl;
-  bool _extender = true;
-  bool _actualizando = false;
-  final _functions = FirebaseFunctions.instanceFor(region: 'europe-west1');
-
-  @override
-  void initState() {
-    super.initState();
-    _packsSeleccionados = Set.from(widget.cuenta.packsActivos);
-    _addonsSeleccionados = Set.from(widget.cuenta.addonsActivos);
-    _empleadosCtrl = TextEditingController(
-      text: widget.cuenta.empleadosNomina.toString(),
-    );
-  }
-
-  @override
-  void dispose() {
-    _empleadosCtrl.dispose();
-    super.dispose();
-  }
-
-  double get _precioTotal => PlanesConfig.calcularPrecioTotal(
-        packsActivos: _packsSeleccionados.toList(),
-        addonsActivos: _addonsSeleccionados.toList(),
-        empleadosNomina: int.tryParse(_empleadosCtrl.text) ?? 0,
-      );
-
-  Future<void> _aplicar() async {
-    setState(() => _actualizando = true);
-    try {
-      await _functions.httpsCallable('actualizarPlanEmpresaV2').call({
-        'empresaId': widget.cuenta.empresaId,
-        'packsActivos': _packsSeleccionados.toList(),
-        'addonsActivos': _addonsSeleccionados.toList(),
-        'empleadosNomina': int.tryParse(_empleadosCtrl.text) ?? 0,
-        'extenderDias': _extender ? 365 : 0,
-      });
-
-      if (mounted) {
-        Navigator.pop(context, true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Plan actualizado con packs y add-ons'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } on FirebaseFunctionsException catch (e) {
-      _mostrarError(e.message ?? e.code);
-    } catch (e) {
-      _mostrarError('Error: $e');
-    } finally {
-      if (mounted) setState(() => _actualizando = false);
-    }
-  }
-
-  void _mostrarError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('❌ $msg'), backgroundColor: Colors.red),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-    return Container(
-      padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + bottom),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Handle
-            Center(
-              child: Container(
-                width: 40, height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
-                decoration: BoxDecoration(
-                    color: Colors.grey[300], borderRadius: BorderRadius.circular(2)),
-              ),
-            ),
-            Text(
-              'Configurar plan · ${widget.cuenta.nombre}',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(widget.cuenta.email,
-                style: const TextStyle(fontSize: 13, color: Colors.grey)),
-            const SizedBox(height: 16),
-
-            // ── Plan Base (siempre incluido) ──────────────────────────────
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: PlanesConfig.planBase.color.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: PlanesConfig.planBase.color.withValues(alpha: 0.3)),
-              ),
-              child: Row(children: [
-                Icon(PlanesConfig.planBase.icono, color: PlanesConfig.planBase.color, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(PlanesConfig.planBase.nombre,
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: PlanesConfig.planBase.color,
-                              fontSize: 14)),
-                      Text(PlanesConfig.planBase.descripcion,
-                          style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                    ],
-                  ),
-                ),
-                Text('${PlanesConfig.planBase.precioAnual.toStringAsFixed(0)}€/año',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: PlanesConfig.planBase.color,
-                        fontSize: 13)),
-              ]),
-            ),
-
-            const SizedBox(height: 16),
-
-            // ── PACKS ─────────────────────────────────────────────────────
-            const Text('Packs',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                    color: Color(0xFF0D47A1))),
-            const SizedBox(height: 8),
-            ...PlanesConfig.todosPacks.map((pack) => _CheckboxItem(
-              titulo: pack.nombre,
-              subtitulo: pack.descripcion,
-              precio: '+${pack.precioAnual.toStringAsFixed(0)}€/año',
-              color: pack.color,
-              icono: pack.icono,
-              seleccionado: _packsSeleccionados.contains(pack.id),
-              onChanged: (v) => setState(() {
-                if (v) {
-                  _packsSeleccionados.add(pack.id);
-                } else {
-                  _packsSeleccionados.remove(pack.id);
-                }
-              }),
-            )),
-
-            const SizedBox(height: 12),
-
-            // ── ADD-ONS ───────────────────────────────────────────────────
-            const Text('Add-ons',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                    color: Color(0xFF0D47A1))),
-            const SizedBox(height: 8),
-            ...PlanesConfig.todosAddons.map((addon) => _CheckboxItem(
-              titulo: addon.nombre,
-              subtitulo: addon.descripcion,
-              precio: addon.precioLabel,
-              color: addon.color,
-              icono: addon.icono,
-              seleccionado: _addonsSeleccionados.contains(addon.id),
-              onChanged: (v) => setState(() {
-                if (v) {
-                  _addonsSeleccionados.add(addon.id);
-                } else {
-                  _addonsSeleccionados.remove(addon.id);
-                }
-              }),
-            )),
-
-            // ── Empleados con nómina (si addon nóminas activo) ────────────
-            if (_addonsSeleccionados.contains('nominas')) ...[
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _empleadosCtrl,
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.done,
-                onEditingComplete: () => FocusScope.of(context).unfocus(),
-                decoration: _deco('Nº empleados con nómina', Icons.badge),
-                onChanged: (_) => setState(() {}),
-              ),
-            ],
-
-            const SizedBox(height: 16),
-
-            // ── Precio total en tiempo real ───────────────────────────────
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                    colors: [Color(0xFFE3F2FD), Color(0xFFF3E5F5)]),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(children: [
-                const Icon(Icons.euro, color: Color(0xFF0D47A1), size: 24),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text('Precio total anual',
-                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                ),
-                Text(
-                  '${_precioTotal.toStringAsFixed(0)}€/año',
-                  style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0D47A1)),
-                ),
-              ]),
-            ),
-
-            const SizedBox(height: 12),
-            SwitchListTile(
-              value: _extender,
-              onChanged: (v) => setState(() => _extender = v),
-              title: const Text('Extender 365 días desde hoy',
-                  style: TextStyle(fontSize: 14)),
-              subtitle: Text(
-                _extender
-                    ? 'La suscripción vencerá el ${DateFormat('dd/MM/yyyy').format(DateTime.now().add(const Duration(days: 365)))}'
-                    : 'Se mantiene la fecha de fin actual',
-                style: const TextStyle(fontSize: 12),
-              ),
-              activeThumbColor: const Color(0xFF0D47A1),
-              contentPadding: EdgeInsets.zero,
-            ),
-
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton.icon(
-                onPressed: _actualizando ? null : _aplicar,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D47A1),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-                icon: _actualizando
-                    ? const SizedBox(
-                        width: 20, height: 20,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
-                    : const Icon(Icons.upgrade),
-                label: Text(
-                  _actualizando ? 'Aplicando...' : 'Aplicar cambios',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// WIDGET: Checkbox item reutilizable para packs y addons
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _CheckboxItem extends StatelessWidget {
-  final String titulo;
-  final String subtitulo;
-  final String precio;
-  final Color color;
-  final IconData icono;
-  final bool seleccionado;
-  final ValueChanged<bool> onChanged;
-
-  const _CheckboxItem({
-    required this.titulo,
-    required this.subtitulo,
-    required this.precio,
-    required this.color,
-    required this.icono,
-    required this.seleccionado,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => onChanged(!seleccionado),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: seleccionado ? color.withValues(alpha: 0.08) : Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: seleccionado ? color : Colors.grey[200]!,
-            width: seleccionado ? 2 : 1,
-          ),
-        ),
-        child: Row(children: [
-          Icon(
-            seleccionado ? Icons.check_box : Icons.check_box_outline_blank,
-            color: seleccionado ? color : Colors.grey[400],
-            size: 20,
-          ),
-          const SizedBox(width: 8),
-          Icon(icono, size: 16, color: seleccionado ? color : Colors.grey[500]),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(titulo,
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: seleccionado ? color : Colors.black87)),
-                Text(subtitulo,
-                    style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
-              ],
-            ),
-          ),
-          Text(precio,
-              style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: seleccionado ? color : Colors.grey)),
-        ]),
       ),
     );
   }
@@ -2302,6 +1953,9 @@ class _PanelEstadisticasState extends State<_PanelEstadisticas> {
             onTapVencidas: () => _mostrarListaVencidas(context, cs.cuentasVencidas),
           ),
 
+          // ── 1b. COBROS PENDIENTES Y VENCIMIENTOS ─────────────────────────
+          _SeccionCobros(cuentas: cuentas),
+
           // ── 2. RESUMEN EJECUTIVO ─────────────────────────────────────────
           _DashSectionHeader(titulo: 'Resumen ejecutivo'),
           const SizedBox(height: 10),
@@ -2332,11 +1986,6 @@ class _PanelEstadisticasState extends State<_PanelEstadisticas> {
             onGuardar: _guardarGasto,
           ),
           const SizedBox(height: 20),
-
-          // ── 6. ADOPCIÓN PACKS/ADD-ONS ────────────────────────────────────
-          _DashSectionHeader(titulo: 'Adopción de packs / add-ons'),
-          const SizedBox(height: 10),
-          _AdopcionPacks(cuentas: cuentas),
         ],
       ),
     );
@@ -2453,6 +2102,73 @@ class _DashSectionHeader extends StatelessWidget {
 }
 
 /// Banners de alerta crítica (solo si hay vencidas o por vencer)
+/// Cobros pendientes y próximos vencimientos (módulo Propietario).
+/// Muestra: sin primer pago (PENDIENTE), vencidas y las que vencen en 30 días.
+class _SeccionCobros extends StatelessWidget {
+  final List<_CuentaCliente> cuentas;
+  const _SeccionCobros({required this.cuentas});
+
+  @override
+  Widget build(BuildContext context) {
+    final ahora = DateTime.now();
+    final filas = <(_CuentaCliente, String, Color)>[];
+    for (final c in cuentas) {
+      if (c.suspendida) continue;
+      if (c.estado == CobroMedidaService.estadoPendiente) {
+        filas.add((c, 'Pendiente del primer pago', Colors.amber[800]!));
+      } else if (c.estado == CobroMedidaService.estadoVencida) {
+        filas.add((c, 'Vencida', Colors.red));
+      } else if (c.activa && c.fechaFin != null) {
+        final dias = c.fechaFin!.difference(ahora).inDays;
+        if (dias < 0) {
+          filas.add((c, 'Vencida, en periodo de gracia', Colors.red));
+        } else if (dias <= 30) {
+          filas.add((c, dias == 0 ? 'Vence hoy' : 'Vence en $dias días', const Color(0xFFE65100)));
+        }
+      }
+    }
+    if (filas.isEmpty) return const SizedBox.shrink();
+
+    // Primero lo más urgente: sin fecha / más antiguas arriba.
+    filas.sort((a, b) => (a.$1.fechaFin ?? DateTime(2000))
+        .compareTo(b.$1.fechaFin ?? DateTime(2000)));
+    final fmt = DateFormat('dd/MM/yyyy');
+    final importe = NumberFormat('#,##0.##', 'es');
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _DashSectionHeader(titulo: 'Cobros pendientes (${filas.length})'),
+      const SizedBox(height: 10),
+      Card(
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: Colors.grey[200]!),
+        ),
+        child: Column(children: [
+          for (final f in filas)
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.circle, size: 10, color: f.$3),
+              title: Text(f.$1.nombre, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                '${f.$2}${f.$1.fechaFin != null ? ' · pagado hasta ${fmt.format(f.$1.fechaFin!)}' : ''}',
+                style: TextStyle(color: f.$3, fontSize: 12),
+              ),
+              trailing: Text(
+                f.$1.tienePresupuesto
+                    ? '${importe.format(f.$1.precioAcordado)} € / ${f.$1.periodicidad}'
+                    : 'sin presupuesto',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 20),
+    ]);
+  }
+}
+
 class _AlertasBanner extends StatelessWidget {
   final List<_CuentaCliente> vencidas;
   final List<_CuentaCliente> porVencer;
@@ -3108,108 +2824,6 @@ class _MetricaFirebase extends StatelessWidget {
   }
 }
 
-/// Barras de adopción de packs/add-ons
-class _AdopcionPacks extends StatelessWidget {
-  final List<_CuentaCliente> cuentas;
-  const _AdopcionPacks({required this.cuentas});
-
-  @override
-  Widget build(BuildContext context) {
-    final total = cuentas.length;
-    if (total == 0) return const SizedBox.shrink();
-
-    final adopcion = <String, int>{};
-    for (final c in cuentas) {
-      for (final p in c.packsActivos)  adopcion[p] = (adopcion[p] ?? 0) + 1;
-      for (final a in c.addonsActivos) adopcion[a] = (adopcion[a] ?? 0) + 1;
-    }
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark
-        ? Theme.of(context).colorScheme.surfaceContainerHighest
-        : Colors.white;
-    final borderColor = isDark
-        ? Theme.of(context).colorScheme.outline.withValues(alpha: 0.2)
-        : Colors.grey[200]!;
-
-    if (adopcion.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: cardColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: borderColor),
-        ),
-        child: Text('Ninguna empresa tiene packs o add-ons activados.',
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
-            )),
-      );
-    }
-
-    final entries = adopcion.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    const barColors = [
-      Color(0xFF1565C0), Color(0xFF7B1FA2), Color(0xFF00838F),
-      Color(0xFF558B2F), Color(0xFFBF360C), Color(0xFF37474F),
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor),
-      ),
-      child: Column(
-        children: entries.asMap().entries.map((entry) {
-          final idx  = entry.key;
-          final e    = entry.value;
-          final pct  = e.value / total;
-          final barC = barColors[idx % barColors.length];
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Container(width: 8, height: 8,
-                    decoration: BoxDecoration(color: barC, shape: BoxShape.circle)),
-                const SizedBox(width: 7),
-                Expanded(child: Text(e.key,
-                    style: TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ))),
-                Text('${e.value}/$total',
-                    style: TextStyle(
-                      fontSize: 11, fontWeight: FontWeight.w700, color: barC,
-                    )),
-                const SizedBox(width: 6),
-                Text('(${(pct * 100).toStringAsFixed(0)}%)',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
-                    )),
-              ]),
-              const SizedBox(height: 5),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: pct,
-                  minHeight: 7,
-                  backgroundColor: isDark ? Colors.white12 : Colors.grey[200],
-                  valueColor: AlwaysStoppedAnimation<Color>(barC),
-                ),
-              ),
-            ]),
-          );
-        }).toList(),
-      ),
-    );
-  }
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // BOTTOM SHEET: Selector de módulos activos por empresa
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3290,12 +2904,15 @@ class _FormSelectorModulosState extends State<_FormSelectorModulos> {
           _cargando = false;
         });
       } else {
-        // Calcular desde packs/addons actuales
+        // Cuenta antigua sin `modulos_override`: se precarga lo que le daban sus
+        // packs para no dejarla en blanco; al guardar pasa a `modulos_override`.
         final packs = (data['packs_activos'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
         final addons = (data['addons_activos'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
-        final modulos = PlanesConfig.getModulosActivos(packsActivos: packs, addonsActivos: addons);
+        final legacy = (packs.isEmpty && addons.isEmpty)
+            ? <String>[]
+            : PlanesConfig.getModulosActivos(packsActivos: packs, addonsActivos: addons);
         setState(() {
-          _seleccionados = Set.from(modulos);
+          _seleccionados = Set.from(legacy);
           _usandoOverride = false;
           _cargando = false;
         });
@@ -3308,43 +2925,12 @@ class _FormSelectorModulosState extends State<_FormSelectorModulos> {
   Future<void> _guardar() async {
     setState(() => _guardando = true);
     try {
-      await _db
-          .collection('empresas')
-          .doc(widget.cuenta.empresaId)
-          .collection('suscripcion')
-          .doc('actual')
-          .update({'modulos_override': _seleccionados.toList()});
+      await CobroMedidaService.guardarModulos(widget.cuenta.empresaId, _seleccionados);
 
       if (mounted) {
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('✅ Módulos actualizados'),
-          backgroundColor: Colors.green,
-        ));
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _guardando = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('❌ Error: $e'), backgroundColor: Colors.red),
-      );
-    }
-  }
-
-  Future<void> _resetearAPlan() async {
-    setState(() => _guardando = true);
-    try {
-      await _db
-          .collection('empresas')
-          .doc(widget.cuenta.empresaId)
-          .collection('suscripcion')
-          .doc('actual')
-          .update({'modulos_override': FieldValue.delete()});
-
-      if (mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('✅ Módulos restablecidos al plan contratado'),
           backgroundColor: Colors.green,
         ));
       }
@@ -3421,17 +3007,9 @@ class _FormSelectorModulosState extends State<_FormSelectorModulos> {
                 const Icon(Icons.edit_note, color: Color(0xFFFF8F00), size: 16),
                 const SizedBox(width: 6),
                 const Expanded(
-                  child: Text('Módulos personalizados activos (overriding el plan)',
+                  child: Text('Estos módulos son los únicos que puede usar la empresa',
                       style: TextStyle(fontSize: 11, color: Color(0xFF6D4C41),
                           fontWeight: FontWeight.w600)),
-                ),
-                TextButton(
-                  onPressed: _guardando ? null : _resetearAPlan,
-                  style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero, minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  child: const Text('Resetear al plan',
-                      style: TextStyle(fontSize: 11, color: Color(0xFFFF8F00))),
                 ),
               ]),
             ),
