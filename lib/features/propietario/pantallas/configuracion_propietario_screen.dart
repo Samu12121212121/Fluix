@@ -68,8 +68,15 @@ class _ConfiguracionPropietarioScreenState
           _placeIdGoogleCtrl.text = data['google_place_id'] ?? '';
           _apiKeyGoogleCtrl.text = data['google_api_key'] ?? '';
           _enviarEmailReservas = data['enviar_email_reservas'] ?? true;
-          _requiereConfirmacion = data['requiere_confirmacion'] ?? true;
         });
+      }
+      // Modo de confirmación: fuente única en config_reservas/config
+      // (la misma que lee la Cloud Function crearReserva).
+      final conf = await FirebaseFirestore.instance
+          .collection('empresas').doc(widget.empresaId)
+          .collection('config_reservas').doc('config').get();
+      if (mounted) {
+        setState(() => _requiereConfirmacion = conf.data()?['requiere_confirmacion'] == true);
       }
     } catch (e) {
       if (mounted) {
@@ -97,10 +104,13 @@ class _ConfiguracionPropietarioScreenState
         'google_place_id': _placeIdGoogleCtrl.text.trim(),
         'google_api_key': _apiKeyGoogleCtrl.text.trim(),
         'enviar_email_reservas': _enviarEmailReservas,
-        'requiere_confirmacion': _requiereConfirmacion,
         'actualizado_en': FieldValue.serverTimestamp(),
         'actualizado_por': FirebaseAuth.instance.currentUser?.uid,
       }, SetOptions(merge: true));
+      await FirebaseFirestore.instance
+          .collection('empresas').doc(widget.empresaId)
+          .collection('config_reservas').doc('config')
+          .set({'requiere_confirmacion': _requiereConfirmacion}, SetOptions(merge: true));
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

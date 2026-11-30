@@ -54,19 +54,21 @@ interface DatosNegocio {
 
 async function datosNegocio(empresaId: string): Promise<DatosNegocio> {
   const db = admin.firestore();
-  const ns = await db.collection("negocios_publicos")
-    .where("empresaIdVinculada", "==", empresaId).limit(1).get();
-  if (!ns.empty) {
-    const d = ns.docs[0].data();
-    return {
-      nombre: (d.nombre as string) || "Tu negocio",
-      emailNotificaciones: (d.emailNotificaciones as string) || null,
-    };
-  }
-  const emp = (await db.collection("empresas").doc(empresaId).get()).data() ?? {};
+  const [ns, empSnap, propSnap] = await Promise.all([
+    db.collection("negocios_publicos").where("empresaIdVinculada", "==", empresaId).limit(1).get(),
+    db.collection("empresas").doc(empresaId).get(),
+    db.collection("empresas").doc(empresaId).collection("configuracion").doc("propietario").get(),
+  ]);
+  const negocio = ns.empty ? {} : ns.docs[0].data();
+  const emp = empSnap.data() ?? {};
+  const prop = propSnap.data() ?? {};
+  // «Correo para reservas» de Ajustes del propietario (si no lo ha desactivado)
+  const correoAjustes = prop.enviar_email_reservas !== false ? (prop.correo_reservas as string) : "";
   return {
-    nombre: (emp.nombre as string) || (emp.nombre_empresa as string) || "Tu negocio",
-    emailNotificaciones: (emp.email_notificaciones as string) || null,
+    nombre: (negocio.nombre as string) || (emp.nombre as string) ||
+      (emp.nombre_empresa as string) || "Tu negocio",
+    emailNotificaciones: correoAjustes || (negocio.emailNotificaciones as string) ||
+      (emp.email_notificaciones as string) || null,
   };
 }
 

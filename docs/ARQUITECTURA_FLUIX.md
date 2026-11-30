@@ -386,35 +386,39 @@ genera o consume. «Plan» = qué pack lo desbloquea.
 * **Plan:** base.
 
 ### 7.4 Reservas y citas (`reservas`, `reservas_cliente`, `reservas_publicas`, `flash_slots`)
-* **Tres entradas a la misma agenda:**
-  1. **Interna** (`modulo_reservas_screen`, `detalle_reserva_screen`,
-     `configuracion_reservas_screen`): el negocio gestiona reservas en `empresas/{id}/reservas`.
-  2. **Pública web** (`/reservar/{empresaId}`, `pantalla_reserva_publica`, scripts
-     `web/reservas*.js`): sin login; usa `configuracion/reservas` (lectura pública).
-  3. **App cliente B2C** (`reservas_cliente`, `booking_sheet`): reserva sobre
-     `empresas/{empresaIdVinculada}/reservas` (solo cae en `negocios_publicos/{id}/reservas`
-     si el negocio no tiene empresa vinculada).
-  * Las tres escriben en `empresas/{id}/reservas`, pero ⚠️ con formatos distintos de `estado`
-    (MAYÚSCULAS en la app del negocio, minúsculas en B2C/TPV/enlaces de email) y de `fecha_hora`
-    (Timestamp o String ISO). Por eso las CFs disparan o no según el origen.
-  * ⚠️ `negocios_publicos/{id}/reservas` (`reserva_form_widget`, `onReservaPublicaCreada`,
-    `gestionarReservaPublica`, `expirarReservasPublicas`) **no tiene regla de creación** y el widget
-    no se usa en ninguna pantalla: es un flujo inactivo.
-* **Modelo unificado** (`reserva_unificada.dart`): fusiona las antiguas `citas` (TPV
-  peluquería) y `reservas` (B2C/web). Estados: pendiente, confirmada, cancelada, completada.
-* **Emails y confirmaciones:** `onNuevaReserva*`, `onReservaConfirmada/Cancelada`,
-  `reenviarConfirmacionReserva`; para reservas públicas, la CF `onReservaPublicaCreada`
-  envía al negocio un email con **botones firmados con JWT** (confirmar/rechazar) que apuntan
-  a la CF HTTP `gestionarReservaPublica`; `expirarReservasPublicas` (cada 5 min) caduca las
-  no atendidas y avisa al cliente. Recordatorios: `enviarRecordatoriosCitas` (cada hora),
-  `recordatorioReservaCliente` (cada hora).
+* **Un único módulo Reservas** (`features/reservas`), fuera de Web: ve **todos los canales**
+  (web, Explorar, WhatsApp, teléfono, manual, TPV) con filtro por canal y profesional, aviso
+  de pendientes y Aceptar/Rechazar en la tarjeta. Web → «Reservas» solo enlaza aquí
+  (`AccesoReservasWeb`) y a la configuración.
+  * `modelo/reserva_vista.dart`: lee cualquier formato antiguo (estado en mayúsculas o
+    minúsculas, `fecha_hora` Timestamp o texto, `nombre_cliente`/`cliente_nombre`…) y lo
+    presenta en el **formato único** (estado en minúsculas). Espejo de
+    `functions/src/reservas/modelo.ts`.
+  * `servicios/reservas_service.dart`: lectura combinada (Timestamp + texto, hasta la
+    migración), `cambiarEstado` (minúsculas) y `crearManual` vía la callable `crearReserva`.
+  * La app ya **no** da de alta clientes ni escribe avisos: lo hace el backend.
+* **Puerta única de entrada** (`functions/src/reservas/crearReserva.ts`): `crearReserva`
+  (callable: Explorar y negocio) y `crearReservaWeb` (HTTP para webs sin cuenta, límite por IP).
+  ⚠️ Pendiente (pasos 3 y 4): Explorar (`booking_sheet`, `formulario_reserva_factory`), la web
+  Flutter `/reservar` y los scripts `web/reservas*.js` aún escriben directamente en Firestore.
+* **Canal único de avisos** (`reservas/notificarReserva.ts`): un trigger decide qué avisar
+  según el evento (nueva/confirmada/cancelada/completada). Negocio: bandeja + push (solo a
+  quien tiene el módulo) + email (`configuracion/propietario.correo_reservas` o
+  `negocios_publicos.emailNotificaciones`). Cliente: cuenta Explorar → app + push; sin cuenta →
+  email. Recordatorio 24 h: `recordatoriosReservas`. CRM: `reservas/crm.ts` (por cuenta, email o
+  teléfono; guarda `cliente_id`).
+* **Confirmación automática o manual:** `config_reservas/config.requiere_confirmacion`
+  (por defecto `false` = automática). Se edita en Reservas → Configuración → Web y en Ajustes
+  del propietario; vale para todos los canales.
+* **Migración pendiente:** `cd functions && npm run migrate:reservas -- --aplicar` tras publicar
+  la app nueva (pasa estados a minúsculas y fechas a Timestamp).
 * **Flash slots** (`flash_slots`): ofertas de última hora; `expirarFlashSlots` (cada 5 min),
   `onNuevoFlashSlot` notifica a clientes.
 * **Integraciones:** Google Calendar (`google_calendar_service`, OAuth del usuario),
   sincronización de servicios B2B ↔ B2C (`sincronizacion_servicios_service`, bidireccional).
 * **Docs:** emails HTML; Google Calendar. **Plan:** base.
-* ⚠️ Una reserva nueva dispara **varios triggers a la vez** (`onNuevaReserva`,
-  `onReservaCreatedCRM`, `onNuevaReservaEmail`), conviene vigilar emails duplicados.
+* Los 12 triggers antiguos (`onNuevaReserva`, `onReservaCreatedCRM`, `onNuevaReservaEmail`,
+  `onReservaConfirmada`…) se sustituyeron por `notificarReserva` (sin avisos duplicados).
 
 ### 7.5 Servicios (`servicios`) — 1 / 903
 Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio público.

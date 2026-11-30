@@ -2528,12 +2528,16 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     final hoy = DateTime.now();
     final inicio = Timestamp.fromDate(DateTime(hoy.year, hoy.month, hoy.day));
     final fin    = Timestamp.fromDate(DateTime(hoy.year, hoy.month, hoy.day, 23, 59, 59));
+    // fecha_hora (formato único) y estado en cualquier formato
     return FirebaseFirestore.instance
         .collection('empresas').doc(_empresaId).collection('reservas')
-        .where('fecha', isGreaterThanOrEqualTo: inicio)
-        .where('fecha', isLessThanOrEqualTo: fin)
-        .where('estado', whereIn: ['confirmada', 'pendiente'])
-        .snapshots().map((s) => s.size);
+        .where('fecha_hora', isGreaterThanOrEqualTo: inicio)
+        .where('fecha_hora', isLessThanOrEqualTo: fin)
+        .snapshots()
+        .map((s) => s.docs.where((d) {
+              final e = (d.data()['estado'] ?? '').toString().toLowerCase();
+              return e == 'confirmada' || e == 'pendiente';
+            }).length);
   }
 
   Widget _buildModuleShortcutSection(bool dark) {

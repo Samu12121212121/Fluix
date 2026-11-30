@@ -33,6 +33,8 @@ export interface EntradaReserva {
   servicioId?: string | null;
   profesionalId?: string | null;
   personas?: number | null;
+  /** Solo reservas apuntadas por el negocio (manual/teléfono/TPV). */
+  precio?: number | null;
   zona?: string | null;
   notas?: string | null;
   alergenos?: string | null;
@@ -173,6 +175,8 @@ export async function crearReservaInterna(
     servicio_id: limpiar(entrada.servicioId, 120),
     profesional_id: limpiar(entrada.profesionalId, 120),
     numero_personas: entrada.personas ? Number(entrada.personas) : null,
+    ...(!externa && entrada.precio != null && Number.isFinite(Number(entrada.precio)) && Number(entrada.precio) >= 0
+      ? { precio: Number(entrada.precio) } : {}),
     zona: limpiar(entrada.zona, 60),
     notas: limpiar(entrada.notas, 1000),
     alergenos: limpiar(entrada.alergenos, 300),

@@ -230,7 +230,10 @@ class BandejaNotificacionesService {
   // ── STREAMS ─────────────────────────────────────────────────────────────
 
   Stream<List<NotificacionInApp>> notificacionesStream(String empresaId) =>
+      // Ordenado en el servidor: sin orderBy, Firestore devuelve los 200
+      // primeros por id (aleatorio) y los avisos nuevos podían no salir.
       _col(empresaId)
+          .orderBy('timestamp', descending: true)
           .limit(200)
           .snapshots()
           .map((s) {

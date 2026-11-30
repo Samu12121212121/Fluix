@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../../../services/clientes_service.dart';
+import '../modelo/reserva_vista.dart';
+import '../servicios/reservas_service.dart';
+import '../widgets/tarjeta_reserva.dart' show pedirMotivoRechazo;
 import '../../../services/email_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 
@@ -39,74 +41,40 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
     return DateTime.now();
   }
 
-  String get _cliente =>
-      (_data['cliente'] ?? _data['nombre_cliente'] ?? 'Anónimo').toString();
-  String get _servicio =>
-      (_data['servicio'] ?? _data['tipo'] ?? '').toString();
-  String get _telefono =>
-      (_data['telefono'] ?? _data['telefono_cliente'] ?? '').toString();
-  String get _profesional =>
-      (_data['profesional'] ?? _data['empleado'] ?? '').toString();
+  /// Lectura en formato único (entiende todos los nombres de campo antiguos).
+  ReservaVista get _v => ReservaVista.desdeMapa(
+      widget.doc.reference as DocumentReference<Map<String, dynamic>>, _data);
+
+  String get _cliente => _v.nombre;
+  String get _servicio => _v.servicio ?? '';
+  String get _telefono => _v.telefono ?? '';
+  String get _profesional => _v.profesional ?? '';
   String get _notas =>
-      (_data['notas'] ?? _data['observaciones'] ?? _data['comentarios'] ?? '').toString();
-  String get _estado => (_data['estado'] as String? ?? 'PENDIENTE').toUpperCase();
+      (_v.notas ?? _data['observaciones'] ?? '').toString();
+  /// Estado normalizado (minúsculas): ver EstadoReserva.
+  String get _estado => _v.estado;
   String get _coleccion =>
       widget.doc.reference.path.contains('citas') ? 'citas' : 'reservas';
-  String get _emailCliente =>
-      (_data['email_cliente'] ?? _data['correo_cliente'] ?? _data['email'] ?? '').toString();
-  bool get _tieneAlergenos => _data['alergenos'] == true;
+  String get _emailCliente => _v.email ?? '';
+  bool get _tieneAlergenos => _data['alergenos'] == true || _data['alergenos'] == 'si';
   String get _detalleAlergenos =>
-      (_data['detalle_alergenos'] ?? _data['alergias_detalle'] ?? '').toString();
-  String get _zona => (_data['zona'] ?? '').toString();
+      (_data['detalle_alergenos'] ?? _data['alergenos_detalle'] ?? _data['alergias_detalle'] ?? '').toString();
+  String get _zona => _v.zona ?? '';
 
-  Color get _colorEstado {
-    switch (_estado) {
-      case 'CONFIRMADA':
-        return const Color(0xFF4CAF50);
-      case 'CANCELADA':
-        return const Color(0xFFD32F2F);
-      case 'COMPLETADA':
-        return const Color(0xFF607D8B);
-      case 'POR_CONFIRMAR':
-      case 'SOLICITADA':
-        return const Color(0xFF1976D2);
-      default:
-        return const Color(0xFFF57C00);
-    }
-  }
+  Color get _colorEstado => EstadoReserva.color(_estado);
+  IconData get _iconoEstado => EstadoReserva.icono(_estado);
 
-  IconData get _iconoEstado {
-    switch (_estado) {
-      case 'CONFIRMADA':
-        return Icons.check_circle;
-      case 'CANCELADA':
-        return Icons.cancel;
-      case 'COMPLETADA':
-        return Icons.task_alt;
-      case 'POR_CONFIRMAR':
-      case 'SOLICITADA':
-        return Icons.schedule;
-      default:
-        return Icons.pending;
-    }
-  }
-
-  Future<void> _actualizarEstado(String nuevoEstado) async {
+  Future<void> _actualizarEstado(String nuevoEstado, {String? motivo}) async {
     try {
-      await FirebaseFirestore.instance
-          .collection('empresas')
-          .doc(widget.empresaId)
-          .collection(_coleccion)
-          .doc(widget.doc.id)
-          .update({
-        'estado': nuevoEstado,
-        'fecha_modificacion': FieldValue.serverTimestamp(),
-      });
-      if (mounted) setState(() => _data['estado'] = nuevoEstado);
-
-      // Auto-crear/actualizar cliente al aceptar la reserva
-      if (nuevoEstado == 'CONFIRMADA' || nuevoEstado == 'ACEPTADA') {
-        ClientesService().upsertClienteDesdeReserva(widget.empresaId, _data);
+      // El backend avisa al cliente y lo vincula al CRM (notificarReserva).
+      await ReservasService().cambiarEstado(
+          widget.doc.reference as DocumentReference<Map<String, dynamic>>,
+          nuevoEstado, motivo: motivo);
+      if (mounted) {
+        setState(() {
+          _data['estado'] = EstadoReserva.normalizar(nuevoEstado);
+          if (motivo != null) _data['motivo_cancelacion'] = motivo;
+        });
       }
     } catch (e) {
       if (mounted) {
@@ -142,87 +110,16 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
   }
 
   Future<void> _dialogoCancelacion() async {
-    final motivoCtrl = TextEditingController();
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Cancelar Reserva'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '¿Seguro que quieres cancelar esta reserva?',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Text('Cliente: $_cliente'),
-            if (_servicio.isNotEmpty) Text('Servicio: $_servicio'),
-            Text(
-              'Fecha: ${DateFormat('dd/MM/yyyy HH:mm').format(_parseTs(_data['fecha_hora']))}',
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: motivoCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Motivo de cancelación (opcional)',
-                border: OutlineInputBorder(),
-                hintText: 'Ej: Cliente canceló, cambio de fecha...',
-              ),
-              maxLines: 3,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Volver'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              final motivo = motivoCtrl.text.trim().isEmpty
-                  ? 'Sin motivo especificado'
-                  : motivoCtrl.text.trim();
-              try {
-                await FirebaseFirestore.instance
-                    .collection('empresas')
-                    .doc(widget.empresaId)
-                    .collection(_coleccion)
-                    .doc(widget.doc.id)
-                    .update({
-                  'estado': 'CANCELADA',
-                  'motivo_cancelacion': motivo,
-                  'fecha_cancelacion': FieldValue.serverTimestamp(),
-                  'fecha_modificacion': FieldValue.serverTimestamp(),
-                });
-                if (!ctx.mounted) return;
-                Navigator.pop(ctx);
-                setState(() {
-                  _data['estado'] = 'CANCELADA';
-                  _data['motivo_cancelacion'] = motivo;
-                });
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('❌ Reserva cancelada')),
-                  );
-                }
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx)
-                      .showSnackBar(SnackBar(content: Text('Error: $e')));
-                }
-              }
-            },
-            child: const Text('Cancelar reserva'),
-          ),
-        ],
-      ),
-    );
-    motivoCtrl.dispose();
+    final motivo = await pedirMotivoRechazo(context,
+        titulo: _estado == EstadoReserva.pendiente ? 'Rechazar reserva' : 'Cancelar reserva');
+    if (motivo == null) return;
+    await _actualizarEstado(EstadoReserva.cancelada,
+        motivo: motivo.isEmpty ? 'Sin motivo especificado' : motivo);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('❌ Reserva cancelada · se avisa al cliente')),
+      );
+    }
   }
 
   void _abrirEditar() {
@@ -292,7 +189,7 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
                   Icon(_iconoEstado, color: _colorEstado, size: 18),
                   const SizedBox(width: 8),
                   Text(
-                    _estado,
+                    EstadoReserva.etiqueta(_estado).toUpperCase(),
                     style: TextStyle(
                       color: _colorEstado,
                       fontWeight: FontWeight.bold,
@@ -346,7 +243,7 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
               ]),
             ],
 
-            if (_estado == 'CANCELADA' && motivoCancelacion != null) ...[
+            if (_estado == EstadoReserva.cancelada && motivoCancelacion != null) ...[
               const Divider(height: 32),
               _buildSeccion('❌ Cancelación', [
                 _buildFila('Motivo', motivoCancelacion),
@@ -381,9 +278,7 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
             const SizedBox(height: 32),
 
             // Botón Confirmar (si toca)
-            if (_estado == 'PENDIENTE' ||
-                _estado == 'SOLICITADA' ||
-                _estado == 'POR_CONFIRMAR') ...[
+            if (_estado == EstadoReserva.pendiente) ...[
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -396,14 +291,14 @@ class _DetalleReservaScreenState extends State<DetalleReservaScreen> {
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
-                  onPressed: () => _actualizarEstado('CONFIRMADA'),
+                  onPressed: () => _actualizarEstado(EstadoReserva.confirmada),
                 ),
               ),
               const SizedBox(height: 12),
             ],
 
             // Botón Cancelar
-            if (_estado != 'CANCELADA' && _estado != 'COMPLETADA')
+            if (_estado != EstadoReserva.cancelada && _estado != EstadoReserva.completada)
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -539,10 +434,10 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
     final d = (widget.doc.data() as Map<String, dynamic>?) ?? {};
     final fechaHora = _parseTs(d['fecha_hora']);
 
-    _clienteCtrl = TextEditingController(
-        text: (d['cliente'] ?? d['nombre_cliente'] ?? '').toString());
-    _telefonoCtrl = TextEditingController(
-        text: (d['telefono'] ?? d['telefono_cliente'] ?? '').toString());
+    final v = ReservaVista.desdeMapa(
+        widget.doc.reference as DocumentReference<Map<String, dynamic>>, d);
+    _clienteCtrl = TextEditingController(text: v.nombre == 'Cliente' ? '' : v.nombre);
+    _telefonoCtrl = TextEditingController(text: v.telefono ?? '');
     _servicioCtrl = TextEditingController(
         text: (d['servicio'] ?? d['tipo'] ?? '').toString());
     _notasCtrl = TextEditingController(
@@ -556,7 +451,7 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
 
     _fecha = DateTime(fechaHora.year, fechaHora.month, fechaHora.day);
     _hora = TimeOfDay(hour: fechaHora.hour, minute: fechaHora.minute);
-    _estadoSel = (d['estado'] as String? ?? 'PENDIENTE').toUpperCase();
+    _estadoSel = EstadoReserva.normalizar(d['estado']);
     _alergenos = d['alergenos'] == true;
     _zonaSel = (d['zona'] as String? ?? '').toLowerCase();
   }
@@ -583,6 +478,9 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
         _fecha.year, _fecha.month, _fecha.day, _hora.hour, _hora.minute);
     try {
       final nuevosDatos = {
+        // Formato único + nombres antiguos (pantallas que aún los leen)
+        'nombre_cliente': _clienteCtrl.text.trim(),
+        'telefono_cliente': _telefonoCtrl.text.trim(),
         'cliente': _clienteCtrl.text.trim(),
         'telefono': _telefonoCtrl.text.trim(),
         'servicio': _servicioCtrl.text.trim(),
@@ -603,10 +501,7 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
           .doc(widget.doc.id)
           .update(nuevosDatos);
 
-      // Crear/actualizar cliente si la reserva está confirmada o aceptada
-      if (_estadoSel == 'CONFIRMADA' || _estadoSel == 'ACEPTADA') {
-        ClientesService().upsertClienteDesdeReserva(widget.empresaId, nuevosDatos);
-      }
+      // El alta/actualización en Clientes la hace el backend al confirmar.
 
       if (!mounted) return;
       Navigator.pop(context);
@@ -616,6 +511,8 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
           Map<String, dynamic>.from(
               (widget.doc.data() as Map<String, dynamic>?) ?? {});
       datosActuales.addAll({
+        'nombre_cliente': _clienteCtrl.text.trim(),
+        'telefono_cliente': _telefonoCtrl.text.trim(),
         'cliente': _clienteCtrl.text.trim(),
         'telefono': _telefonoCtrl.text.trim(),
         'servicio': _servicioCtrl.text.trim(),
@@ -745,14 +642,14 @@ class _EditarReservaSheetState extends State<_EditarReservaSheet> {
                   Wrap(
                     spacing: 8,
                     children: [
-                      'PENDIENTE',
-                      'CONFIRMADA',
-                      'POR_CONFIRMAR',
-                      'COMPLETADA',
-                      'CANCELADA',
+                      EstadoReserva.pendiente,
+                      EstadoReserva.confirmada,
+                      EstadoReserva.completada,
+                      EstadoReserva.noAsistio,
+                      EstadoReserva.cancelada,
                     ]
                         .map((e) => ChoiceChip(
-                              label: Text(e,
+                              label: Text(EstadoReserva.etiqueta(e),
                                   style:
                                       const TextStyle(fontSize: 12)),
                               selected: _estadoSel == e,

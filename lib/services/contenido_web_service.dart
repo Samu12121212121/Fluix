@@ -3516,7 +3516,7 @@ messaging.onBackgroundMessage(function(payload) {
           .collection('empresas').doc(empresaId)
           .collection('reservas').doc(reservaId)
           .update({
-            'estado': 'CONFIRMADA',
+            'estado': 'confirmada', // formato único (minúsculas)
             'fecha_modificacion': FieldValue.serverTimestamp(),
           });
 
@@ -3525,7 +3525,7 @@ messaging.onBackgroundMessage(function(payload) {
           .collection('empresas').doc(empresaId)
           .collection('reservas').doc(reservaId)
           .update({
-            'estado': 'CANCELADA',
+            'estado': 'cancelada', // formato único (minúsculas)
             'fecha_modificacion': FieldValue.serverTimestamp(),
           });
 

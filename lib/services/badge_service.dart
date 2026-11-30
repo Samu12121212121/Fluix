@@ -99,12 +99,14 @@ class BadgeService {
     final sub4 = _db
         .collection('empresas').doc(empresaId)
         .collection('reservas')
-        .where('fecha', isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
-        .where('fecha', isLessThan: Timestamp.fromDate(fin))
-        .where('estado', isEqualTo: 'pendiente')
+        .where('fecha_hora', isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
+        .where('fecha_hora', isLessThan: Timestamp.fromDate(fin))
         .snapshots()
         .listen((snap) {
-      reservas = snap.docs.length;
+      // Pendientes en cualquier formato de estado
+      reservas = snap.docs
+          .where((d) => (d.data()['estado'] ?? '').toString().toLowerCase() == 'pendiente')
+          .length;
       emit();
     });
 

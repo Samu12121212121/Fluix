@@ -174,6 +174,10 @@ class _ConfiguracionReservasScreenState
   bool _cargando = true;
   bool _guardando = false;
   bool _activoWeb = true;
+  /// true = cada reserva entra «pendiente» y el negocio la acepta o rechaza;
+  /// false = se confirma sola. Vale para TODOS los canales (web, Explorar,
+  /// WhatsApp…). Lo lee la Cloud Function crearReserva.
+  bool _requiereConfirmacion = false;
   int _aforoMaximo = 2;
   late ConfigReservas _config;
   late TabController _tabCtrl;
@@ -191,6 +195,13 @@ class _ConfiguracionReservasScreenState
       .doc(widget.empresaId)
       .collection('configuracion')
       .doc('reservas');
+
+  /// Fuente única del modo de confirmación (ver functions/src/reservas/crearReserva.ts).
+  DocumentReference<Map<String, dynamic>> get _refConfirmacion => _db
+      .collection('empresas')
+      .doc(widget.empresaId)
+      .collection('config_reservas')
+      .doc('config');
 
   @override
   void initState() {
@@ -211,6 +222,8 @@ class _ConfiguracionReservasScreenState
     try {
       final snap = await _ref.get();
       final data = snap.exists ? snap.data() as Map<String, dynamic> : null;
+      final conf = await _refConfirmacion.get();
+      _requiereConfirmacion = conf.data()?['requiere_confirmacion'] == true;
       setState(() {
         _config = data != null
             ? ConfigReservas.fromMap(data)
@@ -236,6 +249,9 @@ class _ConfiguracionReservasScreenState
         'aforo_maximo_por_franja': _aforoMaximo,
       };
       await _ref.set(dataToSave, SetOptions(merge: true));
+      await _refConfirmacion.set({
+        'requiere_confirmacion': _requiereConfirmacion,
+      }, SetOptions(merge: true));
       
       // 2. Sincronizar con reservas_web para el formulario HTML
       await _sincronizarConfigWeb();
@@ -1382,6 +1398,37 @@ class _ConfiguracionReservasScreenState
                 color: _activoWeb ? _color : Colors.grey,
                 size: 22,
               ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // ── Modo de confirmación (todos los canales) ───────────────────────
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.grey[200]!),
+          ),
+          child: SwitchListTile(
+            value: _requiereConfirmacion,
+            onChanged: (v) => setState(() => _requiereConfirmacion = v),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            title: const Text('Confirmar cada reserva a mano',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                _requiereConfirmacion
+                    ? 'Las reservas entran como «pendientes». Te avisamos y tú las aceptas o '
+                      'rechazas; el cliente recibe la respuesta.'
+                    : 'Las reservas se confirman solas y el cliente recibe la confirmación al momento.',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ),
+            secondary: Icon(
+              _requiereConfirmacion ? Icons.how_to_reg : Icons.flash_on,
+              color: _color,
             ),
           ),
         ),

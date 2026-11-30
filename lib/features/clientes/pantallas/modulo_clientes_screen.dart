@@ -1353,7 +1353,7 @@ class _ModuloClientesScreenState extends State<ModuloClientesScreen> {
                             'tipo': 'nuevo_cliente',
                             'titulo': 'Nuevo cliente añadido',
                             'cuerpo': 'Se ha registrado el cliente: $nombre',
-                            'creado_en': Timestamp.now(),
+                            'timestamp': FieldValue.serverTimestamp(),
                             'leida': false,
                             'remitente_nombre': nombre,
                           }).ignore();
