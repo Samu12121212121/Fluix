@@ -391,8 +391,15 @@ genera o consume. «Plan» = qué pack lo desbloquea.
      `configuracion_reservas_screen`): el negocio gestiona reservas en `empresas/{id}/reservas`.
   2. **Pública web** (`/reservar/{empresaId}`, `pantalla_reserva_publica`, scripts
      `web/reservas*.js`): sin login; usa `configuracion/reservas` (lectura pública).
-  3. **App cliente B2C** (`reservas_cliente`, `detalle_negocio_screen`): reserva sobre
-     `negocios_publicos/{id}/reservas`.
+  3. **App cliente B2C** (`reservas_cliente`, `booking_sheet`): reserva sobre
+     `empresas/{empresaIdVinculada}/reservas` (solo cae en `negocios_publicos/{id}/reservas`
+     si el negocio no tiene empresa vinculada).
+  * Las tres escriben en `empresas/{id}/reservas`, pero ⚠️ con formatos distintos de `estado`
+    (MAYÚSCULAS en la app del negocio, minúsculas en B2C/TPV/enlaces de email) y de `fecha_hora`
+    (Timestamp o String ISO). Por eso las CFs disparan o no según el origen.
+  * ⚠️ `negocios_publicos/{id}/reservas` (`reserva_form_widget`, `onReservaPublicaCreada`,
+    `gestionarReservaPublica`, `expirarReservasPublicas`) **no tiene regla de creación** y el widget
+    no se usa en ninguna pantalla: es un flujo inactivo.
 * **Modelo unificado** (`reserva_unificada.dart`): fusiona las antiguas `citas` (TPV
   peluquería) y `reservas` (B2C/web). Estados: pendiente, confirmada, cancelada, completada.
 * **Emails y confirmaciones:** `onNuevaReserva*`, `onReservaConfirmada/Cancelada`,
@@ -905,9 +912,13 @@ también `crearCuentaConPlan`. El plan se cobra por Stripe y `stripeWebhook` act
 `packs_activos/addons_activos`.
 
 **B. Reserva pública.** Cliente abre `/reservar/{empresaId}` (o formulario embebido) →
-escribe en `negocios_publicos/{id}/reservas` → `onReservaPublicaCreada` envía email al
-negocio con botones JWT → `gestionarReservaPublica` confirma/rechaza → trigger de estado
-notifica al cliente → si no responde en el plazo, `expirarReservasPublicas` la caduca.
+escribe en `empresas/{id}/reservas` (`estado: PENDIENTE`, `origen: web`, sin login) →
+`onNuevaReserva` crea el aviso en la bandeja y envía push a los dispositivos de la empresa
+(⚠️ sin email al negocio: `onNuevaReservaEmail` solo actúa con `origen` B2C) → el negocio
+confirma o cancela en la app → `onReservaConfirmada`/`onReservaCancelada` +
+`onReservaEstadoCambiadoEmail` avisan al cliente (⚠️ email duplicado) → `onReservaCRM` da de
+alta o actualiza el cliente. El flujo con JWT (`onReservaPublicaCreada`/`gestionarReservaPublica`/
+`expirarReservasPublicas`) sobre `negocios_publicos/{id}/reservas` está inactivo (sin regla de creación).
 
 **C. Venta en el TPV con factura.** Pedido en TPV → cobro (efectivo/tarjeta/SumUp) → ticket
 (impresora) → según `ModoFacturacionTpv` se factura por venta o al cierre del día
