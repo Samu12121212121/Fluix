@@ -484,7 +484,9 @@ class _FormularioEsteticaPeluqueriaState extends State<FormularioEsteticaPeluque
       stream: FirebaseFirestore.instance
           .collection('empresas')
           .doc(widget.negocio.empresaIdVinculada)
-          .collection('empleados')
+          // Perfil público (sin datos personales) — lo mantiene el backend
+          .collection('profesionales_publicos')
+          .where('origen', isEqualTo: 'empleados')
           .where('activo', isEqualTo: true)
           .snapshots(),
       builder: (context, snapshot) {

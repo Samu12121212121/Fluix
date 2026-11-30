@@ -55,6 +55,11 @@ export { confirmarReserva, rechazarReserva } from "./notificacionesReservas";
 export { crearReserva, crearReservaWeb } from "./reservas/crearReserva";
 export { notificarReserva } from "./reservas/notificarReserva";
 export { recordatoriosReservas } from "./reservas/recordatorios";
+// ── SECRETOS: certificado VeriFactu y WhatsApp en Secret Manager ──
+export { guardarCertificadoVerifactu, eliminarCertificadoVerifactu } from "./certificadoVerifactu";
+export { guardarCredencialesWhatsApp } from "./whatsappCredenciales";
+// ── Perfil público del equipo (Explorar) sin datos personales ──
+export { sincronizarProfesionalUsuario, sincronizarProfesionalEmpleado } from "./profesionalesPublicos";
 export {
   onValoracionWrite,
   onValoracionBaja,
@@ -564,28 +569,6 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
       console.log(`✅ Respuesta enviada a ${emailRemitente}`);
     } catch (e) {
       console.error("onMensajeContactoRespondido email error:", e);
-    }
-  }
-);
-
-// ── TEST EMAIL (temporal — quitar tras diagnosticar) ──────────────────────────
-export const testEmail = onRequest(
-  { region: REGION, cors: true },
-  async (req, res) => {
-    if (req.method !== "POST") { res.status(405).send("POST only"); return; }
-    const to = req.body?.to || "sacoor80@gmail.com";
-    try {
-      const apiKey = process.env.RESEND_API_KEY || "";
-      if (!apiKey) { res.json({ ok: false, error: "RESEND_API_KEY not set" }); return; }
-      const result = await enviarPdfGenerico({
-        from: "Editorial Nazarí <noreply@fluixtech.com>",
-        to,
-        subject: "Test email desde Cloud Functions",
-        html: `<p>Email de prueba enviado desde la función. API Key presente: ${apiKey.length > 0 ? 'SÍ ('+apiKey.slice(0,8)+'...)' : 'NO'}</p>`,
-      });
-      res.json({ ok: result.exito, id: result.id, error: result.error });
-    } catch (e: any) {
-      res.json({ ok: false, error: e.message });
     }
   }
 );
@@ -4227,8 +4210,6 @@ function _opcionesEnvioMundo(pesoGramos: number): Stripe.Checkout.SessionCreateP
 // ─────────────────────────────────────────────────────────────────────────────
 const NAZARI_EMPRESA_ID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
 
-// Secret para sincronizarLibroStripeTest — mover a STRIPE_SYNC_SECRET en .env
-const STRIPE_SYNC_SECRET = process.env.STRIPE_SYNC_SECRET ?? "fluix-stripe-test-2026";
 
 /** Lee un item de catalogo_web y valida que está disponible para venta. */
 async function _resolverItemCatalogoNazari(catalogoId: string): Promise<{
@@ -4988,271 +4969,6 @@ export const sincronizarLibroStripe = onDocumentWritten(
       stripe_sync_ts:    admin.firestore.FieldValue.serverTimestamp(),
     });
     console.log(`📝 [LIVE] OK → product: ${stripeProductId} | price: ${stripePriceId} | link: ${paymentLink || "n/a"}`);
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// sincronizarLibroStripeTest — Sincroniza UN libro específico de Nazarí en el
-//   entorno TEST de Stripe. Idempotente: omite si ya existe, --force lo rehace.
-//   Guarda los IDs TEST en campos _test separados, sin tocar los LIVE.
-//
-// Uso:
-//   curl -X POST \
-//     -H "x-sync-secret: fluix-stripe-test-2026" \
-//     -H "Content-Type: application/json" \
-//     -d '{"libroId":"ID_DEL_LIBRO"}' \
-//     https://REGION-planeaapp-4bea4.cloudfunctions.net/sincronizarLibroStripeTest
-//
-//   Añadir {"force":true} para regenerar aunque ya existan los IDs TEST.
-// ─────────────────────────────────────────────────────────────────────────────
-export const sincronizarLibroStripeTest = onRequest(
-  { region: REGION, cors: true },
-  async (req, res) => {
-    if (req.method !== "POST") { res.status(405).json({ error: "POST requerido" }); return; }
-    if (!STRIPE_SYNC_SECRET || req.headers["x-sync-secret"] !== STRIPE_SYNC_SECRET) {
-      res.status(401).json({ error: "No autorizado" }); return;
-    }
-
-    const libroId: string = req.body?.libroId || "";
-    const force:   boolean = req.body?.force === true;
-    if (!libroId) { res.status(400).json({ error: "Falta libroId" }); return; }
-
-    let stripe: Stripe;
-    let connOpts: Stripe.RequestOptions | undefined;
-    let mode: string;
-    try {
-      const cfg = await getNazariStripeConfig(true);
-      stripe    = cfg.stripe;
-      connOpts  = cfg.connOpts;
-      mode      = cfg.mode;
-    } catch (e: any) {
-      console.error("❌ [TEST] Config Stripe:", e.message);
-      res.status(500).json({ error: e.message }); return;
-    }
-
-    const libroRef  = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("libros").doc(libroId);
-    const libroSnap = await libroRef.get();
-    if (!libroSnap.exists) { res.status(404).json({ error: `Libro ${libroId} no encontrado` }); return; }
-    const libro = libroSnap.data()!;
-
-    console.log(`🧪 [${mode}] Sincronizando "${libro.titulo}" (${libroId})`);
-
-    const parsePrecio = (p: string) =>
-      Math.round(parseFloat((p || "0").replace(",", ".").replace(/[^0-9.]/g, "")) * 100);
-    const precioNum = parsePrecio(libro.precio);
-
-    // ── Producto ──────────────────────────────────────────────────────────────
-    let productId: string = libro.stripe_product_id_test || "";
-    if (!productId || force) {
-      const pd: Stripe.ProductCreateParams = {
-        name: libro.titulo || "Libro",
-        metadata: { catalogo_id: libroId, empresa_id: NAZARI_EMPRESA_ID, autor: libro.autor || "", isbn: libro.isbn || "", mode: "test" },
-      };
-      if (libro.sinopsis)   pd.description = (libro.sinopsis as string).slice(0, 500);
-      if (libro.imagen_url && /^https:\/\//.test(libro.imagen_url as string)) pd.images = [encodeURI(libro.imagen_url as string)];
-
-      if (productId && force) {
-        await stripe.products.update(productId, pd as unknown as Stripe.ProductUpdateParams, connOpts);
-        console.log(`🔄 [${mode}] Producto actualizado: ${productId}`);
-      } else {
-        const prod = await stripe.products.create(pd, connOpts);
-        productId  = prod.id;
-        console.log(`✅ [${mode}] Producto creado: ${productId}`);
-      }
-    } else {
-      console.log(`⏭  [${mode}] Producto ya existe: ${productId}`);
-    }
-
-    // ── Precio ────────────────────────────────────────────────────────────────
-    let priceId: string = libro.stripe_price_id_test || "";
-    if ((!priceId || force) && precioNum > 0) {
-      if (priceId && force) await stripe.prices.update(priceId, { active: false }, connOpts);
-      const price = await stripe.prices.create(
-        { product: productId, unit_amount: precioNum, currency: "eur" },
-        connOpts
-      );
-      priceId = price.id;
-      console.log(`💶 [${mode}] Precio: ${priceId} (${precioNum / 100} €)`);
-    } else {
-      console.log(`⏭  [${mode}] Precio ya existe: ${priceId}`);
-    }
-
-    // ── Payment Link ──────────────────────────────────────────────────────────
-    let paymentLinkUrl: string = libro.payment_link_test || "";
-    if ((!paymentLinkUrl || force) && priceId) {
-      const pl = await stripe.paymentLinks.create({
-        line_items: [{ price: priceId, quantity: 1 }],
-        metadata: {
-          empresa_id:    NAZARI_EMPRESA_ID,
-          tipo:          "pedido_nazari",
-          libro_id:      libroId,
-          libro_titulo:  (libro.titulo as string) || "Libro",
-          precio_str:    (libro.precio as string) || "",
-        },
-      }, connOpts);
-      paymentLinkUrl = pl.url;
-      console.log(`🔗 [${mode}] Payment Link: ${paymentLinkUrl}`);
-    } else {
-      console.log(`⏭  [${mode}] Payment Link ya existe: ${paymentLinkUrl}`);
-    }
-
-    // ── Firestore ─────────────────────────────────────────────────────────────
-    await libroRef.update({
-      stripe_product_id_test: productId,
-      stripe_price_id_test:   priceId,
-      payment_link_test:      paymentLinkUrl,
-      stripe_test_sync_ts:    admin.firestore.FieldValue.serverTimestamp(),
-    });
-    console.log(`📝 [${mode}] OK → product: ${productId} | price: ${priceId} | link: ${paymentLinkUrl}`);
-
-    res.status(200).json({
-      modo:          mode,
-      libro_id:      libroId,
-      titulo:        libro.titulo,
-      product_id:    productId,
-      price_id:      priceId,
-      payment_link:  paymentLinkUrl,
-    });
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// migrarLibrosStripe — Migración puntual: sube todos los libros existentes de
-//   Nazarí a Stripe. Llamar UNA sola vez via GET con el header secreto.
-//
-// Uso:
-//   curl -H "x-migration-secret: fluix-migrate-2026" \
-//     https://europe-west1-planeaapp-4bea4.cloudfunctions.net/migrarLibrosStripe
-// ─────────────────────────────────────────────────────────────────────────────
-// ── Test: crea pedido de prueba para verificar notificaciones ────────────────
-export const crearPedidoPruebaTest = onRequest(
-  { region: REGION },
-  async (req, res) => {
-    if (!STRIPE_SYNC_SECRET || req.headers["x-sync-secret"] !== STRIPE_SYNC_SECRET) {
-      res.status(401).json({ error: "No autorizado" }); return;
-    }
-    const libroId = (req.body?.libroId || "33-suenos") as string;
-    const libroSnap = await db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("libros").doc(libroId).get();
-    const libro = libroSnap.data() ?? {};
-    const totalEuros = parseFloat((libro.precio as string || "10").replace(",", ".").replace(/[^0-9.]/g, ""));
-    const contadorRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("contadores").doc("tickets");
-    let numTicket = 1;
-    const contSnap = await contadorRef.get();
-    numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-    await contadorRef.set({ ultimo: numTicket }, { merge: true });
-    const pedidoRef = await db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("pedidos").add({
-      empresa_id: NAZARI_EMPRESA_ID, numero_ticket: numTicket,
-      cliente_nombre: "Cliente Prueba TEST", cliente_correo: "test@test.com",
-      origen: "web_nazari", estado: "pendiente", estado_pago: "pagado", metodo_pago: "tarjeta",
-      lineas: [{ libro_id: libroId, producto_nombre: libro.titulo || libroId, cantidad: 1, precio_unitario: parseFloat((totalEuros/1.04).toFixed(2)), porcentaje_iva: 4 }],
-      subtotal: parseFloat((totalEuros/1.04).toFixed(2)), importe_iva: parseFloat((totalEuros - totalEuros/1.04).toFixed(2)), total: totalEuros,
-      livemode: false, notas_internas: "PEDIDO DE PRUEBA — borrar después",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    // Notificación directa (onNuevoPedido salta web_nazari para evitar duplicados)
-    const cuerpoTest = `Cliente Prueba TEST — €${totalEuros.toFixed(2)} (web Editorial Nazarí · TEST)`;
-    try {
-      await db.collection("notificaciones").doc(NAZARI_EMPRESA_ID).collection("items").add({
-        titulo: "📦 Nuevo Pedido Web (TEST)",
-        cuerpo: cuerpoTest,
-        tipo: "pedidoNuevo",
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
-        leida: false,
-        modulo_destino: "pedidos",
-        entidad_id: pedidoRef.id,
-        remitente_nombre: "Cliente Prueba TEST",
-        remitente_email: "test@test.com",
-      });
-      await enviarNotificacionEmpresa(NAZARI_EMPRESA_ID, "📦 Nuevo Pedido Web (TEST)", cuerpoTest,
-        { tipo: "nuevo_pedido", pedido_id: pedidoRef.id, origen: "web_nazari" });
-    } catch (_) {}
-    console.log(`🧪 Pedido prueba #${numTicket} creado: ${pedidoRef.id}`);
-    res.status(200).json({ pedido_id: pedidoRef.id, numero_ticket: numTicket, mensaje: "Pedido + notificación creados directamente" });
-  }
-);
-
-export const migrarLibrosStripe = onRequest(
-  { region: REGION, timeoutSeconds: 540 },
-  async (req, res) => {
-    if (req.headers["x-migration-secret"] !== "fluix-migrate-2026") {
-      res.status(401).json({ error: "No autorizado" });
-      return;
-    }
-
-    const secretKey: string = stripeSecretKey.value() || "";
-    if (!secretKey) {
-      res.status(500).json({ error: "STRIPE_SECRET_KEY no configurada" });
-      return;
-    }
-
-    const stripe = new Stripe(secretKey, { apiVersion: "2024-06-20" });
-    const parsePrecio = (p: string) =>
-      Math.round(parseFloat((p || "0").replace(",", ".").replace(/[^0-9.]/g, "")) * 100);
-
-    const snap = await db
-      .collection("empresas")
-      .doc(NAZARI_EMPRESA_ID)
-      .collection("libros")
-      .get();
-
-    const resultados: Array<{ id: string; titulo: string; estado: string; stripe_product_id?: string }> = [];
-
-    for (const doc of snap.docs) {
-      const libro = doc.data();
-
-      if (libro.stripe_product_id) {
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: "ya_sincronizado", stripe_product_id: libro.stripe_product_id });
-        continue;
-      }
-
-      try {
-        const productData: Stripe.ProductCreateParams = {
-          name:     libro.titulo || "Libro",
-          metadata: {
-            catalogo_id: doc.id,
-            empresa_id:  NAZARI_EMPRESA_ID,
-            autor:        libro.autor  || "",
-            isbn:         libro.isbn   || "",
-          },
-        };
-        if (libro.sinopsis)   productData.description = (libro.sinopsis as string).slice(0, 500);
-        if (libro.imagen_url) productData.images      = [encodeURI(libro.imagen_url as string)];
-
-        const prod = await stripe.products.create(productData);
-
-        let stripePriceId = "";
-        const precioNum = parsePrecio(libro.precio);
-        if (precioNum > 0) {
-          const price = await stripe.prices.create({
-            product:     prod.id,
-            unit_amount: precioNum,
-            currency:    "eur",
-          });
-          stripePriceId = price.id;
-        }
-
-        await doc.ref.update({
-          stripe_product_id: prod.id,
-          stripe_price_id:   stripePriceId,
-          stripe_sync_ts:    admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: "creado", stripe_product_id: prod.id });
-        // pequeña pausa para respetar rate limits de Stripe
-        await new Promise(r => setTimeout(r, 80));
-      } catch (e: any) {
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: `error: ${e.message}` });
-      }
-    }
-
-    const creados = resultados.filter(r => r.estado === "creado").length;
-    const yaSync  = resultados.filter(r => r.estado === "ya_sincronizado").length;
-    const errores = resultados.filter(r => r.estado.startsWith("error")).length;
-
-    console.log(`✅ Migración completada: ${creados} creados, ${yaSync} ya sincronizados, ${errores} errores`);
-    res.status(200).json({ resumen: { creados, ya_sincronizados: yaSync, errores }, detalle: resultados });
   }
 );
 

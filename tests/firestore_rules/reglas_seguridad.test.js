@@ -2,8 +2,8 @@
 //
 // Requiere el emulador de Firestore:
 //   npm i -D firebase-tools @firebase/rules-unit-testing firebase
-//   npx firebase emulators:exec --only firestore --project demo-fluix \
-//     "node --test tests/firestore_rules/reglas_seguridad.test.js"
+//   npx firebase emulators:exec --only firestore,storage --project demo-fluix \
+//     "node --test --test-concurrency=1 tests/firestore_rules/"
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -173,4 +173,54 @@ test("formulario web sin login sigue pudiendo crear reservas pendientes", async 
     fecha_hora: futuro(DIA) }));
   await assertFails(setDoc(doc(anon, "empresas/victima/reservas/w2"), {
     nombre_cliente: "Web", telefono_cliente: "600111222", estado: "CONFIRMADA", origen: "web" }));
+});
+
+// ── Datos personales del equipo ───────────────────────────────────────────────
+
+test("un cliente B2C NO lee usuarios del equipo (nóminas); sí el perfil público", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "usuarios/staffV"), { rol: "staff", empresa_id: "victima", activo: true,
+      datos_nomina: { iban: "ES00 0000", salario_bruto_mensual: 1800 } });
+    await setDoc(doc(db, "usuarios/c1"), { rol: "clienteFinal", empresa_id: "" });
+    await setDoc(doc(db, "empresas/victima/empleados/e1"), { nombre: "Pepa", dni: "123X" });
+    await setDoc(doc(db, "empresas/victima/profesionales_publicos/staffV"),
+      { nombre: "Sara", origen: "usuarios", activo: true });
+  });
+  const cli = usuario("c1");
+  await assertFails(getDoc(doc(cli, "usuarios/staffV")));
+  await assertFails(getDocs(query(collection(cli, "usuarios"), where("activo", "==", true))));
+  await assertFails(getDoc(doc(cli, "empresas/victima/empleados/e1")));
+  await assertSucceeds(getDocs(query(collection(cli, "empresas/victima/profesionales_publicos"),
+    where("origen", "==", "usuarios"), where("activo", "==", true))));
+  await assertFails(setDoc(doc(cli, "empresas/victima/profesionales_publicos/x"), { nombre: "x" }));
+  // Un compañero de la empresa sí puede leerlo
+  await assertSucceeds(getDoc(doc(usuario("adminV"), "usuarios/staffV")));
+});
+
+// ── Configuración sensible y Stripe ───────────────────────────────────────────
+
+test("certificado y WhatsApp: el staff no los lee; nadie guarda secretos en claro", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "usuarios/staffV"), { rol: "staff", empresa_id: "victima" });
+    await setDoc(doc(db, "empresas/victima/configuracion/certificado_verifactu"), { nombre_archivo: "a.p12" });
+    await setDoc(doc(db, "empresas/victima/configuracion/whatsapp_bot"), { phone_number_id: "1" });
+    await setDoc(doc(db, "empresas/victima/configuracion/general"), { x: 1 });
+  });
+  const staff = usuario("staffV");
+  await assertFails(getDoc(doc(staff, "empresas/victima/configuracion/certificado_verifactu")));
+  await assertFails(getDoc(doc(staff, "empresas/victima/configuracion/whatsapp_bot")));
+  await assertSucceeds(getDoc(doc(staff, "empresas/victima/configuracion/general")));
+  const admin = usuario("adminV");
+  await assertSucceeds(getDoc(doc(admin, "empresas/victima/configuracion/certificado_verifactu")));
+  await assertFails(setDoc(doc(admin, "empresas/victima/configuracion/certificado_verifactu"),
+    { p12Base64: "AAA", password: "x" }));
+  await assertFails(updateDoc(doc(admin, "empresas/victima/configuracion/whatsapp_bot"), { access_token: "EAAB" }));
+  await assertSucceeds(updateDoc(doc(admin, "empresas/victima/configuracion/whatsapp_bot"), { instrucciones_bot: "hola" }));
+});
+
+test("nadie sin sesión puede cambiar la cuenta de Stripe de un negocio", async () => {
+  const anon = env.unauthenticatedContext().firestore();
+  await assertFails(setDoc(doc(anon, "empresas/victima/integraciones/stripe"), { stripe_account_id: "acct_atacante" }));
 });

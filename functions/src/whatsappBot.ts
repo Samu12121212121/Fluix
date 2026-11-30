@@ -2,6 +2,8 @@ import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Anthropic from "@anthropic-ai/sdk";
 import fetch from "node-fetch";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
+import { credencialesWhatsApp, empresaPorNumeroWhatsApp, verifyTokenValido } from "./whatsappCredenciales";
 
 const REGION = "europe-west1";
 const db = admin.firestore();
@@ -75,9 +77,7 @@ export const whatsappWebhook = onRequest(
       const token = req.query["hub.verify_token"];
       const challenge = req.query["hub.challenge"];
       if (mode === "subscribe" && token) {
-        const snap = await db.collectionGroup("whatsapp_bot")
-          .where("verify_token", "==", token).limit(1).get();
-        if (!snap.empty) {
+        if (await verifyTokenValido(String(token))) {
           console.log("✅ WhatsApp webhook verificado");
           res.status(200).send(challenge);
           return;
@@ -132,23 +132,22 @@ export const whatsappWebhook = onRequest(
           return;
         }
 
-        const configSnap = await db.collectionGroup("whatsapp_bot")
-          .where("phone_number_id", "==", phoneNumberId)
-          .where("activo", "==", true).limit(1).get();
-
-        if (configSnap.empty) {
+        // Índice número → empresa (whatsapp_numeros, solo backend)
+        const empresaId = await empresaPorNumeroWhatsApp(String(phoneNumberId));
+        const config = empresaId
+          ? (await db.collection("empresas").doc(empresaId)
+              .collection("configuracion").doc("whatsapp_bot").get()).data()
+          : undefined;
+        const cred = empresaId ? await credencialesWhatsApp(empresaId) : null;
+        if (!empresaId || !config || config.activo !== true || !cred) {
           res.status(200).send("OK");
           return;
         }
 
-        const configDoc = configSnap.docs[0];
-        const config    = configDoc.data();
-        const empresaId = configDoc.ref.parent.parent!.parent.id;
-
         procesarMensajeBot({
           empresaId, mensaje: mensajeUsuario, tipoMensaje,
           telefonoCliente: clientePhone, nombreCliente: contactName,
-          phoneNumberId, accessToken: config.access_token,
+          phoneNumberId, accessToken: cred.accessToken,
           instruccionesBot: config.instrucciones_bot ?? "",
           nombreNegocio: config.nombre_negocio ?? "Negocio",
           sector: config.sector ?? "",
@@ -464,15 +463,11 @@ export const enviarPlantillaWhatsApp = onCall(
     if (!empresaId || !telefono || !plantilla) {
       throw new HttpsError("invalid-argument", "Faltan parámetros: empresaId, telefono, plantilla");
     }
+    await verificarAuthYEmpresa(req, empresaId);
 
-    const configDoc = await db.collection("empresas").doc(empresaId)
-      .collection("configuracion").doc("whatsapp_bot").get();
-
-    if (!configDoc.exists) {
-      throw new HttpsError("not-found", "Configuración WhatsApp no encontrada");
-    }
-
-    const { phone_number_id, access_token } = configDoc.data()!;
+    const cred = await credencialesWhatsApp(empresaId);
+    if (!cred) throw new HttpsError("not-found", "Configuración WhatsApp no encontrada");
+    const { phoneNumberId: phone_number_id, accessToken: access_token } = cred;
 
     const body = {
       messaging_product: "whatsapp",
@@ -529,14 +524,12 @@ export const enviarMensajeAdminWhatsApp = onCall(
     if (!empresaId || !telefonoCliente || !chatId || !texto) {
       throw new HttpsError("invalid-argument", "Faltan parámetros");
     }
+    await verificarAuthYEmpresa(req, empresaId);
 
     // Cargar config WhatsApp
-    const configDoc = await db.collection("empresas").doc(empresaId)
-      .collection("configuracion").doc("whatsapp_bot").get();
-
-    if (!configDoc.exists) throw new HttpsError("not-found", "Config WhatsApp no encontrada");
-
-    const { phone_number_id, access_token } = configDoc.data()!;
+    const cred = await credencialesWhatsApp(empresaId);
+    if (!cred) throw new HttpsError("not-found", "Config WhatsApp no encontrada");
+    const { phoneNumberId: phone_number_id, accessToken: access_token } = cred;
     const now = admin.firestore.Timestamp.now();
 
     // Guardar en Firestore
@@ -575,6 +568,7 @@ export const cambiarEstadoChatBot = onCall(
     if (!empresaId || !chatId || !estado) {
       throw new HttpsError("invalid-argument", "Faltan parámetros");
     }
+    await verificarAuthYEmpresa(req, empresaId);
 
     await db.collection("empresas").doc(empresaId)
       .collection("chats_bot").doc(chatId)

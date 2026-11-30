@@ -101,3 +101,20 @@ export async function verificarPropietarioPlataforma(
   return uid;
 }
 
+
+/**
+ * Verifica que el usuario es propietario o admin de la empresa
+ * (o admin de plataforma).
+ * @returns uid del usuario
+ */
+export async function verificarAdminEmpresa(
+  request: CallableRequest,
+  empresaId: string
+): Promise<string> {
+  const uid = await verificarAuthYEmpresa(request, empresaId);
+  const u = (await db.collection("usuarios").doc(uid).get()).data() ?? {};
+  if (u.es_plataforma_admin === true || u.rol === "propietario" || u.rol === "admin") {
+    return uid;
+  }
+  throw new HttpsError("permission-denied", "Solo el propietario o un administrador puede hacer esto.");
+}

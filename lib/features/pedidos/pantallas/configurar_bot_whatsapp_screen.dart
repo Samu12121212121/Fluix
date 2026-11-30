@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 
 /// Pantalla para configurar el bot de WhatsApp de la empresa.
-/// Guarda la config en empresas/{empresaId}/configuracion/whatsapp_bot
+/// Ajustes del bot → empresas/{empresaId}/configuracion/whatsapp_bot.
+/// El Access Token y el Verify Token NO se guardan en Firestore: van a
+/// Secret Manager mediante la Cloud Function guardarCredencialesWhatsApp.
 class ConfigurarBotWhatsAppScreen extends StatefulWidget {
   final String empresaId;
   const ConfigurarBotWhatsAppScreen({super.key, required this.empresaId});
@@ -28,6 +31,9 @@ class _ConfigurarBotWhatsAppScreenState
   bool _mostrarToken = false;
   bool _cargando = true;
   bool _guardando = false;
+  /// Ya hay un token guardado en el servidor (no se muestra nunca).
+  bool _tokenConfigurado = false;
+  bool _verifyConfigurado = false;
 
   DocumentReference get _configRef => FirebaseFirestore.instance
       .collection('empresas')
@@ -58,8 +64,10 @@ class _ConfigurarBotWhatsAppScreenState
       if (doc.exists) {
         final data = doc.data() as Map<String, dynamic>? ?? {};
         _phoneNumberIdCtrl.text = data['phone_number_id'] ?? '';
-        _accessTokenCtrl.text = data['access_token'] ?? '';
-        _verifyTokenCtrl.text = data['verify_token'] ?? '';
+        _tokenConfigurado = data['access_token_configurado'] == true ||
+            (data['access_token'] as String? ?? '').isNotEmpty;
+        _verifyConfigurado = data['verify_token_hash'] != null ||
+            (data['verify_token'] as String? ?? '').isNotEmpty;
         _instruccionesCtrl.text = data['instrucciones_bot'] ?? '';
         _nombreNegocioCtrl.text = data['nombre_negocio'] ?? '';
         _sectorCtrl.text = data['sector'] ?? '';
@@ -76,10 +84,24 @@ class _ConfigurarBotWhatsAppScreenState
     if (!_formKey.currentState!.validate()) return;
     setState(() => _guardando = true);
     try {
+      // 1. Credenciales → Secret Manager (vacío = mantener las actuales)
+      await FirebaseFunctions.instanceFor(region: 'europe-west1')
+          .httpsCallable('guardarCredencialesWhatsApp')
+          .call({
+        'empresaId': widget.empresaId,
+        'phoneNumberId': _phoneNumberIdCtrl.text.trim(),
+        if (_accessTokenCtrl.text.trim().isNotEmpty)
+          'accessToken': _accessTokenCtrl.text.trim(),
+        if (_verifyTokenCtrl.text.trim().isNotEmpty)
+          'verifyToken': _verifyTokenCtrl.text.trim(),
+      });
+      _accessTokenCtrl.clear();
+      _verifyTokenCtrl.clear();
+      _tokenConfigurado = true;
+      _verifyConfigurado = true;
+
+      // 2. Ajustes no secretos del bot
       await _configRef.set({
-        'phone_number_id': _phoneNumberIdCtrl.text.trim(),
-        'access_token': _accessTokenCtrl.text.trim(),
-        'verify_token': _verifyTokenCtrl.text.trim(),
         'instrucciones_bot': _instruccionesCtrl.text.trim(),
         'nombre_negocio': _nombreNegocioCtrl.text.trim(),
         'sector': _sectorCtrl.text.trim(),
@@ -220,7 +242,9 @@ class _ConfigurarBotWhatsAppScreenState
                       obscureText: !_mostrarToken,
                       decoration: InputDecoration(
                         labelText: 'Access Token',
-                        hintText: 'Token permanente de Meta',
+                        hintText: _tokenConfigurado
+                            ? 'Guardado de forma segura · escribe uno nuevo para cambiarlo'
+                            : 'Token permanente de Meta',
                         prefixIcon: const Icon(Icons.vpn_key),
                         suffixIcon: IconButton(
                           icon: Icon(_mostrarToken
@@ -234,17 +258,19 @@ class _ConfigurarBotWhatsAppScreenState
                         filled: true,
                         fillColor: Colors.white,
                       ),
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty) ? 'Obligatorio' : null,
+                      validator: (v) => (!_tokenConfigurado &&
+                              (v == null || v.trim().isEmpty)) ? 'Obligatorio' : null,
                     ),
                     const SizedBox(height: 12),
                     _campo(
                       controller: _verifyTokenCtrl,
                       label: 'Verify Token',
-                      hint: 'Token que pusiste en la config del webhook de Meta',
+                      hint: _verifyConfigurado
+                          ? 'Guardado · escribe uno nuevo para cambiarlo'
+                          : 'Token que pusiste en la config del webhook de Meta',
                       icon: Icons.verified_user,
-                      validator: (v) =>
-                          (v == null || v.trim().isEmpty) ? 'Obligatorio' : null,
+                      validator: (v) => (!_verifyConfigurado &&
+                              (v == null || v.trim().isEmpty)) ? 'Obligatorio' : null,
                     ),
 
                     const SizedBox(height: 16),

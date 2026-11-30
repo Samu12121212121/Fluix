@@ -463,7 +463,9 @@ class _BookingSheetState extends State<_BookingSheet> {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('empresas').doc(widget.negocio.empresaIdVinculada)
-          .collection('empleados')
+          // Perfil público (sin datos personales) — lo mantiene el backend
+          .collection('profesionales_publicos')
+          .where('origen', isEqualTo: 'empleados')
           .snapshots(),
       builder: (_, snap) {
         final docs = snap.data?.docs ?? [];

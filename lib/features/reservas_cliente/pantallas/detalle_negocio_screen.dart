@@ -2396,7 +2396,9 @@ class _TabProfesionalesState extends State<_TabProfesionales> {
     final col = widget.negocio.empresaIdVinculada.isNotEmpty
         ? FirebaseFirestore.instance
             .collection('empresas').doc(widget.negocio.empresaIdVinculada)
-            .collection('empleados')
+            // Perfil público (sin DNI/IBAN/salario) — lo mantiene el backend
+            .collection('profesionales_publicos')
+            .where('origen', isEqualTo: 'empleados')
             .where('visible_publico', isEqualTo: true)
         : FirebaseFirestore.instance
             .collection('negocios_publicos').doc(widget.negocio.id)

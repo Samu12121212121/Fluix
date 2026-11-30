@@ -86,6 +86,19 @@ service cloud.firestore {
     return !exists(ruta) || get(ruta).data.get('requiere_confirmacion', false) == false;
   }
 
+  // Documentos de configuracion/ que solo ven propietario/admin.
+  function DOCS_CONFIG_SENSIBLES() {
+    return ['certificado_verifactu', 'whatsapp_bot'];
+  }
+
+  // Campos que jamás deben guardarse en Firestore (van a Secret Manager).
+  function CAMPOS_SECRETOS() {
+    // (google_reviews.api_key es una clave de Places de uso en cliente,
+    //  protegida por restricción de app/referrer en Google Cloud)
+    return ['p12Base64', 'password', 'access_token', 'verify_token',
+            'refresh_token', 'client_secret', 'smtp_password'];
+  }
+
   // Cuenta demo pública (datos ficticios).
   function esCuentaDemo(empresaId) {
     return esUsuarioReal()
@@ -228,11 +241,14 @@ service cloud.firestore {
       && resource.data.empresa_id == getUserData().empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario');
     allow read: if esPlataformaAdmin();
-    // Lectura pública de usuarios activos para selección de profesional B2C
-    // Cubre tanto get() individual como list() en queries con filtro empresa_id
-    allow read: if isAuth()
-      && resource.data.get('activo', false) == true
-      && resource.data.empresa_id is string;
+    // Compañeros de la misma empresa (equipo, cuadrantes, TPV…).
+    // Los clientes B2C NO leen usuarios: usan profesionales_publicos.
+    allow read: if esUsuarioReal()
+      && existeUsuarioDoc()
+      && resource.data.get('empresa_id', '') != ''
+      && (resource.data.empresa_id == getUserData().get('empresa_id', '')
+          || getUserData().get('empresa_ids', []).hasAny([resource.data.empresa_id]))
+      && getRol() in ['propietario', 'admin', 'staff', 'empleado'];
     allow list: if (esUsuarioReal() && existeUsuarioDoc()
         && (getRol() == 'admin' || getRol() == 'propietario'))
       || esPlataformaAdmin();
@@ -673,8 +689,15 @@ service cloud.firestore {
 
     // ── EMPLEADOS — lectura pública para formularios B2C ──────────────────
     match /empleados/{empleadoId} {
-      allow read: if true; // Lectura pública para que B2C pueda seleccionar empleado
+      // Solo la empresa. Explorar usa profesionales_publicos (sin datos personales).
+      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+    }
+
+    // Perfil público del equipo (nombre, cargo, foto). Lo escribe el backend.
+    match /profesionales_publicos/{profId} {
+      allow read: if true;
+      allow write: if false;
     }
 
     // ⛔ CITAS DEPRECADAS — mantener solo para migración, eliminar en 30 días
@@ -1202,9 +1225,10 @@ service cloud.firestore {
 
     match /integraciones/{integracionId} {
       allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Las Cloud Functions (OAuth de Stripe) usan Admin SDK y no necesitan
+      // regla. NUNCA permitir escritura sin autenticar: permitiría cambiar la
+      // cuenta de cobro (stripe_account_id) de cualquier negocio.
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      // Permitir escribir desde Cloud Functions (OAuth callback)
-      allow write: if !isAuth() && integracionId == 'stripe';
     }
 
     // ── PRODUCTOS DE TIENDA ONLINE ─────────────────────────────────────────
@@ -1373,8 +1397,16 @@ service cloud.firestore {
       allow read: if docId == 'vacaciones';          // Config de vacaciones/festivos
       allow read: if docId == 'pack_seleccion';     // Pack La Selección Nazarí — lectura pública para la web
       allow read: if docId == 'web_version';        // Timestamps de versión — lectura pública para invalidar caché web
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow create, update, delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Documentos con datos de credenciales: solo propietario/admin.
+      allow read: if (perteneceAEmpresa(empresaId) && !(docId in DOCS_CONFIG_SENSIBLES()))
+        || esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // El certificado solo lo escriben las Cloud Functions (Secret Manager);
+      // ningún documento de configuración puede guardar secretos en claro.
+      allow create, update: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
+        && docId != 'certificado_verifactu'
+        && !request.resource.data.keys().hasAny(CAMPOS_SECRETOS());
+      allow delete: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
+        && docId != 'certificado_verifactu';
     }
 
     // ── FESTIVOS (calendario de vacaciones) ──────────────────────────────────

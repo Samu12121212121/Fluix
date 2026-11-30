@@ -5,234 +5,186 @@ service firebase.storage {
     // ═══════════════════════════════════════════════════════════════════════════
     // STORAGE RULES — Fluix CRM
     //
-    // LIMITACIÓN: Storage rules NO pueden consultar Firestore.
-    // No es posible verificar empresa_id del usuario contra Firestore.
-    // Se usa request.auth != null como mínimo + custom claims si disponibles.
-    // Las rutas más sensibles (certificados) están bloqueadas: solo Admin SDK.
+    // Se consulta Firestore (usuarios/{uid}) para saber a qué empresa pertenece
+    // quien sube o lee un archivo. Antes bastaba con tener sesión iniciada, lo
+    // que permitía a cualquier cliente B2C leer nóminas/contratos/DNI de otras
+    // empresas o sustituir el JavaScript que cargan sus webs.
+    //
+    // ⚠️ Primer despliegue: Firebase pedirá conceder a Storage permiso para
+    //    leer Firestore («cross-service rules»). Hay que aceptarlo.
     // ═══════════════════════════════════════════════════════════════════════════
 
-    // ── FUNCIÓN AUXILIAR ────────────────────────────────────────────────────
-    // Verificar custom claim de empresa (si se implementa en el futuro)
-    // function perteneceAEmpresa(empresaId) {
-    //   return request.auth.token.empresa_id == empresaId;
-    // }
+    function usuario() {
+      return firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data;
+    }
 
-    // ── RUTAS PÚBLICAS (catálogo web, logo, web content) ────────────────────
+    function esPlataforma() {
+      return request.auth != null
+        && (request.auth.token.get('plataforma_admin', false) == true
+            || usuario().get('es_plataforma_admin', false) == true);
+    }
 
-    // Zona pública de la empresa (logo, galería, productos, servicios)
+    // Miembro (cualquier rol de empleado) de la empresa, o admin de plataforma.
+    function esMiembro(empresaId) {
+      let u = usuario();
+      return request.auth != null
+        && (u.get('es_plataforma_admin', false) == true
+            || (u.get('activo', true) != false
+                && u.get('rol', '') in ['propietario', 'admin', 'staff', 'empleado']
+                && (u.get('empresa_id', '') == empresaId
+                    || u.get('empresa_ids', []).hasAny([empresaId]))));
+    }
+
+    // Admin/propietario del negocio público (vía su empresa vinculada).
+    function esAdminNegocio(negocioId) {
+      let n = firestore.get(/databases/(default)/documents/negocios_publicos/$(negocioId)).data;
+      let u = usuario();
+      return request.auth != null
+        && (u.get('es_plataforma_admin', false) == true
+            || (u.get('rol', '') in ['propietario', 'admin']
+                && u.get('empresa_id', '') == n.get('empresaIdVinculada', '-')));
+    }
+
+    function imagen(maxMb) {
+      return request.resource.size < maxMb * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function pdfOImagen(maxMb) {
+      return request.resource.size < maxMb * 1024 * 1024
+        && (request.resource.contentType == 'application/pdf'
+            || request.resource.contentType.matches('image/.*'));
+    }
+
+    // ── ZONAS PÚBLICAS DE LA EMPRESA (lectura libre, escribe la empresa) ─────
+
     match /empresas/{empresaId}/public/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // Logo de la empresa — visible públicamente (para la web)
     match /empresas/{empresaId}/logo.jpg {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 5 * 1024 * 1024  // max 5MB
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(5);
     }
 
-    // Catálogo de productos — lectura pública (widgets web, WordPress)
     match /empresas/{empresaId}/catalogo/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024  // max 10MB
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // Catálogo web editorial (libros, autores — imágenes del CMS web)
     match /empresas/{empresaId}/catalogo_web/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // Autores (fotos de autor para la web editorial)
     match /empresas/{empresaId}/autores/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(5);
     }
 
-    // Manuscritos enviados desde la web — lectura publica (getDownloadURL sin auth)
-    match /manuscritos/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.resource.size < 25 * 1024 * 1024;
-    }
-
-    // Fotos de servicios del catálogo de servicios
     match /empresas/{empresaId}/servicios/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(5);
     }
 
-    // Imágenes de carta web (platos, bebidas)
     match /empresas/{empresaId}/carta/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // Contenido web público (imágenes de secciones, blog, etc.)
     match /empresas/{empresaId}/web/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // Imágenes de blog (ruta directa — compatible con todas las versiones del app)
     match /empresas/{empresaId}/blog/{allPaths=**} {
       allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
+      allow write: if esMiembro(empresaId) && imagen(10);
     }
 
-    // ── RUTAS PROTEGIDAS (solo usuarios autenticados) ───────────────────────
+    match /empresas/{empresaId}/catalogo_imagenes/{allPaths=**} {
+      allow read: if true;
+      allow write: if esMiembro(empresaId) && imagen(10);
+    }
 
-    // Documentos de empleados (foto, contratos, etc.)
-    // Solo admin/propietario debería acceder — verificación completa en app
+    // JavaScript que cargan las webs de los clientes: si un tercero pudiera
+    // escribirlo, podría inyectar código en esas webs.
+    match /empresas/{empresaId}/fluix-sdk.js {
+      allow read: if true;
+      allow write: if esMiembro(empresaId)
+        && request.resource.size < 2 * 1024 * 1024;
+    }
+
+    match /cache/{empresaId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if esMiembro(empresaId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'application/javascript';
+    }
+
+    // ── DOCUMENTOS PRIVADOS (solo miembros de esa empresa) ─────────────────
+    // Nóminas, contratos, DNI, facturas, documentos fiscales y de empleados.
+
     match /empresas/{empresaId}/empleados/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 20 * 1024 * 1024  // max 20MB
-        && (request.resource.contentType.matches('image/.*')
-            || request.resource.contentType == 'application/pdf');
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId) && pdfOImagen(20);
     }
 
-    // Facturas (PDFs generados)
     match /empresas/{empresaId}/facturas/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
         && request.resource.size < 20 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
     }
 
-    // Documentos fiscales subidos por el usuario (facturas recibidas, tickets)
-    // Solo el usuario autenticado puede subir; solo la Cloud Function (Admin SDK) lee
     match /empresas/{empresaId}/private/fiscal/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 25 * 1024 * 1024  // max 25MB
-        && (request.resource.contentType == 'application/pdf'
-            || request.resource.contentType.matches('image/.*'));
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId) && pdfOImagen(25);
     }
 
-    // Finiquitos (PDFs firmados)
     match /empresas/{empresaId}/finiquitos/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
         && request.resource.size < 20 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
     }
 
-    // Nóminas (PDFs e imágenes) — el empleado puede leer las suyas, admin las de todos
-    // NOTA: Storage rules no pueden filtrar por empleado_id.
-    // La restricción real se aplica en Firestore (nominas rule) y en la app.
+    // La restricción por empleado (cada uno ve solo la suya) está en Firestore.
     match /empresas/{empresaId}/nominas/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 20 * 1024 * 1024
-        && (request.resource.contentType == 'application/pdf'
-            || request.resource.contentType.matches('image/.*'));
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId) && pdfOImagen(20);
     }
 
-    // Adjuntos de tareas
     match /empresas/{empresaId}/tareas/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 50 * 1024 * 1024; // max 50MB
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
+        && request.resource.size < 50 * 1024 * 1024;
     }
 
-    // Contratos de empleados
     match /empresas/{empresaId}/private/contratos/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
         && request.resource.size < 20 * 1024 * 1024
         && request.resource.contentType == 'application/pdf';
     }
 
-    // Documentos personales de usuarios (DNI, titulaciones...)
     match /empresas/{empresaId}/private/documentos_usuarios/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 20 * 1024 * 1024
-        && (request.resource.contentType == 'application/pdf'
-            || request.resource.contentType.matches('image/.*'));
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId) && pdfOImagen(20);
     }
 
-    // Exports fiscales (PDFs y TXT generados por la app)
     match /empresas/{empresaId}/private/fiscal/exports/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
         && request.resource.size < 20 * 1024 * 1024;
     }
 
-    // Templates fiscales AEAT (PDFs oficiales rellenables)
-    // Solo Cloud Functions (Admin SDK) puede escribir; usuarios pueden leer
-    match /templates/fiscal/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if false;
-    }
-
-    // Convenios (lectura para usuarios autenticados, solo Admin SDK escribe)
-    match /convenios/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if false;
-    }
-
-    // Plataforma (solo Admin SDK)
-    match /plataforma/{allPaths=**} {
-      allow read, write: if false;
-    }
-
-    // ── CERTIFICADOS DIGITALES — NUNCA accesibles desde el cliente ──────────
-    // Solo Cloud Functions (Admin SDK) puede leer/escribir .p12/.pfx
-    match /empresas/{empresaId}/certificados/{allPaths=**} {
-      allow read, write: if false;
-    }
-
-    // ── NEGOCIOS PÚBLICOS — todas las subcarpetas accesibles públicamente ──────
-    // Cubre: /{negocioId}/sitio/, /adicionales/, /galeria/, /servicios/, directo
-    match /negocios_publicos/{negocioId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-    }
-
-    // Avatares / fotos de perfil de usuarios — cualquier imagen bajo /usuarios/{uid}/
-    match /usuarios/{userId}/{fileName} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-    }
-    // Ruta legacy avatar.jpg (compatibilidad)
-    match /usuarios/{userId}/avatar.jpg {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == userId
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-    }
-
-    // Empleados — fotos, documentos de RRHH y firmas digitales
-    // Path: empleados/{empresaId}/{empleadoId}/foto.jpg
-    //       empleados/{empresaId}/{empleadoId}/docs/{filename}       ← documentos subidos
-    //       empleados/{empresaId}/{empleadoId}/firmas_docs/{docId}.png ← firmas eIDAS
+    // empleados/{empresaId}/{empleadoId}/… — fotos, documentos RRHH y firmas
     match /empleados/{empresaId}/{empleadoId}/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.resource.size < 25 * 1024 * 1024  // max 25MB (contratos, PDFs)
+      allow read: if esMiembro(empresaId);
+      allow write: if esMiembro(empresaId)
+        && request.resource.size < 25 * 1024 * 1024
         && (request.resource.contentType.matches('image/.*')
             || request.resource.contentType == 'application/pdf'
             || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -241,55 +193,66 @@ service firebase.storage {
             || request.resource.contentType == 'application/octet-stream');
     }
 
-    // Avatares de usuarios — ruta corta usada por pantalla_perfil_cliente
-    match /avatares/{fileName} {
-      allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-    }
-
-    // Imágenes de catálogo TPV subidas desde la app (SubirImagenesCatalogoScreen)
-    match /empresas/{empresaId}/catalogo_imagenes/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-    }
-
-    // Archivos ebook (PDF/EPUB) — solo escritura autenticada, lectura solo Admin SDK
-    match /ebooks/{allPaths=**} {
-      allow read: if false;   // solo Cloud Functions (Admin SDK) genera signed URLs
-      allow write: if request.auth != null
+    // Ebooks de pago: solo los sube la empresa; nadie los lee desde el
+    // cliente (las Cloud Functions generan URLs firmadas).
+    match /ebooks/{empresaId}/{allPaths=**} {
+      allow read: if false;
+      allow write: if esMiembro(empresaId)
         && request.resource.size < 50 * 1024 * 1024
         && (request.resource.contentType == 'application/pdf'
             || request.resource.contentType == 'application/epub+zip');
     }
 
-    // Caché JS — lectura pública, escritura solo desde Fluix app (usuario autenticado)
-    match /cache/{allPaths=**} {
-      allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType == 'application/javascript';
+    // ── SOLO BACKEND ───────────────────────────────────────────────────────
+
+    match /templates/fiscal/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
     }
 
-    // Fluix Web SDK — JS auto-subido por la app, lectura pública para la web del cliente
-    match /empresas/{empresaId}/fluix-sdk.js {
-      allow read: if true;
-      allow write: if request.auth != null
-        && request.resource.size < 2 * 1024 * 1024; // max 2MB
+    match /convenios/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
     }
 
-    // ── MANUSCRITOS (formulario público web Nazarí) ─────────────────────────
-    // Cualquier visitante puede subir PDF/DOCX hasta 20 MB.
-    // Solo usuarios autenticados (admin) pueden leer/descargar.
+    match /plataforma/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    match /empresas/{empresaId}/certificados/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // ── NEGOCIOS PÚBLICOS (escribe el admin del negocio vinculado) ──────────
+    match /negocios_publicos/{negocioId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if esAdminNegocio(negocioId) && imagen(10);
+    }
+
+    // ── USUARIOS (cada uno su avatar) ──────────────────────────────────────
+    match /usuarios/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == userId && imagen(5);
+    }
+
+    // avatares/{uid}.jpg — solo el propio usuario puede sustituir el suyo
+    match /avatares/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && fileName.matches(request.auth.uid + '[.](jpg|jpeg|png|webp)')
+        && imagen(5);
+    }
+
+    // ── MANUSCRITOS (formulario público de la web editorial) ────────────────
+    // Cualquiera puede ENVIAR uno y obtener su enlace, pero nadie puede listar
+    // la carpeta (antes cualquiera podía descargar todos los manuscritos).
     match /manuscritos/{filename} {
-      allow write: if request.resource.size < 20 * 1024 * 1024
+      allow create: if request.resource.size < 20 * 1024 * 1024
           && (request.resource.contentType == 'application/pdf'
               || request.resource.contentType == 'application/msword'
               || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-      allow read: if request.auth != null;
+      allow get: if true;
+      allow list: if esPlataforma();
     }
 
     // ── REGLA POR DEFECTO: denegar todo lo demás ────────────────────────────
@@ -298,4 +261,3 @@ service firebase.storage {
     }
   }
 }
-

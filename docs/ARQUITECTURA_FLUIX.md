@@ -1011,17 +1011,27 @@ reglas tienen una excepción para una cuenta demo concreta.
 
 ### 16.1 Seguridad (ordenado por gravedad estimada)
 
-| # | Hallazgo | Detalle y recomendación |
+> Estado a 2026-11-30 en la rama `ccr-a849ac7e-2hms63`. ✅ = corregido en el código y
+> probado con el emulador (`tests/firestore_rules/`); **se aplica al desplegar**.
+
+| # | Hallazgo | Estado |
 |---|---|---|
-| 1 | ⚠️ **Certificado digital y su contraseña en Firestore en claro** | `empresas/{id}/configuracion/certificado_verifactu` guarda `p12Base64` y `password`. Las reglas dejan leer toda `configuracion` a **cualquier miembro** de la empresa, incluido `staff`. Mover a **Secret Manager** (como ya se hace con Google Business) o restringir la lectura de ese documento a admin/propietario y a las CFs. |
-| 2 | ⚠️ **Otras credenciales en `configuracion`** | `whatsapp_bot` (`access_token`, `verify_token`), `api_keys` (claves de IA/Twilio del usuario), `integraciones` (SMTP, webhooks, claves secretas). Mismo riesgo de lectura por `staff`. |
-| 3 | ⚠️ **Secretos con valor por defecto en el código** | `reservasPublicas.ts` (`JWT_SECRET`) y `notificacionesReservas.ts` (`RESERVAS_TOKEN_SECRET`) usan `process.env.X \|\| "<valor fijo>"`. Si falta la variable se firma con un secreto público del repo. Quitar el *fallback* y fallar si no está definido. |
-| 4 | ⚠️ **Escritura en Storage con solo `request.auth != null`** | Las zonas públicas de `storage.rules` (`public/`, `catalogo/`, `catalogo_web/`, `autores/`…) permiten a **cualquier usuario autenticado** subir imágenes a **cualquier empresa**. Limitar a miembros de la empresa. |
-| 5 | ⚠️ **Lectura de `usuarios` activos por cualquier autenticado** | La regla de «selección de profesional B2C» deja leer documentos de usuario con `activo == true`. Revisar qué campos personales contienen. |
-| 6 | ⚠️ Claves `AIza…` adicionales en el repo | Hay 4 claves de Google distintas de las de Firebase en `contenido_web_service.dart`, `CONFIGURACION_GOOGLE_API.md`, `RESUMEN_MIGRACION_COMPLETADA.md` y HTML de integración. Comprobar en Google Cloud que tienen restricción por *referrer* y por API. **No hay claves de Stripe, Resend ni Anthropic, ni claves privadas** en el código. |
-| 7 | ⚠️ Cuentas personales/demo escritas en el código | En `pantalla_dashboard.dart`, `contacto_service`, `contacto_soporte_service`, `demo_cuenta_service`, `firestore.rules`, `index.ts`, `resend_service.ts`, `juanitaReservasEmail.ts`, `tareasFunciones.ts`. Mover a configuración. |
-| 8 | ⚠️ Endpoints de pruebas desplegados | `testEmail`, `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `simularCompraEbook`. |
-| 9 | Buen estado | Reglas con denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con verificación de firma y secretos live/test; `crearEmpresaHTTP` sin auth ya deshabilitada. |
+| 1 | Certificado VeriFactu (`p12Base64` + `password`) en Firestore, legible por `staff` | ✅ En Secret Manager (`verifactu-cert-{empresaId}`) vía `guardarCertificadoVerifactu`; en Firestore solo metadatos, legibles por admin. Migración: `npm run migrate:secretos` |
+| 2 | Token de WhatsApp en `configuracion/whatsapp_bot`, legible por `staff` | ✅ Secret Manager + hash del `verify_token`; índice `whatsapp_numeros/{phoneNumberId}`. Las reglas impiden guardar campos secretos en `configuracion`. (`api_keys`/`integraciones` cuelgan de `usuarios/{uid}`: solo las lee su usuario) |
+| 3 | Cualquier usuario podía asignarse empresa, sedes (`empresa_ids`) o módulos en `usuarios` | ✅ Reglas; el alta de empleado exige invitación válida |
+| 4 | El negocio podía escribir su `suscripcion` (packs gratis) | ✅ Solo la prueba gratuita; el resto lo escriben Stripe/plataforma |
+| 5 | Datos de nómina (`datos_nomina`: IBAN, salario, DNI) en `usuarios`, legibles por **cualquier** autenticado; `empleados` con lectura pública | ✅ Solo la propia empresa. Explorar lee `profesionales_publicos` (nombre/cargo/foto, sincronizado por CF). Relleno: `npm run migrate:profesionales` |
+| 6 | Storage: nóminas, contratos, DNI y facturas legibles por cualquier autenticado; `cache/*.js` y `fluix-sdk.js` (JS de las webs) sobrescribibles; manuscritos listables | ✅ Reglas con pertenencia real a la empresa (consulta a Firestore) |
+| 7 | `integraciones/stripe` escribible **sin autenticar** (cambiar la cuenta de cobro) | ✅ Eliminado |
+| 8 | Callables sin comprobar empresa (`inicializarEmpresa`, `recalcularStatsCliente`, `enviarEmailBienvenidaCliente`, `reenviarConfirmacionReserva`, `enviarPlantillaWhatsApp`, `enviarMensajeAdminWhatsApp`, `cambiarEstadoChatBot`) | ✅ `verificarAuthYEmpresa` |
+| 9 | Secretos con valor por defecto (`JWT_SECRET`, `RESERVAS_TOKEN_SECRET`, `STRIPE_SYNC_SECRET`, `fluix-migrate-2026`) | ✅ Eliminados (secreto `RESERVAS_TOKEN_SECRET` obligatorio) |
+| 10 | Endpoints de prueba: `testEmail` (relay de email abierto), `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe` | ✅ Eliminados. `simularCompraEbook` se mantiene (exige admin de plataforma) |
+| 11 | ⚠️ Anti fuerza bruta (`verificarLoginIntento`) inútil y permite bloquear cuentas ajenas; 2FA solo en cliente | Pendiente |
+| 12 | ⚠️ Webhook de WhatsApp sin verificar la firma de Meta (`X-Hub-Signature-256`) | Pendiente |
+| 13 | ⚠️ Claves `AIza…` en el repo (4 además de Firebase) y la de Google Reviews en Firestore | Comprobar en Google Cloud que están restringidas por app/referrer y API |
+| 14 | ⚠️ Cuentas personales/demo escritas en el código (`pantalla_dashboard.dart`, `firestore.rules`, `index.ts`, `resend_service.ts`, `tareasFunciones.ts`…) | Pendiente: mover a configuración |
+| 15 | ⚠️ Los compañeros de empresa (incluido `staff`) pueden leer los `datos_nomina` de otros | Pendiente: mover `datos_nomina` a una subcolección solo admin |
+| 16 | Buen estado | Denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con firma; `crearEmpresaHTTP` deshabilitada |
 
 ### 16.2 Deuda técnica
 
