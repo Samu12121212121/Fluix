@@ -1050,7 +1050,7 @@ reglas tienen una excepción para una cuenta demo concreta.
 | 8 | ⚠️ Endpoints de pruebas desplegados | `testEmail`, `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `simularCompraEbook`. |
 | 9 | Buen estado | Reglas con denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con verificación de firma y secretos live/test; `crearEmpresaHTTP` sin auth ya deshabilitada. |
 | 10 | ✅ **Corregido en fase 1** (pendiente de desplegar reglas) | (a) cualquiera podía crearse como `staff` de una empresa ajena; (b) `admin` por coincidencia de correo sin verificar; (c) cualquier usuario podía crear empresas; (d) el admin de una empresa podía editar su suscripción (`estado`, `fecha_fin`, `es_demo`) y saltarse el pago. Detalle en 4.3 y 19. |
-| 11 | ⚠️ **El bloqueo por falta de pago es solo visual** | Las reglas solo exigen suscripción válida en Gestión, Fiscal y Nóminas; el resto de colecciones de la empresa no se comprueban. Y si no existe `suscripcion/actual`, la app da acceso (`estado ?? 'ACTIVA'`). Se resuelve en la fase 3. |
+| 11 | 🟡 **El bloqueo por falta de pago era solo visual** | Código de la fase 3 listo (rama `claude/bloqueo-servidor-fase3`): las reglas exigen suscripción al día en las colecciones de la empresa, con un interruptor `plataforma_config/bloqueo` apagado por defecto. Falta desplegar y revisar las cuentas (sección 19). |
 
 ### 16.2 Deuda técnica
 
@@ -1227,26 +1227,71 @@ el emulador (`tsc` solo falla por el paquete `resend`, que ya faltaba). Hacerlo 
 - [ ] Cuentas que ya pagan (Nazarí, Juanita Taberna, Acentuarte…): registrar su presupuesto y su
       «pagado hasta» (si no, el panel las muestra sin presupuesto y sin MRR).
 
-### Fase 3 — Bloqueo real en el servidor
+### Fase 3 — Bloqueo real en el servidor 🟡 código listo, falta desplegar y revisar cuentas
 
-- [ ] **Inventario previo:** listar todas las empresas con su `estado` y `fecha_fin` y marcar las
-      que pagan (Nazarí, Juanita Taberna, Acentuarte, demo…) para no dejar a nadie fuera.
-- [ ] Reglas: exigir suscripción válida (`estado == 'ACTIVA'` y `fecha_fin` futura) para leer y
-      escribir **todas** las colecciones de la empresa, no solo Gestión/Fiscal/Nóminas. Excepción:
-      leer el documento de la empresa y su suscripción (para mostrar la pantalla de vencida).
-      La plataforma pasa siempre.
-- [ ] Reglas: comprobar los módulos contra `modulos_override` en servidor (hoy el admin puede
-      editar `configuracion/modulos`).
-- [ ] App: tratar una suscripción inexistente como **no válida** (hoy `estado ?? 'ACTIVA'` da
-      acceso) en `splash_router.dart` y `main.dart`.
-- [ ] Evaluar el coste: cada `get()` en reglas cuenta como lectura; alternativa con custom claims
-      (`pagado_hasta` en el JWT, como ya se hace con `nivel_jerarquico`).
-- [ ] Añadir al repositorio los tests de reglas del emulador (los de la fase 1 + los nuevos).
-- [ ] Desplegar por pasos y actualizar este documento.
+Rama `claude/bloqueo-servidor-fase3` (parte de la de la fase 2; fusionar antes las fases 1 y 2).
+
+**Cómo funciona.** Un **interruptor** `plataforma_config/bloqueo { activo: true }` (créalo a mano
+en la consola de Firestore cuando toque). Sin ese documento, o con `activo` distinto de `true`, el
+bloqueo está **apagado** y todo se comporta como hasta ahora: así se despliegan reglas y app sin
+riesgo, se revisan las cuentas y se enciende; si algo sale mal, se apaga sin redesplegar. Las
+reglas y la app leen el mismo interruptor y aplican el mismo criterio (`estadoBloqueoPago` en
+`suscripcion_service.dart` y `suscripcionAlDia` en `firestore.rules`).
+
+**Criterio «al día»:** `estado` `ACTIVA` o `PRUEBA` y «pagado hasta» (`fecha_fin`) **+ 7 días de
+gracia** (los mismos que ya aplican la app y `verificarSuscripciones`; sin gracia, durante esos 7
+días la app dejaría entrar pero el servidor rechazaría todo). Sin suscripción o sin `fecha_fin`
+(`PENDIENTE`) **no** es válida. `SUSPENDIDA` y `VENCIDA`, tampoco. Pasan siempre la plataforma y
+las cuentas `es_demo`.
+
+- [ ] **Inventario previo:** `node scripts/inventario_suscripciones.js` (solo lectura; necesita
+      `credentials.json`) lista todas las empresas y marca cuáles se bloquearían. **Sin ejecutar**
+      (no hay acceso a los datos reales desde esta sesión). Antes de encender el interruptor hay
+      que dejar al día a Nazarí, Juanita Taberna, Acentuarte, demo… (presupuesto + registrar pago).
+- [x] **Reglas:** `perteneceAEmpresa()` ahora exige además suscripción al día (cuando el interruptor
+      está encendido), y de ahí cuelgan todas las colecciones de la empresa (Gestión, Fiscal,
+      Nóminas, reservas, clientes, etc.). Se añadió a mano en las reglas que no pasaban por esa
+      función: `blog`, `libros`, `catalogo_web`, `versiones` y `pdf_templates`. **Excepciones:** leer
+      el documento de la empresa, su suscripción y sus pagos (`esMiembro()`), para poder mostrar
+      la pantalla de «suscripción vencida». La plataforma pasa siempre.
+- [ ] **Agujeros que quedan** (revisar antes de dar la fase por cerrada): las reglas con
+      `allow read/get: if true` (servicios, productos de la tienda, reservas y contacto desde la
+      web pública) siguen abiertas a propósito; `empresas/{id}/firmas_informes` y las colecciones
+      cuya regla comprueba `empresa_id` con otro patrón no se han auditado una a una; y un usuario
+      sin documento en `usuarios` no pasa por estas reglas.
+- [ ] **Módulos contra `modulos_override` en servidor:** no hecho. Hallazgo: las reglas ya exigen
+      `modulos_override` (o los packs antiguos) para los módulos premium (`accesoModuloPremium`,
+      `accesoAddonPremium`); `configuracion/modulos` solo decide qué se **muestra** y no da acceso
+      a datos. Lo que falta es exigirlo también para los módulos básicos, y las reglas no pueden
+      recorrer la lista `modulos`; haría falta una función o un campo auxiliar.
+- [x] **App:** una suscripción inexistente o sin `fecha_fin` cuenta como `PENDIENTE` (pantalla de
+      «Pago pendiente») **cuando el interruptor está encendido**; apagado, se conserva el
+      comportamiento anterior (`splash_router.dart` y `main.dart` usan ya la misma función; el
+      `splash_router` además aplica ahora los 7 días de gracia, que antes solo aplicaba `main.dart`).
+- [x] **Coste evaluado:** con el interruptor encendido cada petición evaluada por las reglas suma
+      `get()` del documento de suscripción y del interruptor (más el de `usuarios` que ya existía);
+      Firestore los cuenta como lecturas y los reutiliza dentro de la misma petición. Es un
+      sobrecoste moderado, aceptable al principio. Si molesta, la alternativa es poner
+      `pagado_hasta` como *custom claim* en el JWT (como `nivel_jerarquico`), que no cuesta
+      lecturas pero tarda en refrescarse y exige una función que lo actualice al registrar pagos.
+- [x] **Tests de reglas en el repo:** `tests/firestore_rules/` (`npm install && npm test`, necesita
+      Java). **29/29** en el emulador: interruptor apagado o inexistente; empresa al día, en gracia,
+      vencida, `PENDIENTE`, `SUSPENDIDA`, sin suscripción y `es_demo`; plataforma; reglas «a mano»
+      (blog); lo que una empresa sin pago sí puede leer; el admin no edita su suscripción; el pago
+      de la plataforma reabre el acceso; quién puede ver o cambiar el interruptor. Los tests de
+      Dart de `estadoBloqueoPago` (`test/estado_bloqueo_pago_test.dart`) están escritos, **sin
+      ejecutar** (no hay Flutter en la sesión). Los casos de la fase 1 no se han añadido.
+- [ ] **Despliegue por pasos** (lo hace el propietario):
+      1. Fusionar fases 1, 2 y 3 y comprobar `flutter analyze` / `flutter test`.
+      2. Desplegar reglas (con el interruptor **apagado**) y publicar la app.
+      3. Ejecutar el inventario y dejar al día a todas las empresas que pagan.
+      4. Crear `plataforma_config/bloqueo` con `activo: true`.
+      5. Probar con una cuenta de prueba vencida y con una al día; vigilar los errores de permisos.
+      6. Si algo falla, poner `activo: false` (no hace falta redesplegar).
 
 ### Cómo pedir la siguiente fase en un chat nuevo
 
 Abrir la sesión con el entorno **«fluix»** (trae Flutter 3.41.9) y escribir:
 
-> Lee la sección 19 de `docs/ARQUITECTURA_FLUIX.md` y haz la **Fase 2** en una rama nueva.
+> Lee la sección 19 de `docs/ARQUITECTURA_FLUIX.md` y haz la siguiente fase pendiente en una rama nueva.
 > Al terminar, marca sus tareas en el documento y abre un PR.

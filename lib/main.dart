@@ -27,6 +27,7 @@ import 'firebase_options.dart';
 import 'services/auth/sesion_service.dart';
 import 'services/auth/token_refresh_service.dart';
 import 'services/facturacion_service.dart';
+import 'services/suscripcion_service.dart';
 
 Future<void> main() async {
   if (!kDebugMode) debugPrint = (String? message, {int? wrapWidth}) {};
@@ -429,6 +430,8 @@ class _PantallaRutaState extends State<_PantallaRuta> {
   Future<DocumentSnapshot>? _futureUsuario;
   Future<DocumentSnapshot>? _futureEmpresa;
   Future<DocumentSnapshot>? _futureSuscripcion;
+  /// Interruptor `plataforma_config/bloqueo`, leído junto con la suscripción.
+  bool _bloqueoPago = false;
 
   String? _uid;
   String? _empresaId;
@@ -479,12 +482,15 @@ class _PantallaRutaState extends State<_PantallaRuta> {
               .collection('empresas')
               .doc(empresaId)
               .get();
-          _futureSuscripcion = FirebaseFirestore.instance
-              .collection('empresas')
-              .doc(empresaId)
-              .collection('suscripcion')
-              .doc('actual')
-              .get();
+          _futureSuscripcion = () async {
+            _bloqueoPago = await bloqueoPagoActivo();
+            return FirebaseFirestore.instance
+                .collection('empresas')
+                .doc(empresaId)
+                .collection('suscripcion')
+                .doc('actual')
+                .get();
+          }();
         }
 
         return FutureBuilder<DocumentSnapshot>(
@@ -511,33 +517,22 @@ class _PantallaRutaState extends State<_PantallaRuta> {
                   return const PantallaCarga();
                 }
 
-                if (!snapSuscripcion.hasData ||
-                    !snapSuscripcion.data!.exists) {
-                  return const PantallaDashboard();
-                }
+                // Sin documento de suscripción: con el bloqueo apagado entra
+                // (cuentas antiguas); encendido, cuenta como PENDIENTE.
+                final suscData = snapSuscripcion.hasData && snapSuscripcion.data!.exists
+                    ? snapSuscripcion.data!.data() as Map<String, dynamic>
+                    : null;
+                final estadoBloqueo = estadoBloqueoPago(
+                  suscData,
+                  bloqueoActivo: _bloqueoPago,
+                  esPlataforma: userData?['es_plataforma_admin'] == true,
+                );
 
-                final suscData =
-                snapSuscripcion.data!.data() as Map<String, dynamic>;
-                final estado = suscData['estado'] as String? ?? 'ACTIVA';
-                final fechaFinTs = suscData['fecha_fin'] as Timestamp?;
-                final fechaFin = fechaFinTs?.toDate();
-
-                bool estaVencida =
-                    estado == 'VENCIDA' || estado == 'SUSPENDIDA';
-
-                if (!estaVencida &&
-                    fechaFin != null &&
-                    estado == 'ACTIVA') {
-                  final diasDespues =
-                      DateTime.now().difference(fechaFin).inDays;
-                  if (diasDespues > 7) estaVencida = true;
-                }
-
-                if (estaVencida) {
+                if (estadoBloqueo != null) {
                   return PantallaSuscripcionVencida(
                     empresaId: empresaId,
-                    estado: estado,
-                    fechaFin: fechaFin,
+                    estado: estadoBloqueo,
+                    fechaFin: (suscData?['fecha_fin'] as Timestamp?)?.toDate(),
                     esPropietario: (userData?['rol'] as String?) == 'propietario',
                   );
                 }
