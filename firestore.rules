@@ -194,26 +194,19 @@ service cloud.firestore {
     // Admin de plataforma puede crear cualquier usuario (alta de nuevas cuentas)
     allow create: if esPlataformaAdmin();
 
+    // Auto-registro: quien se registra SOLO puede crearse como cliente final
+    // y sin empresa. La asociación a una empresa la hace la plataforma (o el
+    // admin de esa empresa al dar de alta a sus empleados, regla de abajo).
+    // Antes se permitía 'staff'/'empleado' con cualquier empresa_id, lo que
+    // dejaba entrar en una empresa ajena; y un 'admin' por coincidencia de
+    // correo con la empresa sin verificar el correo. Ambas vías eliminadas.
     allow create: if esUsuarioReal()
       && uid() == userId
       && request.resource.data.keys().hasAll(['empresa_id', 'rol'])
-      && request.resource.data.rol in ['cliente', 'empleado', 'staff', 'clienteFinal']
+      && request.resource.data.rol == 'clienteFinal'
+      && request.resource.data.empresa_id == ''
+      && request.resource.data.get('empresa_ids', []).size() == 0
       && request.resource.data.get('es_plataforma_admin', false) == false;
-
-    // Admin auto-registro: permite crear con rol 'admin' si el email del usuario
-    // coincide con el correo registrado en la empresa (propietario delegando acceso).
-    allow create: if esUsuarioReal()
-      && uid() == userId
-      && request.resource.data.keys().hasAll(['empresa_id', 'rol'])
-      && request.resource.data.rol == 'admin'
-      && request.resource.data.get('es_plataforma_admin', false) == false
-      && exists(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id))
-      && (
-        get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
-          .get('perfil', {}).get('correo', '') == request.auth.token.email
-        || get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
-          .get('correo', '') == request.auth.token.email
-      );
 
     // Cuenta demo: permite auto-creación con rol admin (primera vez)
     allow create: if esUsuarioReal()
@@ -493,7 +486,12 @@ service cloud.firestore {
     // Permite listar (query) toda la colección solo al admin de plataforma
     allow list: if esPlataformaAdmin();
 
-    allow create: if esUsuarioReal();
+    // Las cuentas de empresa SOLO las crea la plataforma (Gestión de cuentas).
+    // Excepción: la empresa demo, que crea la propia cuenta demo (solo debug).
+    allow create: if esPlataformaAdmin();
+    allow create: if esUsuarioReal()
+      && request.auth.token.email == 'demoFluix2026@gmail.com'
+      && empresaId == 'demo_empresa_fluix2026';
     allow update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     allow delete: if esPlataformaAdmin();
 
@@ -991,15 +989,18 @@ service cloud.firestore {
       allow write: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
     }
 
+    // La suscripción es el "interruptor de pago": la empresa solo la LEE.
+    // Solo la plataforma (Gestión de cuentas) y las Cloud Functions (Admin SDK)
+    // pueden cambiar estado, fecha_fin, módulos o precio. Antes el admin/
+    // propietario de la empresa podía editarla y darse acceso sin pagar.
     match /suscripcion/{docId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow create: if esAdminOPropietario(empresaId)
-        && request.resource.data.size() <= 30;
-      allow update: if esAdminOPropietario(empresaId)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['stripe_customer_id', 'stripe_subscription_id']);
-      allow write: if esPlataformaAdmin();
-      allow delete: if false;
+      allow create, update: if esPlataformaAdmin();
+      // Excepción: la empresa demo (cuenta demo, solo debug).
+      allow create, update: if esUsuarioReal()
+        && request.auth.token.email == 'demoFluix2026@gmail.com'
+        && empresaId == 'demo_empresa_fluix2026';
+      allow delete: if esPlataformaAdmin();
     }
 
     // ── SERVICIOS ──────────────────────────────────────────────────────────

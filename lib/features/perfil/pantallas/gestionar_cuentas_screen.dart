@@ -34,6 +34,10 @@ class _CuentaCliente {
   /// Precio mensual pactado manualmente (sobreescribe precioTotal en los cálculos).
   final double? precioManual;
 
+  /// true si el cliente verá el onboarding en su próximo inicio de sesión
+  /// (`empresas/{id}.onboarding_completado != true`).
+  final bool onboardingPendiente;
+
   /// Precio efectivo para cálculos: usa el manual si está fijado, si no el calculado.
   double get precioEfectivo => (precioManual != null && precioManual! > 0) ? precioManual! : precioTotal;
   bool get tienePrecioManual => precioManual != null && precioManual! > 0;
@@ -53,6 +57,7 @@ class _CuentaCliente {
     this.empleadosNomina = 0,
     this.precioTotal = 0,
     this.precioManual,
+    this.onboardingPendiente = false,
   });
 
   factory _CuentaCliente.fromMap(Map<String, dynamic> m) {
@@ -73,6 +78,7 @@ class _CuentaCliente {
       empleadosNomina: (m['empleadosNomina'] as num?)?.toInt() ?? 0,
       precioTotal: (m['precioTotal'] as num?)?.toDouble() ?? 0,
       precioManual: (m['precioManual'] as num?)?.toDouble(),
+      onboardingPendiente: m['onboardingPendiente'] as bool? ?? false,
     );
   }
 
@@ -204,6 +210,7 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
         empleadosNomina: empleadosNomina,
         precioTotal: precioTotal,
         precioManual: precioManual,
+        onboardingPendiente: empresaData['onboarding_completado'] != true,
       );
     } catch (e) {
       debugPrint('⚠️ Error empresa ${doc.id}: $e');
@@ -589,6 +596,41 @@ class _TarjetaCuenta extends StatelessWidget {
                 ),
               ),
             ),
+            const SizedBox(height: 6),
+            // Botón onboarding: se activa al entregar la cuenta al cliente
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _alternarOnboarding(context),
+                icon: Icon(
+                  cuenta.onboardingPendiente
+                      ? Icons.flag_rounded
+                      : Icons.flag_outlined,
+                  size: 16,
+                  color: cuenta.onboardingPendiente
+                      ? const Color(0xFFE65100)
+                      : const Color(0xFF455A64),
+                ),
+                label: Text(cuenta.onboardingPendiente
+                    ? 'Onboarding activado para el cliente'
+                    : 'Activar onboarding (entregar)'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: cuenta.onboardingPendiente
+                      ? const Color(0xFFE65100)
+                      : const Color(0xFF455A64),
+                  side: BorderSide(
+                    color: cuenta.onboardingPendiente
+                        ? const Color(0xFFE65100)
+                        : const Color(0xFF455A64),
+                  ),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  textStyle: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
             const Divider(height: 1),
             const SizedBox(height: 10),
@@ -697,6 +739,56 @@ class _TarjetaCuenta extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Activa o desactiva el onboarding que verá el cliente al iniciar sesión.
+  /// Las cuentas nacen con él desactivado (las prepara la plataforma) y se
+  /// activa justo antes de entregarlas.
+  Future<void> _alternarOnboarding(BuildContext context) async {
+    final activar = !cuenta.onboardingPendiente;
+    final confirmado = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          activar ? 'Activar onboarding' : 'Desactivar onboarding',
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          activar
+              ? '${cuenta.nombre} verá el onboarding la próxima vez que '
+                  'inicie sesión. Los datos que ya has preparado aparecerán '
+                  'rellenos y no se tocarán ni sus módulos ni su suscripción.'
+              : '${cuenta.nombre} dejará de ver el onboarding y entrará '
+                  'directamente al panel.',
+          style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(activar ? 'Activar' : 'Desactivar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmado != true) return;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('empresas')
+          .doc(cuenta.empresaId)
+          .update({'onboarding_completado': !activar});
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('No se pudo cambiar el onboarding: $e'),
+          backgroundColor: Colors.red,
+        ));
+      }
+    }
   }
 
   void _abrirSelectorModulos(BuildContext context) {
@@ -886,6 +978,9 @@ class _FormNuevaCuentaState extends State<_FormNuevaCuenta> {
       'creado': FieldValue.serverTimestamp(),
       'activo': true,
       'modulos_activos': _modulosSeleccionados.toList(),
+      // La plataforma prepara la cuenta antes de entregarla: el onboarding
+      // no se muestra hasta que se active desde la tarjeta de la cuenta.
+      'onboarding_completado': true,
     });
 
     // Suscripción
