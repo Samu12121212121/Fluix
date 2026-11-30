@@ -35,10 +35,40 @@ jobs:
       - name: Deploy to preview channel
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          CANAL: ${{ inputs.channel }}
+          DIAS: ${{ inputs.days }}
         run: |
+          set -o pipefail
           echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}]}}' > firebase.preview.json
-          npx -y firebase-tools@latest hosting:channel:deploy "${{ inputs.channel }}" \
+          npx -y firebase-tools@latest hosting:channel:deploy "$CANAL" \
             --config firebase.preview.json \
             --project planeaapp-4bea4 \
-            --expires "${{ inputs.days }}d" \
-            --token "$FIREBASE_TOKEN"
+            --expires "${DIAS}d" \
+            --token "$FIREBASE_TOKEN" \
+            --json | tee deploy.json
+
+      - name: Enlace en el resumen
+        if: always()
+        env:
+          RAMA: ${{ github.ref_name }}
+          CANAL: ${{ inputs.channel }}
+        run: |
+          URL=$(jq -r '.result[]?.url // empty' deploy.json 2>/dev/null | head -1)
+          CADUCA=$(jq -r '.result[]?.expireTime // empty' deploy.json 2>/dev/null | head -1)
+          {
+            echo "## Vista previa web"
+            if [ -n "$URL" ]; then
+              echo ""
+              echo "### 👉 [$URL]($URL)"
+              echo ""
+              echo "| | |"
+              echo "|---|---|"
+              echo "| Rama | \`$RAMA\` |"
+              echo "| Canal | \`$CANAL\` |"
+              echo "| Caduca | $CADUCA |"
+            else
+              echo ""
+              echo "❌ No se pudo obtener el enlace: revisa el paso «Deploy to preview channel»."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$URL" ]; then echo "Vista previa: $URL"; fi
