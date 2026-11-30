@@ -50,23 +50,35 @@ export function analizarP12(p12Base64: string, password: string): DatosCertifica
 export async function leerCertificadoVerifactu(
   empresaId: string
 ): Promise<{ p12Buffer: Buffer; password: string }> {
-  const secreto = await leerSecreto(idSecreto("verifactu-cert", empresaId));
-  if (secreto) {
-    const { p12Base64, password } = JSON.parse(secreto);
-    return { p12Buffer: Buffer.from(p12Base64, "base64"), password };
-  }
-
+  // 1. ¿Hay un .p12 en Firestore? Solo lo escribe la app ANTIGUA (la nueva
+  //    usa guardarCertificadoVerifactu), así que si existe es el más reciente:
+  //    se usa y se mueve a Secret Manager. Así conviven ambas versiones de la
+  //    app durante la transición sin firmar nunca con un certificado viejo.
   const ref = refMetadatos(empresaId);
   const legado = (await ref.get()).data();
   if (legado?.p12Base64) {
+    const password = (legado.password as string) ?? "";
     await guardarSecreto(idSecreto("verifactu-cert", empresaId),
-      JSON.stringify({ p12Base64: legado.p12Base64, password: legado.password ?? "" }));
+      JSON.stringify({ p12Base64: legado.p12Base64, password }));
+    let extra: Record<string, unknown> = {};
+    try {
+      const d = analizarP12(legado.p12Base64, password);
+      extra = { titular: d.titular, nif_titular: d.nif, caduca: admin.firestore.Timestamp.fromDate(d.caduca) };
+    } catch { /* se guarda igualmente; la firma dará el error concreto */ }
     await ref.update({
       p12Base64: admin.firestore.FieldValue.delete(),
       password: admin.firestore.FieldValue.delete(),
       en_secret_manager: true,
+      ...extra,
     });
-    return { p12Buffer: Buffer.from(legado.p12Base64, "base64"), password: legado.password ?? "" };
+    return { p12Buffer: Buffer.from(legado.p12Base64, "base64"), password };
+  }
+
+  // 2. Formato nuevo: Secret Manager.
+  const secreto = await leerSecreto(idSecreto("verifactu-cert", empresaId));
+  if (secreto) {
+    const { p12Base64, password } = JSON.parse(secreto);
+    return { p12Buffer: Buffer.from(p12Base64, "base64"), password };
   }
 
   throw new Error(
