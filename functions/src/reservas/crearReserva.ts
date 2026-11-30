@@ -195,6 +195,9 @@ export async function crearReservaInterna(
     recordatorio_enviado: false,
     recordatorio_cliente_enviado: false,
     creado_por: ctx.creadoPor ?? null,
+    // Marca de que entró por la puerta única (las que no la tienen vienen de
+    // scripts antiguos que escriben directamente en Firestore).
+    entrada_via: "puerta_unica",
     fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
   });
   return { reservaId: ref.id, estado };

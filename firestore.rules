@@ -1684,6 +1684,13 @@ service cloud.firestore {
   // PAGOS DE PLATAFORMA
   // ════════════════════════════════════════════════════════════════════
 
+  // Negocios que aún reciben reservas web por scripts antiguos (escritura
+  // directa). Lo escribe notificarReserva; solo lo consulta la plataforma.
+  match /plataforma/reservas_legado/empresas/{empresaId} {
+    allow read: if esPlataformaAdmin();
+    allow write: if false;
+  }
+
   match /plataforma_pagos/{pagoId} {
     allow read: if esPlataformaAdmin();
     allow write: if false;

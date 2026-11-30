@@ -399,9 +399,13 @@ genera o consume. «Plan» = qué pack lo desbloquea.
   * La app ya **no** da de alta clientes ni escribe avisos: lo hace el backend.
 * **Puerta única de entrada** (`functions/src/reservas/crearReserva.ts`): `crearReserva`
   (callable: Explorar y negocio) y `crearReservaWeb` (HTTP para webs sin cuenta, límite por IP).
-  Explorar (`booking_sheet`, `formulario_reserva_factory`) ya reserva por `crearReserva`.
-  ⚠️ Pendiente (paso 4): la web Flutter `/reservar` y los scripts `web/reservas*.js` aún
-  escriben directamente en Firestore.
+  Explorar (`booking_sheet`, `formulario_reserva_factory`) reserva por `crearReserva`; las webs
+  (`web/reservas_widget.js`, `web/reservas.js`, `web/fluix_script_universal.js`, el SDK generado
+  `fluix-sdk.js` y la web Flutter `/reservar`) por `crearReservaWeb`.
+  ⚠️ Los scripts **pegados** en webs de clientes (copias de `wordpress-integration/`,
+  `public_web_visor/`) siguen escribiendo directamente en Firestore, por eso la regla de creación
+  sin login sigue abierta. `notificarReserva` registra qué negocios reciben aún reservas así en
+  `plataforma/reservas_legado/empresas/{empresaId}`; cuando esté vacío se puede cerrar la regla.
 * **Explorar — «Mis reservas»** (`reservas_cliente/pantallas/mis_reservas_screen.dart`):
   próximas e historial con el estado que da el negocio (esperando confirmación, confirmada con
   su mensaje, rechazada con motivo), cancelación por el cliente (`cancelada_por: 'cliente'`,

@@ -39,9 +39,9 @@
 
   var cfg = (window.FluixReservaConfig || {});
   var EMPRESA_ID = cfg.empresaId || '';
-  var PROJECT_ID = 'planeaapp-4bea4';
-  var FS_BASE = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID
-              + '/databases/(default)/documents';
+  // Puerta única de entrada de reservas (valida, anti-spam, aforo y avisos)
+  var FN_RESERVA = cfg.endpoint ||
+    'https://europe-west1-planeaapp-4bea4.cloudfunctions.net/crearReservaWeb';
 
   if (!EMPRESA_ID) {
     console.error('[FluixReservas] Falta window.FluixReservaConfig.empresaId');
@@ -84,19 +84,7 @@
     return isNaN(v) ? def : v;
   }
 
-  // ── Conversión a formato Firestore REST ──────────────────────
-  function toFields(obj) {
-    var fields = {};
-    Object.keys(obj).forEach(function (k) {
-      var v = obj[k];
-      if (v === null || v === undefined || v === '') return;
-      if (typeof v === 'boolean')     { fields[k] = { booleanValue: v }; }
-      else if (typeof v === 'number') { fields[k] = { integerValue: String(Math.round(v)) }; }
-      else if (v instanceof Date)     { fields[k] = { timestampValue: v.toISOString() }; }
-      else                            { fields[k] = { stringValue: String(v) }; }
-    });
-    return fields;
-  }
+
 
   // ── Mostrar mensaje ──────────────────────────────────────────
   function mostrarMensaje(texto, exito) {
@@ -170,52 +158,50 @@
       horaH, horaM, 0
     );
 
-    // ── Construir documento de reserva ───────────────────────
-    // Nombres de campo exactos que usa la app Flutter / Firestore existente
-    var datos = {
-      nombre_cliente:    nombre,
-      telefono_cliente:  telefono,
-      email_cliente:     email,       // para emails de confirmación/cancelación
-      correo_cliente:    email,       // campo legacy (compatibilidad con versiones antiguas)
-      numero_personas:   numPersonas,
-      fecha:             fechaObj,    // Timestamp — calendario de la app
-      fecha_hora:        fechaObj,    // Timestamp — vistas de detalle y triggers
-      estado:            'PENDIENTE',
-      origen:            'web',
-      created_at:        new Date(),  // Timestamp de creación (nombre que usa la app)
-      // Campos extra hostelería/Damajuana
-      zona:              zona,
-      alergenos:         alergenos,
-      detalle_alergenos: detalleAlergenos,
-      notas:             notas,
+    // ── Enviar por la puerta única (Cloud Function crearReservaWeb) ─────────
+    // Valida, aplica el límite anti-spam y el aforo, decide si queda
+    // confirmada o pendiente (según el negocio) y avisa a negocio y cliente.
+    var tieneAlergenos = alergenos && String(alergenos).toLowerCase() !== 'no';
+    var honeypot = form.querySelector('[name="website"]');
+    var entrada = {
+      empresaId: EMPRESA_ID,
+      nombre:    nombre,
+      telefono:  telefono,
+      email:     email || null,
+      fechaHora: fechaObj.toISOString(),
+      personas:  numPersonas ? parseInt(numPersonas, 10) : null,
+      servicio:  servicio || null,
+      zona:      zona || null,
+      alergenos: tieneAlergenos ? (detalleAlergenos || 'Sí') : null,
+      notas:     notas || null,
+      website:   honeypot ? honeypot.value : ''
     };
 
-    if (servicio)          datos.servicio = servicio;
-    // Limpiar campos vacíos para no contaminar Firestore
-    if (!email)            { delete datos.email_cliente; delete datos.correo_cliente; }
-    if (!zona)             delete datos.zona;
-    if (!notas)            delete datos.notas;
-    if (!alergenos)        delete datos.alergenos;
-    if (!detalleAlergenos) delete datos.detalle_alergenos;
-
-    fetch(FS_BASE + '/empresas/' + EMPRESA_ID + '/reservas', {
+    fetch(FN_RESERVA, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ fields: toFields(datos) })
+      body:    JSON.stringify(entrada)
     })
     .then(function (res) {
-      if (!res.ok) return res.text().then(function (t) { throw new Error(t); });
-      mostrarMensaje(
-        '✅ ¡Reserva recibida! Para el ' + formatFecha(fecha) + ' a las ' + horaDisplay +
-        '. En breve te confirmamos.',
-        true
-      );
+      return res.json().catch(function () { return {}; }).then(function (r) {
+        if (!res.ok || !r.ok) throw new Error(r.error || ('HTTP ' + res.status));
+        return r;
+      });
+    })
+    .then(function (r) {
+      var cuando = 'para el ' + formatFecha(fecha) + ' a las ' + horaDisplay;
+      mostrarMensaje(r.estado === 'confirmada'
+        ? '✅ ¡Reserva confirmada ' + cuando + '! ' + (email ? 'Te hemos enviado un email.' : '')
+        : '✅ ¡Solicitud recibida ' + cuando + '! Te confirmaremos en breve.', true);
       form.reset();
       if (fechaEl) fechaEl.value = hoy;
     })
     .catch(function (err) {
       console.error('[FluixReservas] Error guardando reserva:', err);
-      mostrarMensaje('Error al enviar la reserva. Inténtalo de nuevo o llámanos directamente.', false);
+      // Mensajes claros del servidor (aforo completo, fecha pasada…)
+      var msg = err && err.message && err.message.indexOf('HTTP') !== 0 ? err.message : '';
+      mostrarMensaje((msg ? msg + '. ' : 'Error al enviar la reserva. ') +
+        'Inténtalo de nuevo o llámanos directamente.', false);
     })
     .finally(function () {
       if (btn) { btn.disabled = false; btn.textContent = 'Solicitar Reserva'; }

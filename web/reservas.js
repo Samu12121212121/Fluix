@@ -1,16 +1,5 @@
 /**
  * FLUIX CRM — Widget de Reservas Web Embebible
-          // Campos de fecha que usa la app
-          fecha: fechaDate,                          // ← Timestamp para el calendario
-          fecha_hora: fechaHoraStr,                  // ← ISO string para otras vistas
-          nombre_cliente: state.nombre.trim(),
-          telefono_cliente: state.telefono.trim(),
-          correo_cliente: state.correo.trim(),
-          // Campos legacy — mantener por compatibilidad con versiones anteriores
-          estado: 'PENDIENTE',
-          // Campos de fecha que usa la app
-          fecha: fechaDate,                          // ← Timestamp para el calendario
-          fecha_hora: fechaHoraStr,                  // ← ISO string para otras vistas
  * ─────────────────────────────────────────────
  * Uso:
  *   <div id="fluix-reservas"></div>
@@ -403,8 +392,10 @@
   function renderExito() {
     return `<div class="frw-success">
       <div class="frw-success-icon">🎉</div>
-      <h3>¡Reserva enviada!</h3>
-      <p>Tu solicitud ha sido registrada. El establecimiento la revisará y recibirás confirmación por teléfono.</p>
+      <h3>${state.estadoReserva === 'confirmada' ? '¡Reserva confirmada!' : '¡Solicitud enviada!'}</h3>
+      <p>${state.estadoReserva === 'confirmada'
+        ? '¡Te esperamos!' + (state.correo.trim() ? ' Te hemos enviado la confirmación por email.' : '')
+        : 'El establecimiento la revisará y te confirmaremos' + (state.correo.trim() ? ' por email.' : ' lo antes posible.')}</p>
       <div class="frw-resumen" style="text-align:left;max-width:280px;margin:0 auto 20px">
         <div class="frw-resumen-row">
           <span class="frw-resumen-label">Servicio</span>
@@ -690,6 +681,12 @@
     render();
   }
 
+  // Puerta única de entrada (Cloud Function crearReservaWeb): valida, aplica
+  // el límite anti-spam y el aforo, decide si queda confirmada o pendiente y
+  // avisa al negocio y al cliente. El alta en Clientes la hace el backend.
+  const FN_RESERVA = cfg.endpoint ||
+    'https://europe-west1-planeaapp-4bea4.cloudfunctions.net/crearReservaWeb';
+
   async function crearReserva() {
     state.cargando = true;
     state.error = null;
@@ -697,75 +694,28 @@
 
     try {
       const svc = state.servicioSel;
-      const durMin = svc ? (svc.duracion_minutos || 60) : 60;
-      const fechaHoraStr = isoFechaHora(state.fechaSel, state.horaSel);
-
-      // 1. Buscar o crear cliente por teléfono
-      let clienteId = '';
-      try {
-        const rClientes = await fetch(`${FS_BASE}/empresas/${cfg.empresaId}/clientes?pageSize=200`);
-        if (rClientes.ok) {
-          const cData = await rClientes.json();
-          const clientes = (cData.documents || []).map(fromFirestoreDoc);
-          const existing = clientes.find(c => c && c.telefono === state.telefono.trim());
-          if (existing) {
-            clienteId = existing.id;
-          } else {
-            // Crear cliente nuevo
-            const nuevoCliente = await fsCreate(
-              `empresas/${cfg.empresaId}/clientes`,
-              {
-                nombre: state.nombre.trim(),
-                telefono: state.telefono.trim(),
-                correo: state.correo.trim(),
-                activo: true,
-                fecha_creacion: new Date().toISOString(),
-      const fechaDate = new Date(fechaHoraStr);
-                origen: 'web_widget',
-              }
-            );
-            clienteId = nuevoCliente.name.split('/').pop();
-          }
-          // Estado en MAYÚSCULAS — consistente con la app Flutter
-          estado: 'PENDIENTE',
-          // Campos de fecha que usa la app
-          fecha: fechaDate,                          // ← Timestamp para el calendario
-          fecha_hora: fechaHoraStr,                  // ← ISO string para otras vistas
-        console.warn('[FluixReservas] No se pudo crear/buscar cliente:', eCliente);
-      }
-          // Nombre del servicio para mostrar en las cards
-          servicio: svc ? (svc.nombre || '') : '',
-
-      // 2. Crear la reserva
-          // Origen para distinguir reservas web vs manuales
-          origen: 'web',
-      await fsCreate(
-        `empresas/${cfg.empresaId}/reservas`,
-          // Campos normalizados que lee la app
-          nombre_cliente: state.nombre.trim(),
-          telefono_cliente: state.telefono.trim(),
-          correo_cliente: state.correo.trim(),
-          // Campos legacy — mantener por compatibilidad con versiones anteriores
-          cliente_id: clienteId,
-          servicio_id: svc ? svc.id : '',
-          estado: 'pendiente',
-          fecha_hora: fechaHoraStr,
-          duracion_minutos: durMin,
-          precio: svc ? (svc.precio || 0) : 0,
-          notas: state.notas.trim(),
-          notas_internas: '',
-          fecha_creacion: new Date().toISOString(),
-          creado_por: 'web_widget',
-          // Campos extra para identificación rápida desde la app
-          nombre_cliente_web: state.nombre.trim(),
-          telefono_cliente_web: state.telefono.trim(),
-          correo_cliente_web: state.correo.trim(),
-        }
-      );
-
+      const res = await fetch(FN_RESERVA, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          empresaId: cfg.empresaId,
+          nombre: state.nombre.trim(),
+          telefono: state.telefono.trim(),
+          email: state.correo.trim() || null,
+          fechaHora: isoFechaHora(state.fechaSel, state.horaSel),
+          servicio: svc ? (svc.nombre || null) : null,
+          servicioId: svc ? svc.id : null,
+          notas: state.notas.trim() || null,
+          website: '',
+        }),
+      });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok || !r.ok) throw new Error(r.error || `HTTP ${res.status}`);
+      state.estadoReserva = r.estado; // 'confirmada' | 'pendiente'
       state.paso = 5; // Éxito
     } catch (e) {
-      state.error = 'No se pudo crear la reserva. Por favor, llámanos directamente.';
+      const msg = e && e.message && !e.message.startsWith('HTTP') ? e.message + '. ' : '';
+      state.error = msg + 'No se pudo crear la reserva. Por favor, llámanos directamente.';
       console.error('[FluixReservas]', e);
     }
 

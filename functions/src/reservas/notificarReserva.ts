@@ -289,6 +289,19 @@ export const notificarReserva = onDocumentWritten(
     });
     if (!primeraVez) return;
 
+    // Reservas que NO entraron por la puerta única (scripts web antiguos
+    // pegados en webs de clientes): se registran para saber qué webs faltan
+    // por actualizar antes de cerrar la escritura directa en Firestore.
+    if (evento === "nueva" && !despues!.entrada_via && leerReserva(despues!).canal === "web") {
+      await db.collection("plataforma").doc("reservas_legado")
+        .collection("empresas").doc(empresaId).set({
+          total: admin.firestore.FieldValue.increment(1),
+          ultima: admin.firestore.FieldValue.serverTimestamp(),
+          ultimo_origen: String(despues!.origen ?? ""),
+          ultima_reserva_id: reservaId,
+        }, { merge: true }).catch(() => undefined);
+    }
+
     try {
       await procesar(evento, empresaId, reservaId, ref, leerReserva(despues!));
     } catch (e) {

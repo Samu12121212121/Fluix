@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -119,6 +122,8 @@ class _FormReservaPublicaState extends State<_FormReservaPublica> {
   TimeOfDay _hora    = const TimeOfDay(hour: 13, minute: 0);
   bool _guardando    = false;
   bool _enviado      = false;
+  /// Estado que devuelve el servidor: 'confirmada' o 'pendiente'.
+  String? _estadoCreada;
 
   @override
   void dispose() {
@@ -132,7 +137,8 @@ class _FormReservaPublicaState extends State<_FormReservaPublica> {
   @override
   Widget build(BuildContext context) {
     if (_enviado) return _PantallaExito(nombre: _ctrlNombre.text,
-        color: widget.color, nombreEmpresa: widget.nombreEmpresa);
+        color: widget.color, nombreEmpresa: widget.nombreEmpresa,
+        confirmada: _estadoCreada == 'confirmada');
 
     return CustomScrollView(slivers: [
       // AppBar con logo/nombre del negocio
@@ -374,27 +380,31 @@ class _FormReservaPublicaState extends State<_FormReservaPublica> {
     try {
       final fechaHora = DateTime(
           _fecha.year, _fecha.month, _fecha.day, _hora.hour, _hora.minute);
-      await FirebaseFirestore.instance
-          .collection('empresas')
-          .doc(widget.empresaId)
-          .collection('reservas')
-          .add({
-        'nombre_cliente':   _ctrlNombre.text.trim(),
-        'telefono_cliente': _ctrlTelefono.text.trim(),
-        'email_cliente':    _ctrlEmail.text.trim(),
-        'personas':         _personas,
-        'comensales':       _personas,
-        'fecha_hora':       Timestamp.fromDate(fechaHora),
-        'estado':           'PENDIENTE',
-        'origen':           'web',
-        'comentarios':      _ctrlNotas.text.trim(),
-        'fecha_creacion':   FieldValue.serverTimestamp(),
-      });
+      // Puerta única de entrada (Cloud Function crearReservaWeb): valida,
+      // anti-spam, aforo, confirmación según el negocio y avisos.
+      final res = await http.post(
+        Uri.parse('https://europe-west1-planeaapp-4bea4.cloudfunctions.net/crearReservaWeb'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'empresaId': widget.empresaId,
+          'nombre':    _ctrlNombre.text.trim(),
+          'telefono':  _ctrlTelefono.text.trim(),
+          'email':     _ctrlEmail.text.trim().isEmpty ? null : _ctrlEmail.text.trim(),
+          'personas':  _personas,
+          'fechaHora': fechaHora.toUtc().toIso8601String(),
+          'notas':     _ctrlNotas.text.trim().isEmpty ? null : _ctrlNotas.text.trim(),
+        }),
+      );
+      final r = (jsonDecode(res.body.isEmpty ? '{}' : res.body) as Map).cast<String, dynamic>();
+      if (res.statusCode != 200 || r['ok'] != true) {
+        throw Exception(r['error'] ?? 'Error ${res.statusCode}');
+      }
+      _estadoCreada = r['estado'] as String?;
       if (mounted) setState(() => _enviado = true);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Error al enviar: $e'),
+          content: Text('No se pudo enviar: ${e.toString().replaceFirst('Exception: ', '')}'),
           backgroundColor: Colors.red,
         ));
         setState(() => _guardando = false);
@@ -414,11 +424,13 @@ class _PantallaExito extends StatelessWidget {
   final String nombre;
   final String nombreEmpresa;
   final Color color;
+  final bool confirmada;
 
   const _PantallaExito({
     required this.nombre,
     required this.nombreEmpresa,
     required this.color,
+    this.confirmada = false,
   });
 
   @override
@@ -438,14 +450,16 @@ class _PantallaExito extends StatelessWidget {
               child: Icon(Icons.check_circle_rounded, size: 44, color: color),
             ),
             const SizedBox(height: 24),
-            Text('¡Reserva enviada!',
+            Text(confirmada ? '¡Reserva confirmada!' : '¡Solicitud enviada!',
                 style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800,
                     color: color)),
             const SizedBox(height: 12),
             Text('Gracias, ${nombre.isNotEmpty ? nombre : 'cliente'}.',
                 style: const TextStyle(fontSize: 16, color: Color(0xFF334155))),
             const SizedBox(height: 8),
-            Text('$nombreEmpresa confirmará tu reserva a la mayor brevedad.',
+            Text(confirmada
+                    ? '$nombreEmpresa te espera.'
+                    : '$nombreEmpresa confirmará tu reserva a la mayor brevedad.',
                 style: const TextStyle(fontSize: 14, color: Color(0xFF64748B)),
                 textAlign: TextAlign.center),
             const SizedBox(height: 40),
