@@ -1003,6 +1003,15 @@ service cloud.firestore {
       allow delete: if esPlataformaAdmin();
     }
 
+    // Historial de pagos del cobro a medida (fase 2): solo la plataforma
+    // registra pagos; el admin/propietario de la empresa puede consultarlos.
+    match /pagos/{pagoId} {
+      allow read: if esPlataformaAdmin()
+        || (perteneceAEmpresa(empresaId)
+            && (getRol() == 'admin' || getRol() == 'propietario'));
+      allow create, update, delete: if esPlataformaAdmin();
+    }
+
     // ── SERVICIOS ──────────────────────────────────────────────────────────
     // Lectura pública para formularios web, escritura para admin/propietario
 

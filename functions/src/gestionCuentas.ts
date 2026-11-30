@@ -268,8 +268,6 @@ export const crearCuentaConPlan = onCall(
 
     // 6. Calcular fechas de suscripción
     const ahora = new Date();
-    const fechaFin = new Date(ahora);
-    fechaFin.setDate(fechaFin.getDate() + plan.duracionDias);
 
     try {
       const batch = db.batch();
@@ -308,9 +306,15 @@ export const crearCuentaConPlan = onCall(
         plan_nombre: plan.nombre,
         precio_anual: plan.precioAnual,
         modulos_activos: plan.modulos,
-        estado: "ACTIVA",
+        // Cobro a medida: nace PENDIENTE hasta que la plataforma registre el
+        // primer pago (Gestión de cuentas); `fecha_fin` = «pagado hasta».
+        modulos_override: plan.modulos,
+        estado: "PENDIENTE",
         fecha_inicio: admin.firestore.Timestamp.fromDate(ahora),
-        fecha_fin: admin.firestore.Timestamp.fromDate(fechaFin),
+        fecha_fin: null,
+        precio_acordado: null,
+        periodicidad: "anual",
+        notas_presupuesto: "",
         creada_por: callerUid,
         fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
         metodo_pago: "externo_web",
@@ -371,7 +375,7 @@ export const crearCuentaConPlan = onCall(
       planId,
       planNombre: plan.nombre,
       tempPassword, // Lo recibe el propietario de la plataforma para anotarlo
-      fechaFin: fechaFin.toISOString(),
+      fechaFin: null, // PENDIENTE hasta registrar el primer pago
     };
   }
 );
@@ -390,113 +394,12 @@ export const crearCuentaConPlan = onCall(
  */
 export const actualizarPlanEmpresa = onCall(
   { region: REGION },
-  async (request) => {
-    const callerUid = request.auth?.uid;
-    if (!callerUid)
-      throw new HttpsError("unauthenticated", "Debes estar autenticado.");
-
-    await verificarPropietarioPlatforma(callerUid);
-
-    const {
-      empresaId,
-      nuevoPlanId,
-      extenderDias = 365,
-    } = request.data as {
-      empresaId: string;
-      nuevoPlanId: string;
-      extenderDias?: number;
-    };
-
-    if (!empresaId || !nuevoPlanId) {
-      throw new HttpsError(
-        "invalid-argument",
-        "empresaId y nuevoPlanId son obligatorios."
-      );
-    }
-
-    const nuevoPlan = PLANES_CONFIG[nuevoPlanId];
-    if (!nuevoPlan) {
-      throw new HttpsError("invalid-argument", `Plan desconocido: ${nuevoPlanId}`);
-    }
-
-    // Leer suscripción actual
-    const suscripcionRef = db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("suscripcion")
-      .doc("actual");
-
-    const suscripcionSnap = await suscripcionRef.get();
-    let fechaFin: Date;
-
-    if (suscripcionSnap.exists && extenderDias === 0) {
-      // Mantener fecha_fin existente
-      fechaFin =
-        suscripcionSnap.data()?.fecha_fin?.toDate() ?? new Date();
-    } else {
-      // Extender desde ahora
-      fechaFin = new Date();
-      fechaFin.setDate(fechaFin.getDate() + (extenderDias || 365));
-    }
-
-    const batch = db.batch();
-
-    // Actualizar suscripción
-    batch.set(
-      suscripcionRef,
-      {
-        plan: nuevoPlanId,
-        plan_nombre: nuevoPlan.nombre,
-        precio_anual: nuevoPlan.precioAnual,
-        modulos_activos: nuevoPlan.modulos,
-        estado: "ACTIVA",
-        fecha_fin: admin.firestore.Timestamp.fromDate(fechaFin),
-        actualizado_por: callerUid,
-        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
+  async () => {
+    // Retirada en la fase 2 (cobro a medida): fijaba ACTIVA con un plan de precio fijo.
+    throw new HttpsError(
+      "failed-precondition",
+      "Función retirada. Usa Gestión de cuentas: presupuesto, registrar pago y módulos."
     );
-
-    // Actualizar empresa
-    batch.update(db.collection("empresas").doc(empresaId), {
-      plan_id: nuevoPlanId,
-      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // Actualizar módulos en configuración (añadir nuevos módulos como OFF)
-    const configRef = db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("configuracion")
-      .doc("modulos");
-
-    const configSnap = await configRef.get();
-    const configActual = configSnap.data() ?? {};
-    const modulosNuevos: Record<string, boolean> = {};
-    nuevoPlan.modulos.forEach((m) => {
-      // No sobreescribir los que ya estaban activos
-      if (!(m in configActual)) {
-        modulosNuevos[m] = false;
-      }
-    });
-
-    if (Object.keys(modulosNuevos).length > 0) {
-      batch.set(configRef, modulosNuevos, { merge: true });
-    }
-
-    await batch.commit();
-
-    console.log(
-      `✅ Plan actualizado: empresa=${empresaId}, nuevo plan=${nuevoPlanId}`
-    );
-
-    return {
-      ok: true,
-      empresaId,
-      nuevoPlanId,
-      planNombre: nuevoPlan.nombre,
-      fechaFin: fechaFin.toISOString(),
-    };
   }
 );
 

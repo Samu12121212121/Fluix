@@ -195,70 +195,12 @@ async function verificarPropietarioPlatforma(uid: string): Promise<void> {
  */
 export const actualizarModulosSegunPlan = onCall(
   { region: REGION },
-  async (request) => {
-    const callerUid = request.auth?.uid;
-    if (!callerUid) {
-      throw new HttpsError("unauthenticated", "Debes estar autenticado.");
-    }
-
-    await verificarPropietarioPlatforma(callerUid);
-
-    const { empresaId } = request.data as { empresaId: string };
-    if (!empresaId) {
-      throw new HttpsError("invalid-argument", "empresaId es obligatorio.");
-    }
-
-    // 1. Leer suscripción
-    const suscripcionSnap = await db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("suscripcion")
-      .doc("actual")
-      .get();
-
-    if (!suscripcionSnap.exists) {
-      throw new HttpsError("not-found", "No existe suscripción para esta empresa.");
-    }
-
-    const suscripcionData = suscripcionSnap.data()!;
-    const packsActivos = (suscripcionData.packs_activos as string[]) || [];
-    const addonsActivos = (suscripcionData.addons_activos as string[]) || [];
-
-    // 2. Calcular módulos
-    const modulosActivos = calcularModulosActivos(packsActivos, addonsActivos);
-
-    // 3. Escribir en configuracion/modulos (formato legacy compatible)
-    const modulosMap: Record<string, boolean> = {};
-    modulosActivos.forEach((m) => {
-      modulosMap[m] = true;
-    });
-
-    // También escribir como array para compatibilidad
-    await db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("configuracion")
-      .doc("modulos")
-      .set(
-        {
-          ...modulosMap,
-          modulos: modulosActivos.map((m) => ({ id: m, activo: true })),
-          fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-          generado_por: "actualizarModulosSegunPlan",
-        },
-        { merge: false }
-      );
-
-    console.log(
-      `✅ Módulos actualizados para empresa=${empresaId}: ${modulosActivos.join(", ")}`
+  async () => {
+    // Retirada en la fase 2 (cobro a medida): recalculaba configuracion/modulos desde packs y lo pisaba (merge: false).
+    throw new HttpsError(
+      "failed-precondition",
+      "Función retirada. Los módulos permitidos son suscripcion/actual.modulos_override."
     );
-
-    return {
-      ok: true,
-      empresaId,
-      modulosActivos,
-      totalModulos: modulosActivos.length,
-    };
   }
 );
 
@@ -444,125 +386,12 @@ export const migracionPlanesV2 = onCall(
  */
 export const actualizarPlanEmpresaV2 = onCall(
   { region: REGION },
-  async (request) => {
-    const callerUid = request.auth?.uid;
-    if (!callerUid) {
-      throw new HttpsError("unauthenticated", "Debes estar autenticado.");
-    }
-
-    await verificarPropietarioPlatforma(callerUid);
-
-    const {
-      empresaId,
-      packsActivos = [],
-      addonsActivos = [],
-      empleadosNomina = 0,
-      extenderDias = 365,
-    } = request.data as {
-      empresaId: string;
-      packsActivos: string[];
-      addonsActivos: string[];
-      empleadosNomina?: number;
-      extenderDias?: number;
-    };
-
-    if (!empresaId) {
-      throw new HttpsError("invalid-argument", "empresaId es obligatorio.");
-    }
-
-    // Validar packs
-    for (const p of packsActivos) {
-      if (!PACKS[p]) {
-        throw new HttpsError("invalid-argument", `Pack desconocido: ${p}`);
-      }
-    }
-    // Validar addons
-    for (const a of addonsActivos) {
-      if (!ADDONS[a]) {
-        throw new HttpsError("invalid-argument", `Add-on desconocido: ${a}`);
-      }
-    }
-
-    // Calcular
-    const modulosActivos = calcularModulosActivos(packsActivos, addonsActivos);
-    const precioTotal = calcularPrecioTotal(packsActivos, addonsActivos);
-
-    // Leer suscripción actual para fecha_fin
-    const suscripcionRef = db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("suscripcion")
-      .doc("actual");
-
-    const suscripcionSnap = await suscripcionRef.get();
-    let fechaFin: Date;
-
-    if (suscripcionSnap.exists && extenderDias === 0) {
-      fechaFin = suscripcionSnap.data()?.fecha_fin?.toDate() ?? new Date();
-    } else {
-      fechaFin = new Date();
-      fechaFin.setDate(fechaFin.getDate() + (extenderDias || 365));
-    }
-
-    const batch = db.batch();
-
-    // 1. Actualizar suscripción
-    batch.set(
-      suscripcionRef,
-      {
-        plan_base: "basico",
-        plan: "basico", // Mantener campo legacy
-        packs_activos: packsActivos,
-        addons_activos: addonsActivos,
-        empleados_nomina: empleadosNomina,
-        precio_total: precioTotal,
-        estado: "ACTIVA",
-        fecha_fin: admin.firestore.Timestamp.fromDate(fechaFin),
-        actualizado_por: callerUid,
-        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
+  async () => {
+    // Retirada en la fase 2 (cobro a medida): fijaba ACTIVA, recalculaba con precios fijos y pisaba configuracion/modulos.
+    throw new HttpsError(
+      "failed-precondition",
+      "Función retirada. Usa Gestión de cuentas: presupuesto, registrar pago y módulos."
     );
-
-    // 2. Actualizar empresa
-    batch.update(db.collection("empresas").doc(empresaId), {
-      plan_id: "basico",
-      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-    // 3. Recalcular configuracion/modulos
-    const modulosMap: Record<string, boolean> = {};
-    modulosActivos.forEach((m) => {
-      modulosMap[m] = true;
-    });
-
-    batch.set(
-      db.collection("empresas").doc(empresaId).collection("configuracion").doc("modulos"),
-      {
-        ...modulosMap,
-        modulos: modulosActivos.map((m) => ({ id: m, activo: true })),
-        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-        generado_por: "actualizarPlanEmpresaV2",
-      },
-      { merge: false }
-    );
-
-    await batch.commit();
-
-    console.log(
-      `✅ Plan V2 actualizado: empresa=${empresaId}, packs=[${packsActivos}], ` +
-      `addons=[${addonsActivos}], módulos=${modulosActivos.length}, precio=${precioTotal}€`
-    );
-
-    return {
-      ok: true,
-      empresaId,
-      packsActivos,
-      addonsActivos,
-      modulosActivos,
-      precioTotal,
-      fechaFin: fechaFin.toISOString(),
-    };
   }
 );
 
