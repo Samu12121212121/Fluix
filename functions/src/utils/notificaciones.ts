@@ -126,3 +126,86 @@ export async function enviarNotificacionEmpresa(
     console.error("❌ Error enviando notificaciones:", error);
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Push SOLO a quien tiene acceso al módulo (propietario/admin siempre; staff
+// si el módulo está en sus modulos_permitidos). Evita que un empleado sin
+// acceso a reservas reciba avisos de reservas, clientes, etc.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Módulos por defecto del staff sin `modulos_permitidos` (PermisosService). */
+const MODULOS_STAFF_POR_DEFECTO = ["reservas", "citas", "clientes", "valoraciones"];
+
+/** Alias: tener «citas» da acceso a las reservas y viceversa. */
+const ALIAS_MODULO: Record<string, string[]> = {
+  reservas: ["reservas", "citas"],
+  citas: ["reservas", "citas"],
+};
+
+export function usuarioPuedeVerModulo(
+  usuario: FirebaseFirestore.DocumentData | undefined,
+  modulo: string
+): boolean {
+  if (!usuario) return false;
+  if (usuario.activo === false) return false;
+  const rol = String(usuario.rol ?? "");
+  if (usuario.es_plataforma_admin === true) return true;
+  if (rol === "propietario" || rol === "admin") return true;
+  if (rol !== "staff" && rol !== "empleado") return false;
+  const permitidos: string[] = Array.isArray(usuario.modulos_permitidos)
+    ? usuario.modulos_permitidos
+    : MODULOS_STAFF_POR_DEFECTO;
+  return (ALIAS_MODULO[modulo] ?? [modulo]).some((m) => permitidos.includes(m));
+}
+
+export async function enviarNotificacionEquipoModulo(
+  empresaId: string,
+  modulo: string,
+  titulo: string,
+  cuerpo: string,
+  data: Record<string, string> = {}
+): Promise<void> {
+  const disp = await db.collection("empresas").doc(empresaId)
+    .collection("dispositivos").where("activo", "==", true).get();
+  if (disp.empty) return;
+
+  const uids = [...new Set(disp.docs
+    .map((d) => d.data().uid_usuario as string | undefined)
+    .filter((u): u is string => !!u))];
+  const refs = uids.map((u) => db.collection("usuarios").doc(u));
+  const usuarios = refs.length ? await db.getAll(...refs) : [];
+  const permitido = new Map(usuarios.map((u) => [u.id, usuarioPuedeVerModulo(u.data(), modulo)]));
+
+  const tokens = [...new Set(disp.docs
+    .filter((d) => {
+      const uid = d.data().uid_usuario as string | undefined;
+      return uid ? permitido.get(uid) === true : false;
+    })
+    .map((d) => d.data().token as string | undefined)
+    .filter((t): t is string => !!t && t.length > 10))];
+  if (tokens.length === 0) return;
+
+  const respuesta = await messaging.sendEachForMulticast({
+    tokens,
+    notification: { title: titulo, body: cuerpo },
+    data: { empresa_id: empresaId, modulo, ...data },
+    android: {
+      priority: "high",
+      notification: { channelId: "fluixcrm_canal_principal", sound: "default", priority: "high" },
+    },
+    apns: { payload: { aps: { sound: "default", badge: 1 } } },
+  });
+
+  // Desactivar tokens caducados
+  const invalidos = respuesta.responses
+    .map((r, i) => (!r.success &&
+      ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]
+        .includes(r.error?.code ?? "")) ? tokens[i] : null)
+    .filter((t): t is string => !!t);
+  if (invalidos.length) {
+    const batch = db.batch();
+    disp.docs.filter((d) => invalidos.includes(d.data().token)).forEach((d) =>
+      batch.update(d.ref, { activo: false }));
+    await batch.commit();
+  }
+}

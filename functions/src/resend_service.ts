@@ -24,6 +24,7 @@
 import { Resend } from "resend";
 import * as fs from "fs";
 import * as path from "path";
+import { escapeHtml } from "./utils/html";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // TIPOS
@@ -52,7 +53,8 @@ function buildTemplate(templateName: string, vars: Record<string, string>): stri
   }
   let html = fs.readFileSync(filePath, "utf-8");
   for (const [key, value] of Object.entries(vars)) {
-    html = html.replace(new RegExp(`{{${key}}}`, "g"), value || "");
+    // Escapado: los valores vienen de formularios (nombre, notas…)
+    html = html.replace(new RegExp(`{{${key}}}`, "g"), escapeHtml(value));
   }
   // Limpiar variables no usadas
   html = html.replace(/{{[^}]+}}/g, "");
@@ -61,8 +63,8 @@ function buildTemplate(templateName: string, vars: Record<string, string>): stri
 
 function fallbackHtml(name: string, vars: Record<string, string>): string {
   return `<html><body style="font-family:sans-serif;padding:20px;">
-    <h2>${name}</h2>
-    <ul>${Object.entries(vars).map(([k,v]) => `<li><b>${k}:</b> ${v}</li>`).join("")}</ul>
+    <h2>${escapeHtml(name)}</h2>
+    <ul>${Object.entries(vars).map(([k,v]) => `<li><b>${escapeHtml(k)}:</b> ${escapeHtml(v)}</li>`).join("")}</ul>
   </body></html>`;
 }
 
@@ -931,3 +933,47 @@ export async function enviarNotificacionPedidoEnviado(opts: {
   });
 }
 
+
+// ──────────────────────────────────────────────────────────────────────────────
+// AVISO GENÉRICO DE RESERVA (acuse de recibo, recordatorio, aviso al negocio)
+// Todo el contenido variable se escapa.
+// ──────────────────────────────────────────────────────────────────────────────
+
+export async function enviarAvisoReserva(opts: {
+  to: string;
+  empresaNombre: string;
+  asunto: string;
+  titulo: string;
+  intro: string;
+  filas: Array<[string, string | null | undefined]>;
+  pie?: string;
+  /** HTML completo ya construido (y escapado) — sustituye a la plantilla. */
+  htmlCompleto?: string;
+}): Promise<EmailResult> {
+  const filas = opts.filas
+    .filter(([, v]) => v)
+    .map(([k, v]) =>
+      `<tr><td style="color:#666;padding:4px 12px 4px 0;">${escapeHtml(k)}</td>` +
+      `<td><strong>${escapeHtml(v)}</strong></td></tr>`)
+    .join("");
+  const html = opts.htmlCompleto ?? `<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
+<body style="margin:0;background:#f4f6fb;font-family:Arial,sans-serif;">
+<table width="100%"><tr><td align="center" style="padding:32px 16px;">
+<table width="560" style="background:#fff;border-radius:16px;overflow:hidden;">
+<tr><td style="background:#0D47A1;padding:28px;text-align:center;">
+<h1 style="color:#fff;margin:0;font-size:22px;">${escapeHtml(opts.titulo)}</h1>
+<p style="color:rgba(255,255,255,.85);margin:6px 0 0;">${escapeHtml(opts.empresaNombre)}</p></td></tr>
+<tr><td style="padding:28px;">
+<p style="color:#333;font-size:15px;line-height:1.5;">${escapeHtml(opts.intro)}</p>
+<table style="margin:16px 0;font-size:14px;">${filas}</table>
+${opts.pie ? `<p style="color:#888;font-size:12px;">${escapeHtml(opts.pie)}</p>` : ""}
+</td></tr>
+<tr><td style="background:#263238;padding:14px;text-align:center;color:#B0BEC5;font-size:12px;">Reservas gestionadas con Fluix</td></tr>
+</table></td></tr></table></body></html>`;
+  return enviar({
+    from: `${opts.empresaNombre.replace(/[<>"\r\n]/g, "")} vía Fluix <noreply@fluixtech.com>`,
+    to: opts.to,
+    subject: opts.asunto.replace(/[\r\n]+/g, " "),
+    html,
+  });
+}

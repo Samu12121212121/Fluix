@@ -7,8 +7,8 @@ import {
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Stripe from "stripe";
-import { enviarPdfGenerico, enviarConfirmacionReserva, enviarCancelacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
-import { enviarRecordatoriosCitas } from "./recordatoriosCitas";
+import { enviarPdfGenerico, enviarConfirmacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
+import { leerReserva, formatearFechaHora } from "./reservas/modelo";
 import { onTareaAsignada } from "./notificacionesTareas";
 import {
   scheduledGenerarTareasRecurrentes,
@@ -50,20 +50,12 @@ export { onInvitacionCreada } from "./invitaciones";
 export { sendResetPasswordEmail } from "./resetPassword";
 export { crearEmpleadoConCredenciales } from "./crearEmpleado";
 export { asignarAdminPlataforma } from "./adminClaims";
+// ── RESERVAS: puerta única de entrada + canal único de avisos ──
+export { confirmarReserva, rechazarReserva } from "./notificacionesReservas";
+export { crearReserva, crearReservaWeb } from "./reservas/crearReserva";
+export { notificarReserva } from "./reservas/notificarReserva";
+export { recordatoriosReservas } from "./reservas/recordatorios";
 export {
-  onNuevaReservaEmail,
-  onNuevaNotificacionReserva,
-  confirmarReserva,
-  rechazarReserva,
-  onReservaEstadoCambiadoEmail,
-} from "./notificacionesReservas";
-export {
-  onReservaPublicaCreada,
-  gestionarReservaPublica,
-  expirarReservasPublicas,
-} from "./reservasPublicas";
-export {
-  onReservaCompletada,
   onValoracionWrite,
   onValoracionBaja,
   eliminarValoracion,
@@ -75,25 +67,20 @@ export {
   verificarCaducidadSellos,
 } from "./fidelizacion";
 export {
-  onReservaConfirmadaCliente,
-  onReservaCanceladaCliente,
-  recordatorioReservaCliente,
   onFlashSlotClienteNotif,
   onPromocionClienteNotif,
-  onReservaCompletadaValoracion,
   procesarSolicitudesValoracion,
   onSelloFidelizacionInApp,
   onBienvenidaClienteNuevo,
 } from "./notificaciones_cliente";
 export {
   onNuevoClienteCRM,
-  onReservaCreatedCRM,
-  onReservaCRM,
   onPedidoCRM,
   onPedidoWhatsAppCRM,
   onFacturaCRM,
   onFacturaAnuladaCRM,
   recalcularStatsCliente,
+  enviarEmailBienvenidaCliente,
 } from "./automaciones_clientes";
 export {
   purgeEventoCdn,
@@ -128,7 +115,6 @@ export {
   sincronizarPedidosNazari,
 } from "./nazariEbooks";
 
-export { onJuanitaReservaEstadoCambiado } from "./juanitaReservasEmail";
 export { onNuevoPedidoWebNazariEmail } from "./nazariPedidoEmail";
 export { enviarResumenNazari } from "./nazariResumenEmail";
 
@@ -439,136 +425,10 @@ export const publicarBlogsProgramados = onSchedule(
   }
 );
 
-/**
- * Helper compartido: procesa reserva/cita nueva → bandeja + push
- */
-async function procesarNuevaReservaOCita(
-  empresaId: string,
-  entidadId: string,
-  reserva: FirebaseFirestore.DocumentData,
-  coleccion: "reservas" | "citas"
-): Promise<void> {
-  const cliente    = reserva.nombre_cliente || reserva.cliente || "Cliente";
-  const telefonoVal = (reserva.telefono_cliente || reserva.telefono) as string | undefined;
-  const emailVal   = reserva.email_cliente || reserva.correo_cliente || reserva.email || (null as string | null);
-  const telefono   = telefonoVal ? ` · ${telefonoVal}` : "";
-
-  // Personas / comensales
-  const personas    = reserva.numero_personas || reserva.comensales || reserva.personas;
-  const personasStr = personas ? ` · ${personas} pers.` : "";
-
-  // Ubicación / zona
-  const ubicacion    = reserva.ubicacion || reserva.zona || "";
-  const ubicacionStr = ubicacion
-    ? ` · ${ubicacion === "terraza" ? "🌿 Terraza" : ubicacion === "salon" ? "🏠 Salón" : ubicacion}`
-    : "";
-
-  // Alérgenos — acepta bool true o string "si"
-  const alergenosRaw  = reserva.alergenos;
-  const tieneAlergenos = alergenosRaw === true || alergenosRaw === "si";
-  const alergenosDetalle = (reserva.alergenos_detalle || reserva.detalle_alergenos || "") as string;
-  const alergenosStr = tieneAlergenos
-    ? ` · ⚠️ Alérgenos${alergenosDetalle ? ": " + alergenosDetalle : ""}`
-    : "";
-
-  const servicio = reserva.servicio || "";
-
-  // Campos adicionales genéricos: cualquier campo extra del documento
-  const extraCampos: string[] = [];
-  const camposGenericosCandidatos = ["zona_mesa", "tipo_menu", "ocasion", "habitacion", "preferencias"];
-  for (const c of camposGenericosCandidatos) {
-    const v = reserva[c];
-    if (v && typeof v === "string" && v.trim()) extraCampos.push(v.trim());
-  }
-  const extrasStr = extraCampos.length ? ` · ${extraCampos.join(" · ")}` : "";
-
-  const fechaHoraRaw = reserva.fecha_hora;
-  let fechaHora = "Fecha pendiente";
-  if (fechaHoraRaw) {
-    if (typeof fechaHoraRaw === "string") {
-      fechaHora = fechaHoraRaw.replace("T", " a las ").substring(0, 19);
-    } else if (typeof fechaHoraRaw.toDate === "function") {
-      fechaHora = fechaHoraRaw.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-    } else if (fechaHoraRaw._seconds !== undefined) {
-      fechaHora = new Date(fechaHoraRaw._seconds * 1000).toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-    }
-  } else if (reserva.fecha?.toDate) {
-    fechaHora = reserva.fecha.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-
-  const emoji = coleccion === "citas" ? "💈" : "📅";
-  const label = coleccion === "citas" ? "Nueva Cita" : "Nueva Reserva";
-  const titulo = `${emoji} ${label}`;
-  const cuerpo = `${cliente}${telefono}${personasStr}${ubicacionStr} — ${fechaHora}${servicio ? " · " + servicio : ""}${alergenosStr}${extrasStr}`;
-
-  // 1. Guardar en bandeja in-app (con todos los campos extra)
-  await db.collection("notificaciones").doc(empresaId).collection("items").add({
-    titulo,
-    cuerpo,
-    tipo: "reservaNueva",
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    leida: false,
-    modulo_destino: coleccion,
-    entidad_id: entidadId,
-    remitente_nombre:    cliente !== "Cliente" ? cliente : null,
-    remitente_telefono:  telefonoVal || null,
-    remitente_email:     emailVal,
-    // Campos extra para la bandeja
-    ubicacion:           ubicacion || null,
-    personas:            personas !== undefined && personas !== null ? String(personas) : null,
-    alergenos:           tieneAlergenos,
-    alergenos_detalle:   tieneAlergenos && alergenosDetalle ? alergenosDetalle : null,
-  });
-
-  // 2. Enviar push FCM
-  await enviarNotificacionEmpresa(
-    empresaId,
-    titulo,
-    cuerpo,
-    { tipo: "nueva_reserva", reserva_id: entidadId, coleccion }
-  );
-
-  console.log(`✅ ${label} guardada en bandeja y push enviado — empresa ${empresaId}`);
-}
-
-/**
- * 1. NUEVA RESERVA — Unificada (cubre tanto citas TPV como reservas B2C)
- */
-export const onNuevaReserva = onDocumentCreated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const reserva = event.data?.data();
-    if (!reserva) return;
-
-    // Determinar el tipo de notificación según el origen
-    const coleccion = reserva.origen === 'tpv_peluqueria' ? 'citas' : 'reservas';
-
-    await procesarNuevaReservaOCita(
-      event.params.empresaId,
-      event.params.reservaId,
-      reserva,
-      coleccion
-    );
-  }
-);
+// Reserva nueva → reservas/notificarReserva.ts (canal único de avisos)
 
 // ⛔ onNuevaCita ELIMINADA — ahora todo se maneja en reservas/ unificadas
 
-// ── HELPER: formatea fecha de reserva para emails ─────────────────────────────
-function _formatearFechaReserva(reserva: FirebaseFirestore.DocumentData): string {
-  const raw = reserva.fecha_hora || reserva.fecha;
-  if (!raw) return "Fecha pendiente";
-  if (typeof raw === "string") {
-    return raw.replace("T", " a las ").substring(0, 16);
-  }
-  if (typeof raw.toDate === "function") {
-    return raw.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-  if (raw._seconds !== undefined) {
-    return new Date(raw._seconds * 1000).toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-  return "Fecha pendiente";
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FORMULARIO DE CONTACTO WEB
@@ -891,171 +751,7 @@ async function _getDatosEmpresa(empresaId: string): Promise<{ nombre: string; em
   }
 }
 
-/**
- * 2a. RESERVA CONFIRMADA — envía push a la empresa + email de confirmación al cliente
- */
-export const onReservaConfirmada = onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const empresaId = event.params.empresaId;
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-
-    // Solo cuando cambia a CONFIRMADA
-    if (antes.estado === despues.estado || despues.estado !== "CONFIRMADA") return;
-
-    const cliente   = despues.nombre_cliente || despues.cliente || "Cliente";
-    const fechaHora = _formatearFechaReserva(despues);
-    const servicio  = despues.servicio || "";
-    const emailCliente = despues.email_cliente || despues.correo_cliente || despues.email || null;
-
-    // 1. Push a la empresa (confirmación interna)
-    const cuerpo = `${cliente} — ${fechaHora}${servicio ? " · " + servicio : ""}`;
-    await db.collection("notificaciones").doc(empresaId).collection("items").add({
-      titulo: "✅ Reserva Confirmada",
-      cuerpo,
-      tipo: "reservaConfirmada",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-      leida: false,
-      modulo_destino: "reservas",
-      entidad_id: event.params.reservaId,
-      remitente_nombre: cliente !== "Cliente" ? cliente : null,
-      remitente_telefono: despues.telefono_cliente || null,
-      remitente_email: emailCliente,
-    });
-
-    await enviarNotificacionEmpresa(
-      empresaId,
-      "✅ Reserva Confirmada",
-      cuerpo,
-      { tipo: "reserva_confirmada", reserva_id: event.params.reservaId }
-    );
-
-    // 2. Push in-app al cliente (si hizo la reserva desde la app con uid)
-    const clienteUid = despues.cliente_uid || despues.usuario_uid || null;
-    if (clienteUid) {
-      try {
-        const clienteDoc = await db.collection("usuarios").doc(clienteUid).get();
-        const tokenCliente = clienteDoc.data()?.token_dispositivo as string | undefined;
-        const msgCliente = `Tu reserva en [negocio] está confirmada para el ${fechaHora}${servicio ? " · " + servicio : ""}`;
-        // Bandeja del cliente (usa su uid como empresaId en su colección personal)
-        await db.collection("notificaciones_cliente").doc(clienteUid).collection("items").add({
-          titulo: "✅ Reserva confirmada",
-          cuerpo: msgCliente,
-          tipo: "reservaConfirmada",
-          modulo_destino: "reservas",
-          entidad_id: event.params.reservaId,
-          empresa_id: empresaId,
-          timestamp: admin.firestore.FieldValue.serverTimestamp(),
-          leida: false,
-        });
-        if (tokenCliente) {
-          await messaging.send({
-            token: tokenCliente,
-            notification: { title: "✅ Reserva confirmada", body: msgCliente },
-            data: { tipo: "reserva_confirmada", empresa_id: empresaId, reserva_id: event.params.reservaId },
-            apns: { payload: { aps: { sound: "default", badge: 1 } } },
-          });
-        }
-      } catch (e) { console.warn("⚠️ Push cliente reserva confirmada:", e); }
-    }
-
-    // 3. Email al cliente si tiene correo
-    if (emailCliente) {
-      try {
-        const empresa = await _getDatosEmpresa(empresaId);
-        const personas = despues.numero_personas || despues.personas;
-        const zona = despues.zona || "";
-
-        await enviarConfirmacionReserva({
-          to: emailCliente,
-          clienteNombre: cliente,
-          empresaNombre: empresa.nombre,
-          fechaHora,
-          personas: personas ? String(personas) : undefined,
-          servicio: servicio || undefined,
-          zona: zona || undefined,
-          notas: despues.notas || undefined,
-          fromEmail: empresa.email || undefined,
-        });
-        console.log(`✅ Email confirmación reserva enviado a ${emailCliente}`);
-      } catch (emailErr: any) {
-        console.error("❌ Error enviando email confirmación reserva:", emailErr.message);
-      }
-    } else {
-      console.log(`ℹ️ Reserva ${event.params.reservaId} confirmada sin email de cliente`);
-    }
-  }
-);
-
-/**
- * 2b. RESERVA CANCELADA — notifica a la empresa + email de cancelación al cliente
- */
-export const onReservaCancelada = onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const empresaId = event.params.empresaId;
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-
-    if (antes.estado === despues.estado || despues.estado !== "CANCELADA") {
-      return;
-    }
-
-    const cliente   = despues.nombre_cliente || despues.cliente || "Cliente";
-    const servicio  = despues.servicio || "";
-    const fechaHora = _formatearFechaReserva(despues);
-    const cuerpo    = `${cliente} — ${fechaHora}${servicio ? " · " + servicio : ""}`;
-    const emailCliente = despues.email_cliente || despues.correo_cliente || despues.email || null;
-
-    // 1. Bandeja + push a la empresa
-    await db.collection("notificaciones").doc(empresaId).collection("items").add({
-      titulo: "❌ Reserva Cancelada",
-      cuerpo,
-      tipo: "reservaCancelada",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-      leida: false,
-      modulo_destino: "reservas",
-      entidad_id: event.params.reservaId,
-      remitente_nombre: cliente !== "Cliente" ? cliente : null,
-      remitente_telefono: despues.telefono_cliente || null,
-      remitente_email: emailCliente,
-    });
-
-    await enviarNotificacionEmpresa(
-      empresaId,
-      "❌ Reserva Cancelada",
-      cuerpo,
-      { tipo: "reserva_cancelada", reserva_id: event.params.reservaId }
-    );
-
-    // 2. Email al cliente si tiene correo
-    if (emailCliente) {
-      try {
-        const empresa = await _getDatosEmpresa(empresaId);
-        const personas = despues.numero_personas || despues.personas;
-
-        await enviarCancelacionReserva({
-          to: emailCliente,
-          clienteNombre: cliente,
-          empresaNombre: empresa.nombre,
-          fechaHora,
-          personas: personas ? String(personas) : undefined,
-          servicio: servicio || undefined,
-          motivoCancelacion: despues.motivo_cancelacion || undefined,
-          fromEmail: empresa.email || undefined,
-        });
-        console.log(`✅ Email cancelación reserva enviado a ${emailCliente}`);
-      } catch (emailErr: any) {
-        console.error("❌ Error enviando email cancelación reserva:", emailErr.message);
-      }
-    } else {
-      console.log(`ℹ️ Reserva ${event.params.reservaId} cancelada sin email de cliente`);
-    }
-  }
-);
+// Confirmación / cancelación → reservas/notificarReserva.ts (canal único de avisos)
 
 /**
  * 2c. REENVÍO MANUAL de confirmación de reserva (callable desde la app)
@@ -1070,6 +766,7 @@ export const reenviarConfirmacionReserva = onCall(
     if (!empresaId || !reservaId) {
       throw new HttpsError("invalid-argument", "Faltan empresaId o reservaId");
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const snap = await db
       .collection("empresas").doc(empresaId)
@@ -1077,25 +774,22 @@ export const reenviarConfirmacionReserva = onCall(
     if (!snap.exists) {
       throw new HttpsError("not-found", "Reserva no encontrada");
     }
-    const d = snap.data()!;
-    const emailCliente = d.email_cliente || d.correo_cliente || d.email || null;
-    if (!emailCliente) {
+    const r = leerReserva(snap.data()!);
+    if (!r.email) {
       throw new HttpsError("failed-precondition", "La reserva no tiene email de cliente");
     }
-
-    const cliente = d.nombre_cliente || d.cliente || "Cliente";
     const empresa = await _getDatosEmpresa(empresaId);
 
+    // Remitente noreply@fluixtech.com (dominio verificado en Resend)
     await enviarConfirmacionReserva({
-      to: emailCliente,
-      clienteNombre: cliente,
-      empresaNombre: empresa.nombre,
-      fechaHora: _formatearFechaReserva(d),
-      personas: (d.numero_personas || d.personas) ? String(d.numero_personas || d.personas) : undefined,
-      servicio: d.servicio || undefined,
-      zona: d.zona || undefined,
-      notas: d.notas || undefined,
-      fromEmail: empresa.email || undefined,
+      to: r.email,
+      clienteNombre: r.nombre || "Cliente",
+      empresaNombre: r.negocioNombre ?? empresa.nombre,
+      fechaHora: formatearFechaHora(r.fechaHora),
+      personas: r.personas ?? undefined,
+      servicio: r.servicio ?? undefined,
+      zona: r.zona ?? undefined,
+      notas: r.mensajeNegocio ?? undefined,
     });
 
     return { exito: true };
@@ -1941,14 +1635,14 @@ export const inicializarEmpresa = onCall(
   { region: REGION },
   async (request) => {
     try {
-      // ── AUTH GUARD ──
-      verificarAuth(request);
-
       const { empresaId, nombre, dominio, telefono, direccion } = request.data;
 
       if (!empresaId) {
         throw new HttpsError("invalid-argument", "empresaId es requerido");
       }
+
+      // ── AUTH GUARD: solo miembros de ESA empresa ──
+      await verificarAuthYEmpresa(request, empresaId);
 
       const empresaRef = db.collection("empresas").doc(empresaId);
 
@@ -1985,6 +1679,7 @@ export const inicializarEmpresa = onCall(
         empresaId,
       };
     } catch (error) {
+      if (error instanceof HttpsError) throw error; // p. ej. permission-denied
       console.error("❌ Error inicializando empresa:", error);
       throw new HttpsError(
         "internal",
@@ -2758,7 +2453,6 @@ export const registrarVisita = onRequest(
   }
 );
 
-export { enviarRecordatoriosCitas };
 
 // ── VERIFACTU: Firma XAdES + Remisión AEAT + Procesador de cola ─────────────
 export { firmarXMLVerifactu } from "./firmarXMLVerifactu";

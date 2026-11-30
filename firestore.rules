@@ -47,6 +47,52 @@ service cloud.firestore {
       && (getRol() == 'admin' || getRol() == 'propietario');
   }
 
+  // Un admin solo puede dar acceso a sedes a las que él mismo pertenece.
+  function sedesPermitidasParaAdmin(empresaIds) {
+    let yo = getUserData();
+    return empresaIds.toSet().difference(
+             yo.get('empresa_ids', []).toSet().union([yo.empresa_id].toSet())
+           ).size() == 0;
+  }
+
+  // Invitación existente, sin usar, sin caducar y para este email/empresa/rol.
+  function invitacionValidaPara(token, empresaId, rol) {
+    let ruta = /databases/$(database)/documents/invitaciones/$(token);
+    let inv = get(ruta).data;
+    return exists(ruta)
+      && inv.get('usado', false) == false
+      && inv.get('usada', false) == false
+      && inv.expira > request.time
+      && inv.email == request.auth.token.email.lower()
+      && inv.empresa_id == empresaId
+      && inv.rol == rol;
+  }
+
+  // Suscripción de prueba: sin packs/add-ons, plan básico, máx. 31 días.
+  function esPruebaGratuitaValida(d) {
+    return d.keys().hasOnly(['estado', 'plan', 'fecha_inicio', 'fecha_fin',
+                             'aviso_enviado', 'ultimo_aviso'])
+      && d.estado in ['ACTIVA', 'PRUEBA']
+      && d.plan in ['basico', 'prueba']
+      && d.fecha_fin is timestamp
+      && d.fecha_fin < request.time + duration.value(32, 'd');
+  }
+
+  // ¿El negocio confirma las reservas automáticamente?
+  // Fuente: empresas/{id}/config_reservas/config.requiere_confirmacion
+  // (por defecto false = confirmación automática, igual que la app).
+  function confirmacionAutomatica(empresaId) {
+    let ruta = /databases/$(database)/documents/empresas/$(empresaId)/config_reservas/config;
+    return !exists(ruta) || get(ruta).data.get('requiere_confirmacion', false) == false;
+  }
+
+  // Cuenta demo pública (datos ficticios).
+  function esCuentaDemo(empresaId) {
+    return esUsuarioReal()
+      && request.auth.token.email == 'demoFluix2026@gmail.com'
+      && empresaId == 'demo_empresa_fluix2026';
+  }
+
   function esStaffOSuperior(empresaId) {
     return perteneceAEmpresa(empresaId)
       && (getRol() == 'staff' || getRol() == 'admin' || getRol() == 'propietario');
@@ -194,25 +240,48 @@ service cloud.firestore {
     // Admin de plataforma puede crear cualquier usuario (alta de nuevas cuentas)
     allow create: if esPlataformaAdmin();
 
+    // Auto-registro de cliente B2C: SIN empresa. Un usuario no puede
+    // asignarse a sí mismo a una empresa ni darse módulos.
     allow create: if esUsuarioReal()
       && uid() == userId
-      && request.resource.data.keys().hasAll(['empresa_id', 'rol'])
-      && request.resource.data.rol in ['cliente', 'empleado', 'staff', 'clienteFinal']
+      && request.resource.data.rol in ['cliente', 'clienteFinal']
+      && request.resource.data.get('empresa_id', '') == ''
+      && request.resource.data.get('empresa_ids', []).size() == 0
+      && !request.resource.data.keys().hasAny(['modulos_permitidos', 'nivel_jerarquico'])
       && request.resource.data.get('es_plataforma_admin', false) == false;
 
-    // Admin auto-registro: permite crear con rol 'admin' si el email del usuario
-    // coincide con el correo registrado en la empresa (propietario delegando acceso).
+    // Alta de empleado por invitación: la invitación debe existir, no estar
+    // usada ni caducada, y coincidir en email, empresa y rol.
+    allow create: if esUsuarioReal()
+      && uid() == userId
+      && request.resource.data.invitacion_token is string
+      && invitacionValidaPara(
+           request.resource.data.invitacion_token,
+           request.resource.data.empresa_id,
+           request.resource.data.rol)
+      && request.resource.data.get('empresa_ids', []).size() == 0
+      && !request.resource.data.keys().hasAny(['modulos_permitidos', 'nivel_jerarquico'])
+      && request.resource.data.get('es_plataforma_admin', false) == false;
+
+    // Admin auto-registro: el usuario que acaba de crear la empresa
+    // (propietario_id == su uid) o, si el email está VERIFICADO, el titular
+    // del correo registrado en la empresa.
     allow create: if esUsuarioReal()
       && uid() == userId
       && request.resource.data.keys().hasAll(['empresa_id', 'rol'])
       && request.resource.data.rol == 'admin'
       && request.resource.data.get('es_plataforma_admin', false) == false
+      && request.resource.data.get('empresa_ids', []).size() == 0
+      && !request.resource.data.keys().hasAny(['modulos_permitidos', 'nivel_jerarquico'])
       && exists(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id))
       && (
         get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
-          .get('perfil', {}).get('correo', '') == request.auth.token.email
-        || get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
-          .get('correo', '') == request.auth.token.email
+          .get('propietario_id', '') == uid()
+        || (request.auth.token.email_verified == true
+            && (get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
+                  .get('perfil', {}).get('correo', '') == request.auth.token.email
+                || get(/databases/$(database)/documents/empresas/$(request.resource.data.empresa_id)).data
+                  .get('correo', '') == request.auth.token.email))
       );
 
     // Cuenta demo: permite auto-creación con rol admin (primera vez)
@@ -227,13 +296,18 @@ service cloud.firestore {
       && request.resource.data.empresa_id == getUserData().empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
       && request.resource.data.get('es_plataforma_admin', false) == false
-      && request.resource.data.rol != 'propietario';
+      && request.resource.data.rol != 'propietario'
+      && sedesPermitidasParaAdmin(request.resource.data.get('empresa_ids', []));
 
+    // El propio usuario NO puede tocar los campos que dan acceso
+    // (rol, empresa, sedes, módulos, jerarquía, plataforma).
     allow update: if esUsuarioReal()
       && uid() == userId
-      && request.resource.data.rol == resource.data.rol
-      && request.resource.data.empresa_id == resource.data.empresa_id
-      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false);
+      && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'rol', 'empresa_id', 'empresa_ids', 'modulos_permitidos',
+           'nivel_jerarquico', 'departamento_id', 'es_plataforma_admin',
+           'activo', 'invitacion_token'
+         ]);
 
     allow update: if esUsuarioReal()
       && existeUsuarioDoc()
@@ -241,7 +315,8 @@ service cloud.firestore {
       && request.resource.data.empresa_id == resource.data.empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
       && request.resource.data.rol != 'propietario'
-      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false);
+      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false)
+      && sedesPermitidasParaAdmin(request.resource.data.get('empresa_ids', []));
 
     allow update: if esPlataformaAdmin();
 
@@ -456,7 +531,13 @@ service cloud.firestore {
   // ════════════════════════════════════════════════════════════════════
 
   match /invitaciones/{token} {
-    allow read: if esUsuarioReal();
+    // El token es el secreto: se puede leer UNA invitación conociendo su id,
+    // pero solo el admin de esa empresa puede listarlas.
+    allow get: if esUsuarioReal();
+    allow list: if esUsuarioReal()
+      && existeUsuarioDoc()
+      && (getRol() == 'admin' || getRol() == 'propietario')
+      && resource.data.empresa_id == getUserData().empresa_id;
 
     allow create: if esUsuarioReal()
       && existeUsuarioDoc()
@@ -466,8 +547,21 @@ service cloud.firestore {
       && request.resource.data.rol in ['admin', 'staff']
       && request.resource.data.get('es_plataforma_admin', false) == false;
 
+    // El invitado la marca como usada (una sola vez, con su email).
     allow update: if esUsuarioReal()
-      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usada', 'usado_por', 'fecha_uso', 'expira']);
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usado', 'usada', 'usado_por', 'fecha_uso'])
+      && resource.data.get('usado', false) == false
+      && resource.data.get('usada', false) == false
+      && resource.data.expira > request.time
+      && resource.data.email == request.auth.token.email.lower()
+      && request.resource.data.usado_por == uid();
+
+    // Solo el admin de la empresa puede revocar (cambiar la caducidad).
+    allow update: if esUsuarioReal()
+      && existeUsuarioDoc()
+      && (getRol() == 'admin' || getRol() == 'propietario')
+      && resource.data.empresa_id == getUserData().empresa_id
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expira']);
 
     allow delete: if false;
   }
@@ -493,7 +587,11 @@ service cloud.firestore {
     // Permite listar (query) toda la colección solo al admin de plataforma
     allow list: if esPlataformaAdmin();
 
-    allow create: if esUsuarioReal();
+    // Solo se crea una empresa propia (propietario_id = quien la crea).
+    allow create: if (esUsuarioReal()
+        && request.resource.data.get('propietario_id', '') == uid())
+      || esPlataformaAdmin()
+      || esCuentaDemo(empresaId);
     allow update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     allow delete: if esPlataformaAdmin();
 
@@ -536,9 +634,15 @@ service cloud.firestore {
       // 2. Staff puede crear citas (TPV)
       allow create: if esStaffOSuperior(empresaId);
 
-      // 3. App B2C: cualquier usuario autenticado puede crear reservas
+      // 3. App B2C (Explorar): solo a su propio nombre, como pendiente, o
+      //    confirmada directamente si el negocio NO exige confirmación manual.
       allow create: if esUsuarioReal()
-          && request.resource.data.estado in ['pendiente', 'PENDIENTE', 'confirmada', 'CONFIRMADA'];
+          && request.resource.data.get('cliente_uid', '') == uid()
+          && request.resource.data.fecha_hora is timestamp
+          && request.resource.data.size() <= 80
+          && (request.resource.data.estado in ['pendiente', 'PENDIENTE']
+              || (request.resource.data.estado in ['confirmada', 'CONFIRMADA']
+                  && confirmacionAutomatica(empresaId)));
 
       // 4. Formularios web externos (sin autenticación)
       //    Acepta tanto la convención del SDK (nombre_cliente/telefono_cliente)
@@ -993,12 +1097,20 @@ service cloud.firestore {
 
     match /suscripcion/{docId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
+      // El negocio SOLO puede crear/reescribir su prueba gratuita (registro y
+      // onboarding). Packs, add-ons, overrides y planes de pago los escriben
+      // Stripe (stripeWebhook) o la plataforma.
       allow create: if esAdminOPropietario(empresaId)
-        && request.resource.data.size() <= 30;
+        && esPruebaGratuitaValida(request.resource.data);
       allow update: if esAdminOPropietario(empresaId)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['stripe_customer_id', 'stripe_subscription_id']);
-      allow write: if esPlataformaAdmin();
+        && resource.data.get('plan', '') in ['basico', 'prueba']
+        && resource.data.get('fecha_inicio', request.time) > request.time - duration.value(1, 'd')
+        && esPruebaGratuitaValida(request.resource.data);
+      // Marcar avisos como enviados no cambia el acceso.
+      allow update: if esAdminOPropietario(empresaId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['aviso_enviado', 'ultimo_aviso']);
+      allow write: if esPlataformaAdmin() || esCuentaDemo(empresaId);
       allow delete: if false;
     }
 

@@ -844,20 +844,9 @@ class _BookingSheetState extends State<_BookingSheet> {
           : FirebaseFirestore.instance.collection('negocios_publicos').doc(widget.negocio.id).collection('reservas');
 
       await col.add(reserva.toMap());
-
-      // Notificación al negocio
-      if (empresaId.isNotEmpty) {
-        await FirebaseFirestore.instance
-            .collection('notificaciones').doc(empresaId).collection('items')
-            .add({
-          'titulo': '📅 Nueva reserva',
-          'cuerpo': '${_nombreCtrl.text.trim()} · ${_hora!} · ${_fecha!.day}/${_fecha!.month}',
-          'tipo': 'reservaNueva',
-          'modulo_destino': 'reservas',
-          'leida': false,
-          'fecha': FieldValue.serverTimestamp(),
-        });
-      }
+      // El aviso al negocio (bandeja + push + email) lo genera el backend
+      // (notificarReserva). El cliente no puede escribir en la bandeja del
+      // negocio: antes fallaba aquí y mostraba «Error al reservar».
 
       if (mounted) setState(() { _guardando = false; _paso = 3; });
     } catch (e) {

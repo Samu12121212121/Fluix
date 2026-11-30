@@ -10,7 +10,9 @@
     "start": "npm run shell",
     "deploy": "npm run build && firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "migrate:fase1": "ts-node --project scripts/tsconfig.scripts.json scripts/migrate_fase1.ts"
+    "migrate:fase1": "ts-node --project scripts/tsconfig.scripts.json scripts/migrate_fase1.ts",
+    "migrate:reservas": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_reservas.ts",
+    "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts"
   },
   "engines": {
     "node": "22"

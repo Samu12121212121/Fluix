@@ -18,7 +18,7 @@ const TOKEN_FIELD = "token_dispositivo";
 // HELPER CENTRAL: envía push FCM + crea notif in-app
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function enviarNotifCliente(opts: {
+export async function enviarNotifCliente(opts: {
   uid: string;
   titulo: string;
   cuerpo: string;
@@ -77,116 +77,14 @@ async function enviarNotifCliente(opts: {
 // 1. RESERVA CONFIRMADA → cliente
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const onReservaConfirmadaCliente = functions.firestore.onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-    if (antes.estado === "CONFIRMADA" || despues.estado !== "CONFIRMADA") return;
-
-    const uid = (despues.cliente_uid ?? despues.usuario_uid) as string | undefined;
-    if (!uid) return;
-
-    const negocio = _nombreNegocio(despues);
-    const fecha = _formatFecha(despues.fecha_hora);
-    const hora = _formatHora(despues.fecha_hora);
-
-    await enviarNotifCliente({
-      uid,
-      titulo: "✅ Reserva confirmada",
-      cuerpo: `Tu reserva en ${negocio} está confirmada — ${fecha} a las ${hora}`,
-      tipo: "reserva_confirmada",
-      extra: {
-        reserva_id: event.params.reservaId,
-        empresa_id: event.params.empresaId,
-      },
-    });
-  }
-);
-
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. RESERVA CANCELADA → cliente
 // ─────────────────────────────────────────────────────────────────────────────
-
-export const onReservaCanceladaCliente = functions.firestore.onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-    if (antes.estado === "CANCELADA" || despues.estado !== "CANCELADA") return;
-
-    const uid = (despues.cliente_uid ?? despues.usuario_uid) as string | undefined;
-    if (!uid) return;
-
-    const negocio = _nombreNegocio(despues);
-    const motivo = despues.motivo_cancelacion as string | undefined;
-    const cuerpo = motivo
-      ? `Tu reserva en ${negocio} ha sido cancelada. Motivo: ${motivo}`
-      : `Tu reserva en ${negocio} ha sido cancelada`;
-
-    await enviarNotifCliente({
-      uid,
-      titulo: "❌ Reserva cancelada",
-      cuerpo,
-      tipo: "reserva_cancelada",
-      extra: {
-        reserva_id: event.params.reservaId,
-        empresa_id: event.params.empresaId,
-      },
-    });
-  }
-);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. RECORDATORIO DE RESERVA — cron cada hora
 //    Busca reservas CONFIRMADAS en ventana 23h–25h y envía si no se ha enviado
 // ─────────────────────────────────────────────────────────────────────────────
-
-export const recordatorioReservaCliente = onSchedule(
-  { schedule: "every 60 minutes", region: REGION, timeZone: "Europe/Madrid" },
-  async () => {
-    const ahora = Date.now();
-    const en23h = new Date(ahora + 23 * 3600_000);
-    const en25h = new Date(ahora + 25 * 3600_000);
-
-    const snap = await db
-      .collectionGroup("reservas")
-      .where("estado", "==", "CONFIRMADA")
-      .where("fecha_hora", ">=", admin.firestore.Timestamp.fromDate(en23h))
-      .where("fecha_hora", "<=", admin.firestore.Timestamp.fromDate(en25h))
-      .where("recordatorio_cliente_enviado", "!=", true)
-      .limit(100)
-      .get();
-
-    if (snap.empty) return;
-
-    const tareas: Promise<any>[] = [];
-
-    for (const doc of snap.docs) {
-      const data = doc.data();
-      const uid = (data.cliente_uid ?? data.usuario_uid) as string | undefined;
-      if (!uid) continue;
-
-      const negocio = _nombreNegocio(data);
-      const hora = _formatHora(data.fecha_hora);
-
-      tareas.push(
-        enviarNotifCliente({
-          uid,
-          titulo: "🔔 Recordatorio de cita",
-          cuerpo: `Recuerda: mañana tienes cita en ${negocio} a las ${hora}`,
-          tipo: "reserva_pendiente",
-          extra: { reserva_id: doc.id },
-        }).then(() => doc.ref.update({ recordatorio_cliente_enviado: true }))
-      );
-    }
-
-    await Promise.allSettled(tareas);
-    functions.logger.info(`[Recordatorio] procesados ${snap.size} registros`);
-  }
-);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. FLASH SLOT DISPONIBLE → favoritos del negocio
@@ -333,23 +231,6 @@ export const onPromocionClienteNotif = functions.firestore.onDocumentCreated(
 // 6A. SOLICITUD DE VALORACIÓN — marcar reserva completada
 //     Trigger: reserva cambia a estado "completada"
 // ─────────────────────────────────────────────────────────────────────────────
-
-export const onReservaCompletadaValoracion = functions.firestore.onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-    if (antes.estado === "completada" || despues.estado !== "completada") return;
-    if (despues.solicitud_valoracion_enviada === true) return;
-
-    // Marcar para procesamiento con delay por el cron
-    await event.data!.after.ref.update({
-      solicitud_valoracion_pendiente: true,
-      fecha_completada: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  }
-);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 6B. CRON — procesar solicitudes de valoración con delay de 2 horas
@@ -501,15 +382,6 @@ function _nombreNegocio(data: FirebaseFirestore.DocumentData): string {
     (data.empresa_nombre as string | undefined) ??
     "tu negocio"
   );
-}
-
-function _formatFecha(ts: unknown): string {
-  if (!ts) return "";
-  const date =
-    ts instanceof admin.firestore.Timestamp
-      ? ts.toDate()
-      : new Date(ts as any);
-  return date.toLocaleDateString("es-ES", { day: "2-digit", month: "long" });
 }
 
 function _formatHora(ts: unknown): string {
