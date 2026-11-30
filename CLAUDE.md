@@ -1,5 +1,11 @@
 # Ruflo — Claude Code Configuration
 
+## Contexto del proyecto (Fluix)
+
+- Antes de analizar la app, lee `docs/ARQUITECTURA_FLUIX.md`: mapa verificado de módulos, datos, Cloud Functions, documentos generados, integraciones, seguridad y deuda técnica.
+- Si el código y ese documento no coinciden, manda el código; corrige el documento.
+- Flutter **3.41.x** (con 3.50 no compila `flutter_quill`). Backend en `functions/` (TypeScript, región `europe-west1`).
+
 ## Rules
 
 - Do what has been asked; nothing more, nothing less

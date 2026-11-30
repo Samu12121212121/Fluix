@@ -1,0 +1,1077 @@
+# Fluix CRM — Mapa técnico completo de la aplicación
+
+> **Para qué sirve este documento:** es la referencia única de cómo está construida
+> Fluix hoy. Se generó leyendo el código real (no otros documentos) para que no haga
+> falta repetir el análisis cada vez que se necesite saber cómo funciona algo.
+>
+> | Dato | Valor |
+> |---|---|
+> | Fecha del análisis | 2026-11-30 |
+> | Commit base | `f0160efc` (`main` tras el PR #1) |
+> | Versión de la app | `1.0.30+31` (`pubspec.yaml`) |
+> | Paquete Dart | `planeag_flutter` (nombre comercial: Fluix CRM / PlaneaGuada) |
+> | Proyecto Firebase | `planeaapp-4bea4` |
+> | Región de Cloud Functions | `europe-west1` |
+> | Flutter / Dart | Flutter **3.41.x** (Dart 3.11). Con Flutter 3.50 **no compila** (`flutter_quill 11.5.0`) |
+>
+> **Leyenda:** ⚠️ = hallazgo (riesgo, incoherencia o deuda). *(no verificado)* = deducido
+> sin comprobarlo en ejecución. Todo lo demás se comprobó leyendo el código.
+>
+> **Cuándo actualizarlo:** al añadir un módulo, una Cloud Function, una colección
+> importante, un plan o una integración. La sección 17 explica cómo revalidar los datos.
+
+---
+
+## Índice
+
+1. [Qué es Fluix](#1-qué-es-fluix)
+2. [Mapa del repositorio](#2-mapa-del-repositorio)
+3. [Arquitectura de la app Flutter](#3-arquitectura-de-la-app-flutter)
+4. [Roles, permisos y multi-empresa](#4-roles-permisos-y-multi-empresa)
+5. [Planes, packs y módulos](#5-planes-packs-y-módulos)
+6. [Modelo de datos: Firestore y Storage](#6-modelo-de-datos-firestore-y-storage)
+7. [Módulos de la aplicación (detalle)](#7-módulos-de-la-aplicación-detalle)
+8. [Facturación y VeriFactu (flujo completo)](#8-facturación-y-verifactu-flujo-completo)
+9. [Módulo fiscal y modelos AEAT](#9-módulo-fiscal-y-modelos-aeat)
+10. [Cloud Functions: catálogo completo](#10-cloud-functions-catálogo-completo)
+11. [Documentos que genera la aplicación](#11-documentos-que-genera-la-aplicación)
+12. [Integraciones externas](#12-integraciones-externas)
+13. [Flujos de extremo a extremo](#13-flujos-de-extremo-a-extremo)
+14. [Componentes fuera de la app Flutter](#14-componentes-fuera-de-la-app-flutter)
+15. [CI/CD, despliegue y vista previa web](#15-cicd-despliegue-y-vista-previa-web)
+16. [Seguridad y deuda técnica detectada](#16-seguridad-y-deuda-técnica-detectada)
+17. [Cómo revalidar este documento](#17-cómo-revalidar-este-documento)
+18. [Documentación previa y su fiabilidad](#18-documentación-previa-y-su-fiabilidad)
+
+---
+
+## 1. Qué es Fluix
+
+CRM/ERP **multiempresa (SaaS)** para pymes españolas, construido con **Flutter** sobre
+**Firebase**. Cada cliente es una *empresa* con sus usuarios, y todos comparten la misma
+app y el mismo proyecto Firebase (multi-tenant lógico por `empresa_id`).
+
+Cubre: reservas/citas, clientes, servicios, empleados, fichajes, vacaciones, nóminas y
+finiquitos, tareas, facturación con **VeriFactu**, contabilidad y **modelos de la AEAT**,
+TPV (bar, peluquería/estética, tienda), pedidos y catálogo, chatbot de WhatsApp, gestión
+de reseñas de Google, contenido web/blog (CMS para webs de clientes), fidelización y una
+app de cliente final (B2C) con marketplace de negocios.
+
+**Plataformas con carpeta en el repo:** Android, iOS, Web, Windows, macOS, Linux.
+Hay código específico para Windows (impresión ESC/POS por COM/TCP, notificaciones,
+Firestore con caché limitada) y para móvil (Bluetooth, escáner, biometría, GPS).
+
+**Tamaño real (medido):**
+
+| Parte | Ficheros | Líneas |
+|---|---|---|
+| App Flutter (`lib/`) | 685 `.dart` | ~345.000 |
+| Cloud Functions (`functions/src/`) | 64 `.ts` | ~23.300 (de ellas `index.ts`: 6.235) |
+| Reglas Firestore / Storage | 2 | 1.890 / 301 |
+| Índices compuestos de Firestore | 106 | — |
+| Tests Dart (`test/`) | 42 archivos | — |
+| `billing_service` (Dart, aparte) | 65 ficheros | ~4.200 |
+
+---
+
+## 2. Mapa del repositorio
+
+| Carpeta | Contenido | Notas |
+|---|---|---|
+| `lib/` | App Flutter | Ver sección 3 |
+| `functions/` | Cloud Functions (TypeScript, Node 22) | `src/` + `lib/` compilado |
+| `billing_service/` | Microservicio Dart (shelf + PostgreSQL) de facturación automática | ⚠️ **Aislado**: nadie lo referencia (sección 14) |
+| `web/` | Plantilla web de Flutter **y además** scripts embebibles (`fluix-embed.js`, `reservas*.js`, `fluix_script_universal.js`, `privacidad.html`, `terminos.html`) | Es lo que sirve `firebase.json → hosting.public` |
+| `public_web_visor/` | HTML/JS para pegar en webs de clientes (Hostinger) | Código de integración manual |
+| `wordpress-integration/` | Scripts y plugin PHP para webs WordPress de clientes | Incluye `planeaguada-crm-integration.php` |
+| `demo/fluix-tpv/` | Demo del TPV | |
+| `scripts/` | Utilidades Node/TS/Python/Dart de mantenimiento y migración | Datos de clientes concretos (Nazarí, Guadalajara…) |
+| `funcionamiento/` | 18 documentos `.md` previos (00–17) | ⚠️ Parcialmente desfasados (sección 18) |
+| `docs/` | Documentación, HTML auxiliares y archivos sueltos | Contiene 2.736 ficheros trackeados, casi todos `.js/.map/.ts` (parece un `node_modules`) |
+| `test/` | Tests Dart | 42 archivos, sobre todo cálculo (nóminas, IVA, VeriFactu) |
+| `android/ ios/ macos/ windows/ linux/` | Proyectos de plataforma | |
+| `.github/workflows/` | 7 workflows | Sección 15 |
+| `.claude/`, `.claude-flow/`, `.swarm/`, `.agents/` | Configuración de agentes (Ruflo/claude-flow) | 168 ficheros trackeados |
+| `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `firebase.json` | Backend Firebase | |
+
+**Raíz del repo:** 484 ficheros sueltos, de ellos **226 `.md` y 19 `.txt`** (auditorías,
+checklists, informes de cambios por fecha). 79 ficheros en la raíz y 138 en `functions/`
+tienen nombres basura (`!r._error`, `(s`, `Navigator.pop(ctx)`…), restos de redirecciones
+de shell mal escritas. ⚠️ Además hay `node_modules` **trackeado**: raíz 6.730 ficheros y
+`functions/` 12.856.
+
+---
+
+## 3. Arquitectura de la app Flutter
+
+### 3.1 Capas reales
+
+```
+lib/
+├── main.dart                 Arranque (618 líneas)
+├── firebase_options.dart
+├── core/                     config, router, navegación, proveedores, utilidades, tema, enums
+├── domain/                   modelos (61), casos_uso (2), repositorios (4 interfaces)
+├── data/                     datasources (1), repositorios (1)  ← casi vacío
+├── features/                 38 módulos funcionales (341 ficheros)
+├── services/                 198 ficheros: AQUÍ está la lógica de negocio real
+├── models/                   14 modelos "antiguos" (conviven con domain/modelos)
+├── modulos/tpv_bar/          plano de mesas del TPV bar
+├── screens/                  7 pantallas sueltas
+├── widgets/                  20 widgets compartidos (+10 de TPV)
+└── utils/, scripts/
+```
+
+**Importante:** aunque existe estructura tipo Clean Architecture (`domain/`, `data/`),
+**no se usa de verdad**. La lógica vive en `services/` y en las propias pantallas, que
+acceden directamente a Firestore (`FirebaseFirestore.instance.collection(...)`).
+`FeatureFlags.USE_REPOSITORY_PATTERN = false` y `USE_DI = false` (`get_it` está declarado
+pero desactivado). Los flags activos son `USE_PLATFORM_AWARE_FIRESTORE` y
+`USE_SAFE_STREAM_MIXIN`.
+
+### 3.2 Arranque (`lib/main.dart`)
+
+1. `Firebase.initializeApp` con `firebase_options.dart`; si falla muestra `_AppError`.
+2. **Crashlytics** solo en móvil *release* (no web ni escritorio).
+3. **App Check** solo fuera de web y de *debug*: Play Integrity (Android), DeviceCheck
+   (Apple) y `WindowsDebugProvider` (Windows).
+4. `_configurarFirestore()` ajusta la persistencia según plataforma (caché limitada en Windows).
+5. `runApp` con `MultiProvider`: `AppConfigProvider` (tema/ajustes), `MesaThemeProvider`
+   (tema de mesas TPV) y `FluixModuleActionsNotifier` (acciones de la barra por módulo).
+6. `StreamBuilder` sobre `authStateChanges()`; con sesión → `SesionService().iniciar` y `_PantallaRuta`.
+
+### 3.3 Navegación y enrutado
+
+* **Se usa `Navigator` clásico** con `navigatorKey` global (`AppNavigator`). `go_router`
+  está en `pubspec.yaml` pero **no gobierna la navegación** (⚠️ los docs antiguos dicen lo contrario).
+* **Ruta pública web:** si `kIsWeb` y la URL es `/reservar/{empresaId}` se muestra
+  `PantallaReservaPublica` sin autenticación.
+* **Decisión tras el login** (`_PantallaRuta` en `main.dart` y `core/router/splash_router.dart`):
+
+```
+sin documento usuarios/{uid}  ─────────────► PantallaExplorar (cliente B2C)
+rol == 'clienteFinal'  ────────────────────► PantallaExplorar
+sin empresa_id  ───────────────────────────► PantallaExplorar
+multi-sede sin sede activa  ───────────────► SelectorSedeScreen
+empresa inexistente o sin onboarding  ─────► PantallaOnboarding
+suscripción vencida/suspendida  ───────────► PantallaSuscripcionVencida
+resto  ────────────────────────────────────► PantallaDashboard
+```
+
+* **El Dashboard es el hub.** `pantalla_dashboard.dart` tiene **9.752 líneas** (⚠️ fichero
+  gigante). Contiene dos `switch` que mapean el id de módulo a su pantalla
+  (`dashboard, facturacion, contabilidad, clientes, web, tpv, empleados, pedidos, tareas,
+  cuentas, perfil, reservas/citas, valoraciones, fichaje, vacaciones, operaciones, nominas,
+  servicios, plantillas_pdf, app, propietario, grafo_app, whatsapp, estadisticas, soporte`),
+  la barra lateral, el buscador global, los KPI y el cambio de vista (empresa/usuario/rol).
+
+### 3.4 Estado y sesión
+
+* **Provider** (`ChangeNotifier`) para ajustes globales; el resto es `StatefulWidget` +
+  `StreamBuilder` sobre Firestore (`SafeStreamMixin` cancela suscripciones).
+* `SesionService` (`services/auth/`): cierre automático por inactividad. ⚠️ El comentario
+  dice 30 min pero el código fija **4 horas** (`_tiempoInactividad`).
+* `TokenRefreshService` refresca claims del JWT; `BiometriaService`, `DosFactoresService`
+  y `FuerzaBrutaService` (llama a la CF `verificarLoginIntento`) completan la autenticación.
+* **Offline:** `sqflite` + `sqflite_common_ffi`. `offline_queue_service` (TPV) encola
+  pedidos sin conexión; `cache_service` cachea datos. Firestore usa su caché nativa.
+
+### 3.5 Tema, idioma y accesibilidad
+
+Material 3, tema claro/oscuro desde `AppConfigProvider`, `google_fonts`. Localización
+`es_ES` (y `en_US` soportado). Se cierra el teclado al tocar fuera de campos.
+
+---
+
+## 4. Roles, permisos y multi-empresa
+
+### 4.1 Roles de la app (`core/utils/permisos_service.dart`)
+
+`enum RolApp { propietario, admin, staff, clienteFinal, desconocido }`
+
+| Rol | Qué es | Capacidades (getters de `SesionUsuario`) |
+|---|---|---|
+| `propietario` | Dueño de la empresa | Todo; gestiona suscripción; pantalla `propietario` |
+| `admin` | Administrador | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, suscripción |
+| `staff` | Empleado | Solo los módulos de `modulos_permitidos` (por defecto: reservas, citas, clientes, valoraciones) |
+| `clienteFinal` | Cliente B2C | Va a `PantallaExplorar` |
+| plataforma (flag) | Dueño de Fluix | `es_plataforma_admin` + claim `plataforma_admin`: gestionar cuentas, `grafo_app`, TPV de todos los negocios |
+
+Datos que mandan sobre el rol en `usuarios/{uid}`: `rol`, `empresa_id`, `empresa_ids[]`
+(multi-sede), `modulos_permitidos[]`, `es_plataforma_admin`, `activo`, y claims
+`nivel_jerarquico` (1 = Director, 2 = Jefe, 3-5 = empleados) y `departamento_id`.
+
+La empresa propietaria de la plataforma se identifica con una constante en
+`core/constantes/constantes_app.dart` (`empresaPropietariaId`).
+
+### 4.2 Resolución de acceso a un módulo
+
+`ResultadoAccesoModulo { permitido, upgradeRequerido, sinAcceso, suscripcionInactiva }`.
+Un módulo se muestra si: (a) está en los módulos activos de la empresa (plan base + packs +
+add-ons + `modulos_override`), (b) la suscripción es válida y (c) el rol/`modulos_permitidos`
+lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
+
+### 4.3 Reglas de Firestore (`firestore.rules`, 1.890 líneas)
+
+* **Denegación por defecto** al final (`match /{document=**} { allow read, write: if false; }`).
+* Helpers clave: `perteneceAEmpresa`, `esPropietario`, `esAdminOPropietario`,
+  `esStaffOSuperior`, `esPlataformaAdmin`, `esJefeOSuperior` (claims, sin coste de lectura),
+  `staffTieneModulo`, `puedeVerModulo`.
+* **Planes en las reglas:** `accesoModuloPremium(empresaId, packId)` y
+  `accesoAddonPremium(...)` consultan `empresas/{id}/suscripcion/actual`
+  (`packs_activos`, `addons_activos`, `modulos_override`, `es_demo`, `estado ∈ {ACTIVA, PRUEBA}`).
+  La plataforma y las cuentas demo pasan siempre.
+* **Anti-escalada:** en `usuarios/{id}` un usuario **no puede cambiar** su `rol`,
+  `empresa_id` ni `es_plataforma_admin`. (Por eso `PermisosService` intenta corregir el rol
+  en cliente pero esa escritura se rechaza y se ignora.)
+* 31 reglas de lectura pública (`allow read: if true`) para contenido web: formularios de
+  reserva, `configuracion/reservas`, `popup_web`, `pack_seleccion`, blog, catálogo web, etc.
+* `empresas/{id}`: `get` público (necesario para el formulario de reservas), `list` solo plataforma.
+
+### 4.4 Multi-empresa y multi-sede
+
+* **Multi-tenant:** todo cuelga de `empresas/{empresaId}/...`. El aislamiento depende
+  **solo de las reglas** (no hay backend intermedio para las lecturas).
+* **Multi-sede** (`features/multisede`): un usuario con `empresa_ids` de 2+ empresas elige
+  sede (`SelectorSedeScreen`); la sede activa se guarda en `SharedPreferences` y
+  `MultisedeService.obtenerEmpresaActiva()` la devuelve. Se puede cambiar desde el dashboard.
+* **Invitaciones** (`invitaciones/{token}`, `invitaciones_service`, CF `onInvitacionCreada`)
+  y **registro** (`features/registro`): alta de propietario, de empleado por invitación y
+  registro social (Google/Apple).
+
+---
+
+## 5. Planes, packs y módulos
+
+Definición en **dos sitios** que deben coincidir:
+`lib/core/config/planes_config.dart` (Flutter) y `functions/src/planesConfigV2.ts` (backend).
+
+| Elemento | Id | Precio/año | Módulos que desbloquea |
+|---|---|---|---|
+| Plan base (Core) | `basico` | 310 € | dashboard, reservas, clientes, servicios, empleados, valoraciones, estadisticas, contenido_web (web), plantillas_pdf |
+| Pack Gestión | `gestion` | 370 € | facturacion, vacaciones, **tpv, fichaje, operaciones** (según la app) |
+| Pack Fiscal AI | `fiscal` | 430 € | fiscal, contabilidad, verifactu |
+| Pack Tienda Online | `tienda` | 490 € | pedidos |
+| Bundle Gestión + Fiscal | — | −100 € (total 700 €) | — |
+| Add-on WhatsApp | `whatsapp` | 50 € | whatsapp |
+| Add-on Nóminas | `nominas` | 310 € | nominas |
+| Add-on Tareas | `tareas` | por definir | tareas |
+| Add-on Comandas (TPV bar) | `comandas` | por definir | tpv |
+
+**Cálculo:** `modulosActivos = base + packs + addons`. Estado en
+`empresas/{id}/suscripcion/actual`. CFs: `actualizarPlanEmpresaV2`, `actualizarModulosSegunPlan`,
+`migracionPlanesV2`, `crearCuentaConPlan` (alta desde plataforma). El cobro es con **Stripe**
+(webhooks `stripeWebhook` → `checkout.session.completed`, `invoice.paid`,
+`customer.subscription.updated/deleted`) y la CF programada `verificarSuscripciones`
+(diaria) marca el vencimiento.
+
+⚠️ **Incoherencias entre app y backend (verificadas):**
+
+| Concepto | `planes_config.dart` (app) | `planesConfigV2.ts` (backend) |
+|---|---|---|
+| Nombre del plan base | «Core» | «Plan Base» |
+| `citas` en plan base | no está | sí está |
+| `plantillas_pdf` en plan base | sí | no |
+| Módulos del Pack Gestión | facturacion, vacaciones, tpv, fichaje, operaciones | solo facturacion, vacaciones |
+| Add-on `comandas` | existe | no existe |
+
+Además las reglas de Firestore mapean `gestion → {vacaciones, fichaje, facturacion, tpv}`.
+Hasta unificarlo, un cálculo hecho en el backend puede dar menos módulos que en la app.
+
+---
+
+## 6. Modelo de datos: Firestore y Storage
+
+### 6.1 Colecciones de primer nivel
+
+| Colección | Contenido |
+|---|---|
+| `usuarios/{uid}` | Perfil, rol, empresa(s), flags. Subcolecciones: `documentos`, `otps_firma`, `notificaciones`, `monedero/…/transacciones`, `trofeos`, `canjes`, `tarjetas_sellos`, `favoritos`, `actividad`, `embargos`, `bajas_laborales`, `historial_salarial`, `ausencias`, `renovaciones`, `datos_bancarios`, `prefs`, `configuracion` |
+| `empresas/{empresaId}` | **Núcleo multi-tenant** (6.2) |
+| `negocios_publicos/{id}` | Ficha pública B2C: `reservas`, `checkins`, `qr_canjes`, `flash_slots`, `valoraciones`, `servicios`… |
+| `vacaciones/{empresaId}` | `solicitudes`, `saldos` |
+| `invitaciones/{token}` | Invitaciones de alta |
+| `notificaciones/{empresaId}/items` | Bandeja de notificaciones |
+| `notificaciones_reservas`, `flash_slots_notificaciones` | Colas que disparan CFs |
+| `contacto_soporte` | Mensajes de soporte |
+| `auditoria/{empresaId}/accesos`, `intentos_fallidos` · `login_intentos/{email}` | Auditoría y fuerza bruta |
+| `pdf_templates` (raíz) | Plantillas PDF activas (la subcolección es legado, solo lectura) |
+| `platform`, `companies`, `users` | Colecciones menores/heredadas |
+
+### 6.2 `empresas/{empresaId}` — subcolecciones principales
+
+Las colecciones más usadas desde la app (nº de referencias en `lib/`): `configuracion` (134),
+`reservas` (78), `pedidos` (68), `clientes` (62), `servicios` (54), `mesas` (44), `facturas` (43),
+`catalogo` (41), `tareas` (40), `valoraciones` (38), `estadisticas` (36), `empleados` (31),
+`comandas` (31), `contenido_web` (30), `suscripcion` (26), `nominas` (24).
+
+| Dominio | Subcolecciones |
+|---|---|
+| Reservas/citas | `reservas` (modelo unificado), `citas`, `config_reservas`, `cabinas`, `profesionales`, `turnos_walkin`, `flash_slots` |
+| Clientes | `clientes`, `interacciones`, `actividad`, `_fusion_snapshot` |
+| Facturación | `facturas`, `facturas_recibidas`, `albaranes_recibidos`, `facturas_recurrentes`, `facturas_verifactu`, `registros_verifactu`, `eventos_verifactu`, `cola_verifactu`, `contadores`, `proveedores`, `gastos`, `remesas_sepa` |
+| Fiscal | `fiscal_transactions`, `fiscal_documents`, `fiscal_extractions`, `fiscal_transaction_history`, `modelos_fiscales`, `modelos111/115/130/180/190/390`, `cache_contable`, `certificados_historial` |
+| TPV | `mesas`, `comandas`, `aperturas_caja`, `cierres_caja`, `caja_diaria`, `tpvs_personalizados`, `zonas_tpv`, `categorias_tpv`, `documentos_tpv`, `resumenes_diarios_tpv`, `importacionesTpv`, `cupones`, `vales`, `devoluciones`, `menu_semanal`, `menu_plantillas` |
+| Catálogo/pedidos | `catalogo`, `productos`, `categorias_catalogo`, `colecciones_catalogo`, `movimientos_stock`, `historial_precios`, `pedidos`, `pedidos_whatsapp`, `pedidos_web_nazari`, `descargas_ebook`, `chats_bot`, `bot_respuestas` |
+| Personal | `empleados`, `empleados_fichaje`, `fichajes` (+`historial`, `audit_log`), `nominas`, `nominas_empleados`, `finiquitos`, `horarios_empleados`, `roles_empresa`, `departamentos`, `equipos`, `convenios`, `pluses`, `festivos` |
+| Tareas | `tareas` (+`mensajes`, `adjuntos`), `registros_tiempo`, `equipos`, `sugerencias` |
+| Web/CMS | `contenido_web`, `web_secciones`/`secciones_web`, `config_web`, `blog` (+`versiones`), `blog_categorias`, `autores`, `catalogo_web`, `galeria_web`, `eventos`, `carta_web`, `contacto_web`, `suscriptores_web`, `campanas_email`, `seleccion_nazari`, `libros` |
+| Valoraciones/Google | `valoraciones`, `resenas`, `google_reviews`, `gmb_snapshots`, `gmb_respuestas`, `rating_historial`, `cuentas_google`, `pendientes_valorar` |
+| Plataforma | `suscripcion/actual`, `estadisticas`, `historico_diario`, `analytics_visitas`, `dispositivos` (tokens FCM), `integraciones`, `backups`, `alertas_despacho`, `vehiculos_cad`, `pdf_config`, `pdf_templates` |
+
+### 6.3 `empresas/{id}/configuracion/{doc}` — documentos de configuración
+
+`modulos`, `fiscal`, `verifactu`, `certificado_verifactu`, `certificado_digital`,
+`facturacion`, `facturacionTpv`, `tpv`, `tpv_cobro`, `tpv_zonas`, `pagos`, `reservas`,
+`reservas_web`, `formulario_contacto`, `popup_web`, `web_avanzada`, `web_modulos`,
+`web_version`, `seo_web`, `contenido_web`, `pack_seleccion`, `orden_autores`, `widgets`,
+`vacaciones`, `vacaciones_carryover`, `ausencias_nomina`, `staff_config`, `general`,
+`propietario`, `clientes`, `etiquetas_clientes`, `peluqueria_tema`, `pdf`, `gmb_config`,
+`google_reviews`, `alertas_resenas`, `whatsapp_bot`, `whatsapp_templates`, `bot`,
+`integraciones`, `api_keys`, `suscripcion`, `caja` (contador del Z-report).
+
+⚠️ **Cualquier miembro de la empresa (incluido `staff`) puede leer TODA la colección
+`configuracion`** (regla `perteneceAEmpresa`), y ahí se guardan credenciales (sección 16).
+
+### 6.4 Firebase Storage (`storage.rules`, 301 líneas)
+
+Rutas: `avatares/`, `usuarios/{uid}/`, `empleados/{empresaId}/{empleadoId}/`,
+`empresas/{id}/` (zonas `public/`, `catalogo/`, `catalogo_web/`, `autores/`… con lectura
+pública), `negocios_publicos/{id}/`, `cache/` (JS de caché de webs), `ebooks/`,
+`manuscritos/`, `convenios/`, `templates/` (PDF oficiales AEAT), `plataforma/`.
+Bucket: `planeaapp-4bea4.firebasestorage.app`.
+
+---
+
+## 7. Módulos de la aplicación (detalle)
+
+Tamaños: nº de ficheros y líneas en `lib/features/<módulo>`. «Docs» = documentos que
+genera o consume. «Plan» = qué pack lo desbloquea.
+
+### 7.1 Autenticación (`autenticacion`, `registro`, `onboarding`) — 11 / 3.720 · 6 / 1.863 · 1 / 830
+* **Qué hace:** login (correo/contraseña, **Google, Apple**, **biometría**, **2FA**),
+  recuperación de contraseña (CF `sendResetPasswordEmail`, correo vía Resend), registro de
+  usuario, de empresa (propietario, también social) y por invitación; **onboarding** de la
+  empresa recién creada (datos, servicios, configuración, suscripción inicial).
+* **Servicios:** `services/auth/` (`auditoria`, `biometria`, `dos_factores`, `fuerza_bruta`,
+  `invitaciones`, `sesion`, `token_refresh`), `apple_auth_service`.
+* **Backend:** CFs `verificarLoginIntento` (HTTP, anti fuerza bruta), `enviarOtpSms` /
+  `verificarOtpSms` (Twilio), `inicializarEmpresa`, `onInvitacionCreada`,
+  `actualizarClaimsEmpleado` (claims de jerarquía).
+* **Datos:** `usuarios`, `empresas`, `invitaciones`, `contadores`, `login_intentos`, `auditoria`.
+* ⚠️ `crearEmpresaHTTP` (HTTP sin autenticación) está **marcada como deshabilitada por
+  seguridad** en el código; `inicializarEmpresa` (callable) la sustituye.
+
+### 7.2 Dashboard (`dashboard`) — 69 / 65.109 (el mayor)
+* **Qué hace:** hub de la app. KPIs, briefing diario (`briefing_service` + `ia_service`),
+  alertas fiscales (vencimientos), widgets configurables (`widget_manager_service`,
+  `configuracion/widgets`), buscador global, bandeja de notificaciones, tarjetas por módulo,
+  próximos días, cobertura de equipo, estadísticas, gestión de negocios (plataforma), grafo
+  de la app y **todo el CMS web** (ver 7.15) porque vive en esta carpeta.
+* **Conexiones:** instancia todos los demás módulos (sección 3.3). Importa de
+  `features/fichajes`. Llama CFs `auditarStripeCatalogo`, `publicarRespuestaGoogle`,
+  `migrarDatosNazariDesdeWeb`.
+* **Docs:** importación desde Excel/CSV, exportaciones puntuales, XML (pruebas VeriFactu
+  en `verifactu_test_screen`).
+
+### 7.3 Clientes (`clientes`) — 5 / 3.259
+* Ficha, **importación CSV** (`importacion_clientes_service`), **detección y fusión de
+  duplicados** (`fusion_clientes_service` con `_fusion_snapshot` para deshacer),
+  **clientes silenciosos** (sin actividad > umbral, por defecto 90 días —
+  `cliente_estado_service` calcula Contacto/Activo/Inactivo mirando facturas, reservas y
+  pedidos), acciones masivas (`bulk_actions_service`), exportación CSV.
+* **Backend:** triggers CRM `onNuevoClienteCRM`, `onReservaCRM`, `onFacturaCRM`,
+  `onPedidoCRM`… (`automaciones_clientes.ts`) actualizan estadísticas y estado del cliente;
+  CFs `enviarEmailBienvenidaCliente`, `recalcularStatsCliente`.
+* **Plan:** base.
+
+### 7.4 Reservas y citas (`reservas`, `reservas_cliente`, `reservas_publicas`, `flash_slots`)
+* **Tres entradas a la misma agenda:**
+  1. **Interna** (`modulo_reservas_screen`, `detalle_reserva_screen`,
+     `configuracion_reservas_screen`): el negocio gestiona reservas en `empresas/{id}/reservas`.
+  2. **Pública web** (`/reservar/{empresaId}`, `pantalla_reserva_publica`, scripts
+     `web/reservas*.js`): sin login; usa `configuracion/reservas` (lectura pública).
+  3. **App cliente B2C** (`reservas_cliente`, `detalle_negocio_screen`): reserva sobre
+     `negocios_publicos/{id}/reservas`.
+* **Modelo unificado** (`reserva_unificada.dart`): fusiona las antiguas `citas` (TPV
+  peluquería) y `reservas` (B2C/web). Estados: pendiente, confirmada, cancelada, completada.
+* **Emails y confirmaciones:** `onNuevaReserva*`, `onReservaConfirmada/Cancelada`,
+  `reenviarConfirmacionReserva`; para reservas públicas, la CF `onReservaPublicaCreada`
+  envía al negocio un email con **botones firmados con JWT** (confirmar/rechazar) que apuntan
+  a la CF HTTP `gestionarReservaPublica`; `expirarReservasPublicas` (cada 5 min) caduca las
+  no atendidas y avisa al cliente. Recordatorios: `enviarRecordatoriosCitas` (cada hora),
+  `recordatorioReservaCliente` (cada hora).
+* **Flash slots** (`flash_slots`): ofertas de última hora; `expirarFlashSlots` (cada 5 min),
+  `onNuevoFlashSlot` notifica a clientes.
+* **Integraciones:** Google Calendar (`google_calendar_service`, OAuth del usuario),
+  sincronización de servicios B2B ↔ B2C (`sincronizacion_servicios_service`, bidireccional).
+* **Docs:** emails HTML; Google Calendar. **Plan:** base.
+* ⚠️ Una reserva nueva dispara **varios triggers a la vez** (`onNuevaReserva`,
+  `onReservaCreatedCRM`, `onNuevaReservaEmail`), conviene vigilar emails duplicados.
+
+### 7.5 Servicios (`servicios`) — 1 / 903
+Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio público.
+
+### 7.6 Empleados (`empleados`) — 19 / 13.138
+* Alta/gestión (`modulo_empleados_screen`), **portal del empleado**
+  (`portal_empleado_screen`), **roles de empresa** y **departamentos** (jerarquía),
+  configuración de módulos y acceso de `staff`, baja de empleado (`baja_empleado_service`:
+  genera finiquito, saldo de vacaciones, notificaciones).
+* **Servicios relacionados:** `antiguedad_calculator`, `it_service` (bajas laborales),
+  `embargo_calculator`, `salario_service`, `alertas_contrato_service` (renovaciones),
+  `documentos_empleado_service`, `certificado_firma_service`.
+* **Backend:** CF `crearEmpleadoConCredenciales` (no tiene llamador en el cliente),
+  `actualizarClaimsEmpleado`.
+* **Docs:** PDF y CSV de listados. **Plan:** base.
+
+### 7.7 Fichajes (`fichaje`, `fichajes`) — 2 / 1.069 · 17 / 8.133
+* Registro de **entrada/salida** del empleado (`pantalla_fichaje`, `pantalla_fichaje_empleado`),
+  gestión y corrección por el admin (`gestion_fichajes_screen`), **resumen mensual** por
+  empleado, historial y `audit_log` de cambios.
+* **Docs:** **PDF** del registro de jornada (3 puntos de generación); CF
+  `enviarInformeFichajes` lo envía por correo.
+* **Datos:** `fichajes` (+`historial`, `audit_log`), `empleados_fichaje`.
+* **Conexión:** alimenta nóminas y `alertas_despacho` (módulo Operaciones).
+* ⚠️ Hay dos carpetas casi homónimas (`fichaje` y `fichajes`). **Plan:** Gestión.
+
+### 7.8 Vacaciones y ausencias (`vacaciones`) — 7 / 3.972
+* Solicitudes (`vacaciones_screen`), aprobación y **saldos**; **festivos** locales y
+  nacionales (`festivos_service` consulta `date.nager.at`; CF `importarFestivosEspana`);
+  configuración por convenio; **cobertura de equipo** (conflicto si ≥ 50 % del equipo
+  ausente y al menos 2 empleados — `cobertura_equipo_service`); ausencias que descuentan
+  en nómina (`ausencias_nomina_service`).
+* **Programadas:** `scheduledAlertaCobertura` (07:00), `scheduledExpiracionCarryover`
+  (08:00), `scheduledCierreAnualVacaciones` (31/12 23:59). Trigger `onVacacionEstadoCambiado`.
+* **Plan:** Gestión.
+
+### 7.9 Nóminas, finiquitos y SEPA (`nominas`, `finiquitos`) — 10 / 4.622 · 5 / 2.650
+* **Cálculo de nómina 2026** (`nominas_service`, 1.511 líneas): cotizaciones a la Seguridad
+  Social (contingencias comunes 4,70 % trabajador, **MEI 2026**: 0,15 % trabajador + 0,75 %
+  empresa), **IRPF progresivo** con tarifas autonómicas y reducciones (arts. 19/20 LIRPF),
+  horas extra, **embargos**, pluses y categorías por **convenio colectivo**
+  (`convenio_firestore_service`, 1.971 líneas), complementos, YTD del empleado, ausencias,
+  regularización de IRPF, costes de empresa. Estados: borrador → aprobada → pagada.
+* **Generación masiva** por mes, edición de borradores, notificación al **portal del
+  empleado**, revisión por el empleado (`revision_nomina_empleado_screen`), firma
+  (`firma_service`).
+* **Finiquitos:** calculadora (`finiquito_calculator`), autorrelleno desde nóminas,
+  carta de cese, certificado de empresa, firma del empleado; CF
+  `enviarDocumentacionFiniquito`.
+* **Docs:** **PDF de nómina** (`nomina_pdf_service`, 1.303 líneas), **PDF de finiquito**,
+  **carta de cese**, **certificado de empresa**, **remesa SEPA** (XML `pain.001.001.03`,
+  Cuaderno 34 — `sepa_xml_generator`), **fichero TC2/AFI** para Sistema RED/Siltra
+  (`tc2_generator`), CSV mensual, **Modelo 111** (PDF y posicional AEAT) y **Modelo 190**.
+* **Tests:** `nominas_service_test`, `finiquito_calculator_test`, `embargo_calculator_test`,
+  `regularizacion_irpf_test`, `sepa_xml_test`, `modelo111/190_test`.
+* **Plan:** add-on Nóminas (310 €/año).
+
+### 7.10 Tareas (`tareas`) — 9 / 4.509
+* Tareas con **tipos** (normal, checklist, incidencia, proyecto), **prioridades**
+  (urgente→baja), **estados** (pendiente, en progreso, en revisión, completada, cancelada),
+  roles (administrador, manager, empleado), **equipos**, comentarios, **adjuntos**,
+  **recurrencia** (`recurrencia_service`), **registro de tiempo** (`tiempo_tarea_service`,
+  reporte de tiempo) y convertir sugerencias en tareas.
+* **Backend:** `onTareaAsignada` (push), `scheduledGenerarTareasRecurrentes` (06:00),
+  `scheduledRecordatoriosTareas` (cada hora), `scheduledTareasVencenHoy` (09:00).
+* **Plan:** add-on Tareas (precio por definir).
+
+### 7.11 Pedidos, catálogo y WhatsApp (`pedidos`) — 19 / 11.175
+* **Catálogo de productos** (`catalogo`, variantes y atributos, stock con
+  `movimientos_stock`, historial de precios, importación CSV), **pedidos** (nuevo y legado),
+  **pedidos de WhatsApp** y **chatbot de WhatsApp**.
+* **Chatbot:** webhook CF `whatsappWebhook` (Meta WhatsApp Cloud API) → historial en
+  `chats_bot` → **Claude** (`claude-sonnet-4-20250514`, con *tools*) responde y dispone de la herramienta `crear_pedido` para registrar el pedido cuando el cliente
+  lo confirma; configuración en `configuracion/whatsapp_bot` (`phone_number_id`, `access_token`,
+  `verify_token`). CFs `cambiarEstadoChatBot`, `enviarMensajeAdminWhatsApp`,
+  `enviarPlantillaWhatsApp`.
+* **Facturación:** `onNuevoPedidoGenerarFactura` crea la factura del pedido.
+* **Docs:** PDF/factura, mensaje wa.me. **Plan:** pack Tienda (`pedidos`) y add-on WhatsApp.
+
+### 7.12 TPV (`tpv`, `modulos/tpv_bar`, `widgets/tpv`) — 31 / 42.344 (48.117 con widgets)
+* **Tres TPV** según `configuracion/tpv.tipo_tpv` (por defecto `bar`):
+
+| Tipo | Pantalla | Líneas | Particularidades |
+|---|---|---|---|
+| `bar` / restaurante | `TpvRootScreen` | 8.567 | **Mesas** y plano (`plano_mesas_screen`, `floor_plan_widget`), **comandas**, **pantalla de cocina**, cobro dividido, fiados |
+| `peluqueria_estetica` | `TpvPeluqueriaScreen` | 11.209 | Agenda con profesionales/cabinas, citas, turnos walk-in, fichas de cliente |
+| `tienda` | `TpvTiendaScreen` | 6.021 | Venta rápida, catálogo, escáner de código de barras |
+
+* **Comunes:** apertura de turno y **arqueo**, **cierre de caja** (`cierre_caja_service`;
+  CF `cerrarCaja` con transacción: **número Z correlativo sin huecos** en
+  `configuracion/caja`, desglose de IVA 4/10/21 %, `serverTimestamp`), devoluciones,
+  cupones, descuentos por línea, retención de pedidos (*hold*), historial de tickets,
+  importación de ventas CSV (`importar_ventas_csv_screen`) y de catálogo CSV, caja rápida,
+  multi-TPV (`tpv_gestion_multi_screen`), selector de negocio (solo plataforma).
+* **Facturación del TPV** (`configuracion/facturacionTpv`): `ModoFacturacionTpv` =
+  `porVenta` | `resumenDiario` | `manual`; `TipoDocumentoTpv` = ticket | factura
+  simplificada | factura completa. La CF `generarFacturasResumenTpv` (**23:30 Madrid**) crea
+  una factura resumen diaria por empresa con modo `resumenDiario` a partir de los pedidos
+  pagados sin facturar.
+* **Impresión:** PDF/`printing` (`impresora_service`), **ESC/POS por Bluetooth** en móvil
+  (`impresora_bluetooth_service`, `blue_thermal_printer`) y **COM/TCP (puerto 9100)** en
+  Windows (`impresora_windows_service`). Render del documento en `tpv_document_renderer`.
+* **Cobro con tarjeta:** `terminal_fisica_service` (SumUp). **Offline:** `offline_queue_service`.
+* **Docs:** ticket, factura simplificada/completa (PDF), Z-report, CSV/Excel.
+* ⚠️ La visibilidad del selector de todos los TPV está condicionada a una **cuenta personal
+  escrita en el código** (`_esSuperAdminTpv` en `pantalla_dashboard.dart`).
+* **Plan:** Gestión (`tpv`) o add-on Comandas.
+
+### 7.13 Facturación y contabilidad (`facturacion`) — 22 / 16.211
+Ver sección 8 (flujo completo) y 9 (fiscal). Pantallas: `modulo_facturacion_screen`,
+`formulario_factura_screen`, `detalle_factura_screen`, `formulario_rectificativa_screen`,
+`formulario_factura_recibida_screen`, `formulario_albaran_recibido_screen`,
+`pantalla_contabilidad`, `resumen_fiscal_screen`, `upload_invoice_screen`,
+`pantalla_configuracion_fiscal_empresa`.
+
+### 7.14 Fiscal (`fiscal`) — 20 / 9.380
+Ver sección 9. Pantallas de cada modelo (303, 115, 130, 190, 200, 202, 349, 390),
+calendario fiscal, historial de presentaciones, exportación, subida del certificado.
+
+### 7.15 Contenido web / CMS (dentro de `dashboard`, `web`, `negocio_publico`)
+* **Para qué:** Fluix actúa de **CMS** de las webs de los clientes (WordPress/Hostinger).
+  Edita **secciones**, **blog** (editor Quill y editor tipo Word, versiones, programación de
+  publicación, autores, categorías), **galería**, **carta/menú semanal**, **catálogo web**,
+  **eventos**, **configuración web**, **SEO**, **popup**, **formulario de contacto** y
+  **mensajes de contacto**, **campañas de email**, analítica de visitas (CF `registrarVisita`).
+* **Cómo llega a la web del cliente:** (a) los scripts de `web/`, `public_web_visor/` y
+  `wordpress-integration/` leen Firestore con lectura pública; (b) las CFs de caché
+  (`nazariCache`, `acentuarteCache`) regeneran **JS estáticos** en Storage `cache/*.js` cuando
+  cambia una colección; (c) `cdnPurge` invalida la CDN; (d) `webPush` avisa a suscriptores;
+  (e) `generarSitemap`, `ogProxy`, `getBlogEntry`, `getBlogLista` (HTTP) sirven SEO/blog.
+* **Programadas:** `publicarBlogsProgramados` (cada 10 min) **y** `publicarPostsProgramados`
+  (cada 15 min) ⚠️ dos planificadores para el mismo fin; `desactivarPreventaPasada`.
+* **Plan:** base (`contenido_web`).
+
+### 7.16 Negocio público y app B2C (`negocio_publico`, `explorar_negocios`, `perfil_cliente`, `valoraciones`, `fidelizacion`, `tienda_monedas`)
+* **`negocio_publico`** (18 / 9.750): ficha pública del negocio en el marketplace
+  (`negocios_publicos`), personalización de la app, promociones, términos, reseñas.
+* **`explorar_negocios`** (4 / 3.565): app del **cliente final** — mapa (`flutter_map`),
+  favoritos, notificaciones, GPS.
+* **`reservas_cliente`**: reservar desde esa app. **`perfil_cliente`**: monedero, trofeos.
+* **`fidelizacion`** (6 / 1.480): **tarjeta de sellos** con QR; el negocio escanea el QR del
+  cliente (check-in) y el cliente canjea recompensas con otro QR. CFs `onCheckinFidelizacion`,
+  `onCanjeRecompensa`, `marcarQRsExpirados` (cada hora), `verificarCaducidadSellos` (03:00).
+* **Gamificación** (`trofeos`, `tienda_monedas`): trofeos que dan monedas
+  (`onCitaCompletadaTrofeos`, `onResenaCreadaTrofeos`, `fanNumero1Job` el día 1 de cada mes)
+  y una **tienda de monedas**.
+* **`valoraciones`** (3 / 899) + Google: ver 7.17.
+
+### 7.17 Reseñas y Google Business (`dashboard/…google…`, `services/google_*`, CFs `gmb*`)
+* Conexión OAuth con Google Business Profile (`conectar_google_business_screen`,
+  `gmb_auth_service`); **tokens en Secret Manager** (`gmbTokens.ts`, nunca en Firestore en claro).
+* **Sincronización** de reseñas cada 30 min (`scheduledSincronizarResenas`), **respuestas
+  pendientes** cada 5 min (`procesarRespuestasPendientes`), `publicarRespuestaGoogle`
+  (con botón «responder en Google»), **alerta de reseñas negativas acumuladas** (24 h),
+  **resumen semanal** (lunes 09:00), histórico de rating (`rating_historial`), KPIs y gráficos.
+* También Google Places (`google_reviews_service`).
+
+### 7.18 Perfil, cuentas y configuración (`perfil`, `propietario`, `suscripcion`, `soporte`)
+* **`perfil`** (7 / 10.241): datos de empresa, **certificado digital** (`gestion_certificado_screen`),
+  **pantalla de pagos**, **auditoría de accesos**, **integraciones y API keys**
+  (`integraciones_apis_popup`), **gestionar cuentas** (plataforma: crear cuenta con plan,
+  cambiar plan, estadísticas — CFs `crearCuentaConPlan`, `listarCuentasClientes`,
+  `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`), borrado de datos.
+* **`suscripcion`**: `PantallaSuscripcionVencida`, `PantallaUpgradeModulo`.
+* **`soporte`**: formulario de soporte (CF `onNuevoContactoSoporte`), exportación Excel.
+
+### 7.19 Plantillas PDF (`pdf_templates`, `pdf_config`) — 9 / 3.994 · 5 / 1.101
+**Motor de documentos configurable:** editor de plantillas por bloques
+(`services/pdf/blocks`: cabecera, cliente, tabla, totales, QR, sello, texto), registro de
+bloques y renderizador (`pdf_renderer`); `pdf_config` guarda logo, colores, textos legales.
+Hay **dos motores**: el de bloques (`services/pdf/`, `pdf_template_service`) y el clásico
+(`services/pdf_service.dart`, **4.829 líneas**, facturas con QR VeriFactu).
+
+### 7.20 Operaciones / despacho de emergencias (`operaciones`) — 6 / 2.877
+Módulo **CAD** pensado para empresas de ambulancias/emergencias: alertas de despacho
+(`alertas_despacho`), vehículos (`vehiculos_cad`), pantalla CAD. CFs `onNuevaAlertaDespacho`
+(notifica) y `enviarAlertaPruebaDespacho`. **Plan:** Gestión (`operaciones`).
+
+### 7.21 Estadísticas
+`estadisticas_service`, `estadisticas_cache_service`, `estadisticas_trigger_service`,
+`actualizador_metricas_web`, `analytics_web_service`; colecciones `estadisticas`,
+`historico_diario`, `analytics_visitas`. Botón «recalcular estadísticas» (CF
+`recalcularStatsCliente`). **Plan:** base.
+
+### 7.22 Notificaciones
+Canales: **FCM** (`notificaciones_service`, tokens en `dispositivos`), **notificaciones
+locales** y **Windows** (`notificaciones_windows_service`), **web push** (`webPush.ts`),
+**email** (Resend, remitente `noreply@fluixtech.com`), **SMS** (Twilio), **WhatsApp** (Meta).
+Bandeja interna en `notificaciones/{empresaId}/items`; `badge_service` cuenta pendientes.
+
+---
+
+## 8. Facturación y VeriFactu (flujo completo)
+
+### 8.1 Documentos y numeración
+* `TipoFactura`: pedido, venta_directa, servicio, rectificativa, proforma, albaran.
+* `SerieFactura`: `fac`, `rect`, `pro`, `tpv`, `alb`.
+* `EstadoFactura`: pendiente, pagada, anulada, vencida, rectificada. Presupuestos
+  (`pro`): borrador, enviado, aceptado, rechazado, expirado.
+* **Numeración:** `<prefijo>-<año>-<contador de 4 dígitos>`. Prefijos: `fac`→`F`, `rect`→`R`,
+  `pro`→`P`, `tpv`→`TPV`, `alb`→`A` (ej. `F-2026-0001`). El contador es **transaccional**
+  (`runTransaction`) y vive en `empresas/{id}/configuracion/facturacion`, con los campos
+  `ultimo_numero_<serie>` y `anio_ultimo_<serie>` (reinicia cada año). Lo genera
+  `FacturacionService._generarNumeroFacturaSerie`.
+* **Rectificativas** con motivos normalizados (art. 15 RD 1619/2012: error en datos del
+  destinatario, devolución total/parcial, descuento posterior, error de importes, art. 80
+  LIVA, otros). Conversión proforma→factura y albarán→factura, duplicar, **facturas
+  recurrentes**, detección de vencidas, criterio de IVA (caja/devengo) configurable.
+* **Recibidas:** facturas y albaranes recibidos, manualmente o por **OCR/IA** (sección 9).
+* Integración con **Holded** (`holded_service`) y exportación CSV/Excel de clientes y facturas.
+
+### 8.2 Flujo VeriFactu
+
+```
+ Factura emitida (app)
+   │  xml_payload_verifactu_builder + modelos_verifactu  → XML sin firmar
+   │  hash_chain_service  → huella encadenada (registros_verifactu)
+   │  qr_generator_service → QR de cotejo AEAT en el PDF
+   ▼
+ VerifactuFlowService.enviarFactura()
+   ├─ CF firmarXMLVerifactu  (XAdES-BES con node-forge, certificado PKCS#12 de la empresa)
+   └─ CF remitirVerifactu    (SOAP + mTLS a la AEAT)
+        entorno por empresa: configuracion/verifactu.entorno  (por defecto "pruebas")
+        pruebas:    https://prewww2.aeat.es/wlpl/TIKE-CONT/ws/SuministroInformacion
+        producción: https://www2.aeat.es/wlpl/TIKE-CONT/ws/SuministroInformacion
+        respuesta → estado: enviada | aceptada | rechazada | error  (+ CSV de la AEAT)
+   ▼
+ Si falla → cola_verifactu (estado "pendiente")
+   └─ CF procesarColaVerifactu (cada 15 min, máx. 20 por ciclo, máx. 3 intentos;
+        tras el 3.º → "error" permanente)
+```
+
+* **Certificado:** se sube en `subir_certificado_verifactu_screen` y
+  `gestion_certificado_screen`; se guarda como `p12Base64` + contraseña en
+  `empresas/{id}/configuracion/certificado_verifactu` (⚠️ sección 16). La CF
+  `scheduledAlertaCertificado` (08:00) avisa de caducidad; `certificados_historial`.
+* **Otras piezas:** `tsaFirma` (sellado de tiempo de documentos firmados),
+  `politica_verifactu_2027`, `lgt_201bis_riesgos`, `representacion_verifactu`,
+  `validador_verifactu`, `firma_xades_minima_validator`. Existen **dos firmadores**:
+  el del backend (CF) y uno en Dart (`firma_xades_pkcs12_service`, 905 líneas).
+* ⚠️ La app llama a **`anularFacturaVerifactu` y `verificarIntegridadCadena`**
+  (`verifactu_service.dart`), pero **esas funciones no existen en el backend** →
+  fallarán en ejecución. Revisar si la anulación y la verificación de cadena funcionan.
+* ⚠️ Hay **dos** `verifactu_service.dart` (`services/` y `services/verifactu/`).
+* **Tests:** `verifactu_hash_chain_test`, `firma_xades_minima_validator_test`,
+  `politica_verifactu_2027_test`, `representacion_verifactu_test`.
+
+---
+
+## 9. Módulo fiscal y modelos AEAT
+
+### 9.1 Dos «generaciones» de datos fiscales (⚠️ conviven)
+
+| | Legado | Nuevo |
+|---|---|---|
+| Colecciones | `facturas`, `facturas_recibidas` | `fiscal_transactions`, `fiscal_documents`, `fiscal_extractions` |
+| Quién cálcula los modelos | Calculadoras **Dart** (`mod_303_service`, `mod115/130/180/200/202/390_calculator`…) | CF `calculateFiscalModel` (303, 111, 115, 202, 390, 190, 180, 347) |
+| ¿La app lo usa? | **Sí** | **No** (la CF no tiene llamador; escribe en `fiscal_models/{modelo}_{periodo}`) |
+
+`processInvoice` (la CF de OCR) escribe **en ambos lados** (`fiscal_transactions` y las
+colecciones legado), por eso siguen sincronizadas.
+
+### 9.2 Captura de facturas recibidas con IA (`processInvoice`)
+
+```
+app (upload_invoice_screen / fiscal_upload_service)
+  └─ sube archivo a Storage + crea fiscal_documents (hash SHA-256 → detecta duplicados)
+  └─ CF processInvoice
+       1. descarga del bucket; pdf-parse / sharp (preproceso)
+       2. Google Document AI (OCR + entidades con confianza)
+       3. ocrPreprocessor + Claude (claude-sonnet-4-20250514, prompt V4 en español)
+          → JSON: proveedor, NIF, nº factura, importes, IVA…
+       4. validación (NIF, cuadre de importes, UE/divisa: tipo de cambio del BCE)
+       5. confianza combinada  →  estado
+            ≥ 92 %, sin errores, con NIF y nº de factura y total ≤ 3.000 €  → "posted" (auto)
+            resto → "needs_review"
+       6. escribe fiscal_extractions, fiscal_documents, fiscal_transactions
+          y el registro legado en facturas / facturas_recibidas
+```
+
+La app trata la revisión en `invoice_result_screen`.
+
+### 9.3 Modelos soportados
+
+| Modelo | Cálculo (Dart) | Salida |
+|---|---|---|
+| 303 (IVA) | `mod_303_service`, `validador_fiscal_integral` | **Posicional AEAT** (`mod_303_exporter`, `dr303e26v101_exporter`), Texto de pre-declaración (`generarPreDec303`, función auxiliar del backend) |
+| 111 / 190 (retenciones trabajo, resumen anual) | `modelo111_service`, `modelo190_service` (desde nóminas) | PDF (`modelo111_pdf_service`) y **posicional** (`modelo111_aeat_exporter`, DR111e16v18) |
+| 115 (retenciones alquileres) | `mod115_calculator` | PDF (`mod115_exporter`) |
+| 130 (pago fraccionado IRPF) | `mod130_calculator` | PDF (`mod130_exporter`) |
+| 180 | `mod180_calculator` | — |
+| 200 / 202 (Sociedades) | `mod200_calculator`, `mod202_calculator` | PDF (`mod202_exporter`) |
+| 347 (operaciones con terceros) | `mod_347_service` | Posicional (`mod_347_exporter`; claves de operación A/B/C) |
+| 349 (intracomunitarias) | `mod_349_service` | Posicional (`mod_349_exporter`) |
+| 390 (resumen anual IVA) | `mod390_calculator`, `mod390_posicional_service` | PDF (`mod390_exporter`) |
+| Libro registro IVA | `contabilidad_service` | Ficheros **LL0 (emitidas) / LL1 (recibidas)** |
+
+* **PDF oficial relleno** (`generarModeloPdf`, función auxiliar del backend con `pdf-lib`,
+  no es una Cloud Function expuesta): rellena el formulario oficial de
+  la AEAT guardado en Storage `templates/` (hay que subir el PDF de cada año).
+* **Calendario fiscal** (`calendario_fiscal_service`, `sede_aeat_urls`) y alertas
+  (`alertasVencimientosFiscales`, 09:00); **copia de seguridad nocturna** de datos fiscales
+  (`backupDatosFiscalesNocturno`, 02:00).
+* **Contabilidad** (`contabilidad_service`, 980 líneas): gastos, proveedores, caché contable,
+  conversión de divisa con el BCE.
+* **Validaciones:** NIF/CIF/NIE (`validador_nif_cif_test`), VIES (`validacion_fiscal_service`
+  → `ec.europa.eu`).
+* **Plan:** pack Fiscal AI.
+
+---
+
+## 10. Cloud Functions: catálogo completo
+
+**170 funciones** (medido con script sobre `functions/src`): **45 callable** (`onCall`),
+**29 HTTP** (`onRequest`), **29 programadas**, **66 triggers de Firestore**, **1 trigger de
+Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
+`index.ts` (6.235 líneas) agrupa 90 exports.
+
+### 10.1 Programadas (29)
+
+| Función | Cuándo | Qué hace |
+|---|---|---|
+| `procesarColaVerifactu` | cada 15 min | Reintenta remisiones a la AEAT |
+| `expirarFlashSlots` | cada 5 min | Caduca ofertas flash |
+| `expirarReservasPublicas` | cada 5 min | Caduca reservas públicas sin respuesta |
+| `procesarRespuestasPendientes` | cada 5 min | Publica respuestas a reseñas |
+| `scheduledSincronizarResenas` | cada 30 min | Sincroniza reseñas de Google |
+| `procesarSolicitudesValoracion` | cada 30 min | Envía solicitudes de valoración |
+| `publicarBlogsProgramados` | cada 10 min | Publica blogs programados |
+| `publicarPostsProgramados` | cada 15 min | Publica posts programados (⚠️ duplicado funcional) |
+| `enviarRecordatoriosCitas` | cada hora | Recordatorios de cita |
+| `recordatorioReservaCliente` | cada hora | Recordatorio al cliente B2C |
+| `marcarQRsExpirados` | cada hora | Caduca QR de fidelización |
+| `scheduledRecordatoriosTareas` | cada hora | Recordatorios de tareas |
+| `verificarSuscripciones` | cada 24 h | Vencimientos de suscripción |
+| `alertaResenasNegativasAcumuladas` | cada 24 h | Alerta de reseñas negativas |
+| `desactivarPreventaPasada` | cada 24 h | Cierra preventas |
+| `backupDatosFiscalesNocturno` | 02:00 | Copia de datos fiscales |
+| `sincronizarPedidosNazari` | 02:00 | Sincroniza pedidos de la web Nazarí |
+| `verificarCaducidadSellos` | 03:00 | Caduca sellos de fidelización |
+| `scheduledGenerarTareasRecurrentes` | 06:00 | Crea tareas recurrentes |
+| `scheduledAlertaCobertura` | 07:00 | Alerta de cobertura de equipo |
+| `scheduledAlertaCertificado` | 08:00 | Caducidad del certificado digital |
+| `scheduledExpiracionCarryover` | 08:00 | Caduca días de vacaciones arrastrados |
+| `alertasVencimientosFiscales` | 09:00 | Vencimientos de modelos |
+| `scheduledTareasVencenHoy` | 09:00 | Tareas que vencen hoy |
+| `resumenSemanalResenas` | lunes 09:00 | Resumen semanal de reseñas |
+| `generarFacturasResumenTpv` | 23:30 Madrid | Factura resumen diaria del TPV |
+| `scheduledCierreAnualVacaciones` | 31/12 23:59 | Cierre anual de vacaciones |
+| `scheduledAlertaPreciosAntiguos` | 15/01 09:00 | Aviso de precios antiguos |
+| `fanNumero1Job` | día 1, 00:30 | Trofeo «fan n.º 1» |
+
+### 10.2 Callables (45)
+
+* **Cuentas y planes:** `crearCuentaConPlan`, `actualizarPlanEmpresa`, `actualizarPlanEmpresaV2`,
+  `actualizarModulosSegunPlan`, `migracionPlanesV2`, `listarCuentasClientes`,
+  `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`, `asignarAdminPlataforma`,
+  `inicializarEmpresa`, `crearEmpleadoConCredenciales`, `sendResetPasswordEmail`.
+* **Fiscal/VeriFactu:** `processInvoice`, `calculateFiscalModel`, `firmarXMLVerifactu`,
+  `remitirVerifactu`, `cerrarCaja`, `auditarStripeCatalogo`.
+* **Comunicación:** `enviarEmailConPdf`, `enviarEmailBienvenidaCliente`,
+  `enviarEmailsContactoInteres`, `reenviarConfirmacionReserva`, `enviarInformeFichajes`,
+  `enviarDocumentacionFiniquito`, `enviarOtpSms`, `verificarOtpSms`,
+  `enviarAlertaPruebaDespacho`, `enviarMensajeAdminWhatsApp`, `enviarPlantillaWhatsApp`,
+  `cambiarEstadoChatBot`.
+* **Google Business:** `storeGmbToken`, `obtenerFichasNegocio`, `guardarFichaSeleccionada`,
+  `desconectarGoogleBusiness`, `publicarRespuestaGoogle`.
+* **Clientes y misc.:** `recalcularStatsCliente`, `importarFestivosEspana`,
+  `eliminarValoracion`, `evaluarTrofeosFidelidad`.
+* **Nazarí (cliente concreto):** `recuperarDireccionPedidoNazari`, `buscarArchivoNazari`,
+  `importarContenidoNazari`, `migrarDatosNazariDesdeWeb`, `enviarMensajePedidoWebNazari`,
+  `marcarPedidoWebNazariEnviado`.
+
+### 10.3 HTTP (29)
+
+* **Webhooks de pago:** `stripeWebhook` (suscripciones de Fluix, con firma live/test),
+  `stripeWebhookTienda` (tiendas de clientes), `stripeWebhookNazari` (ebooks),
+  `webhookPagoWeb` (la web de venta avisa de un pago con cabecera `X-Fluix-Secret`; notifica al propietario de la plataforma y, si se pide, crea la cuenta), `whatsappWebhook` (Meta).
+* **Checkout:** `crearCheckoutTienda`, `crearCheckoutNazari`, `crearLinkPackNazari`.
+* **Reservas públicas:** `gestionarReservaPublica`, `confirmarReserva`, `rechazarReserva`.
+* **Web/SEO:** `catalogoPublico`, `generarSitemap`, `ogProxy`, `getBlogEntry`, `getBlogLista`,
+  `registrarVisita`, `recomendacionesNazari`.
+* **Cachés:** `regenerarCacheNazari`, `regenerarCacheAcentuarte`.
+* **Auth:** `verificarLoginIntento`.
+* **Ebooks:** `verificarDescargaEbook`, `simularCompraEbook`.
+* **Pruebas/migración (⚠️ conviene retirarlas de producción):** `testEmail`,
+  `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe`,
+  `enviarResumenNazari`, `crearEmpresaHTTP` (deshabilitada).
+
+### 10.4 Triggers de Firestore (66) — por colección
+
+| Colección origen | Funciones |
+|---|---|
+| `empresas/*/reservas` | `onNuevaReserva`, `onReservaCreatedCRM`, `onNuevaReservaEmail`, `onReservaConfirmada`, `onReservaCancelada`, `onReservaCanceladaCliente`, `onReservaConfirmadaCliente`, `onReservaEstadoCambiadoEmail`, `onReservaCRM`, `onReservaCompletadaValoracion`, `onCitaCompletadaTrofeos`, `onJuanitaReservaEstadoCambiado` |
+| `empresas/*/pedidos` | `onNuevoPedido`, `onNuevoPedidoGenerarFactura`, `onPedidoEstadoCambiado`, `onPedidoCRM` |
+| `empresas/*/pedidos_whatsapp` | `onNuevoPedidoWhatsApp`, `onPedidoWhatsAppCRM` |
+| `empresas/*/facturas` · `clientes` | `onFacturaCRM`, `onFacturaAnuladaCRM` · `onNuevoClienteCRM` |
+| `empresas/*/blog` · `catalogo_web` · `eventos` · `autores` | cachés (`onBlogCambio`, `onCatalogoWebCambio`, `onEventosCambio`, `onAutoresCambio`, `onAcentuarte*`), CDN (`purgeBlogCdn`, `purgeCatalogoCdn`, `purgeEventoCdn`), push (`pushNuevoPost/Catalogo/Evento`), `sincronizarLibroStripe` |
+| `empresas/*/configuracion/{orden_autores, pack_seleccion, pagos}` · `seleccion_nazari` | cachés de Nazarí |
+| `empresas/*/pedidos_web_nazari` | `onNuevoPedidoWeb`, `onPedidoNazariPagado`, `onNuevoPedidoWebNazariEmail` |
+| `empresas/*/contacto_web` · `valoraciones` · `catalogo` · `campanas_email` | `onNuevoMensajeContacto`, `onMensajeContactoRespondido`, `onNuevaValoracion`, `alertaStockBajo`, `enviarCampanaEmail` |
+| `empresas/*/tareas` · `sugerencias` · `promociones` · `alertas_despacho` | `onTareaAsignada`, `onNuevaSugerencia`, `onPromocionClienteNotif`, `onNuevaAlertaDespacho` |
+| `negocios_publicos/*` | `onReservaPublicaCreada`, `onCheckinFidelizacion`, `onSelloFidelizacionInApp`, `onCanjeRecompensa`, `onFlashSlotClienteNotif`, `onResenaCreadaTrofeos` |
+| `usuarios/{uid}` (+`documentos`) | `actualizarClaimsEmpleado`, `onBienvenidaClienteNuevo`, `onPerfilActualizadoTrofeos`, `onDocumentoFirmado` |
+| Otras | `onNuevaNotificacionReserva`, `onNuevoFlashSlot`, `onInvitacionCreada`, `onVacacionEstadoCambiado`, `onNuevoContactoSoporte` |
+| Storage | `generarThumbnailCatalogo` |
+
+⚠️ **Una escritura en `blog` activa hasta 4 funciones** (caché Nazarí, caché Acentuarte, purga
+CDN, push). Y hay **código específico de clientes** (Nazarí, Acentuarte, «Juanita») dentro del
+backend común, con IDs de empresa fijos en el código.
+
+### 10.5 Utilidades compartidas
+`utils/authGuard.ts` (`verificarAuthYEmpresa`), `utils/notificaciones.ts`, `resend_service.ts`
+(22 exports de plantillas de email), `email_service.ts`, `auth/fuerzaBruta.ts`,
+`catalogoFunciones.ts`, `fiscal/prompts/` (V1 y V4 del prompt de extracción), `templates/*.html`
+(copiados a `lib/templates` en el build).
+
+### 10.6 Desfases entre app y backend (verificados)
+
+* ⚠️ **La app llama a 4 funciones que no existen:** `anularFacturaVerifactu`,
+  `verificarIntegridadCadena`, `convertCurrencyBCE`, `testPushNotification`.
+* **17 callables sin ningún llamador** en `lib/`, `web/`, `public_web_visor/`,
+  `wordpress-integration/` ni `demo/`: `actualizarModulosSegunPlan`, `actualizarPlanEmpresa`,
+  `crearCuentaConPlan`, `crearEmpleadoConCredenciales`, `desconectarGoogleBusiness`,
+  `eliminarValoracion`, `enviarPlantillaWhatsApp`, `evaluarTrofeosFidelidad`,
+  `guardarFichaSeleccionada`, `importarFestivosEspana`, `inicializarEmpresa`,
+  `listarCuentasClientes`, `obtenerFichasNegocio`, `obtenerStatsPlataforma`, `storeGmbToken`,
+  `vincularPropietarioAEmpresaExistente`, `calculateFiscalModel`. Pueden usarse desde scripts
+  o la consola; no son necesariamente código muerto.
+
+---
+
+## 11. Documentos que genera la aplicación
+
+| Documento | Formato | Se genera en | Destino / notas |
+|---|---|---|---|
+| Factura, rectificativa, proforma, albarán | **PDF** (+QR VeriFactu) | `pdf_service.dart` (4.829 l.) o motor de bloques | Descarga, email (CF `enviarEmailConPdf`), Storage |
+| Registro VeriFactu | **XML firmado XAdES-BES** | `xml_payload_verifactu_builder` + CF `firmarXMLVerifactu` | Se envía a la AEAT (SOAP) |
+| QR VeriFactu | Imagen/PDF | `qr_generator_service`, `generador_qr_verifactu` | Impreso en la factura |
+| Ticket / factura simplificada / completa del TPV | PDF y **ESC/POS** | `tpv_document_renderer`, `impresora_*` | Impresora térmica (BT, COM, TCP) o PDF |
+| Z-report / cierre de caja | Documento en Firestore + vista/PDF | CF `cerrarCaja`, `pantalla_cierre_caja` | `cierres_caja` |
+| Factura resumen diaria TPV | Documento + PDF | CF `generarFacturasResumenTpv` | `facturas`, `resumenes_diarios_tpv` |
+| Nómina | **PDF** | `nomina_pdf_service` | Portal del empleado, email |
+| Remesa de nóminas | **XML SEPA pain.001.001.03** | `sepa_xml_generator`, `remesa_sepa_service` | Banco (Cuaderno 34) |
+| Fichero afiliación TC2 | Fichero RED/Siltra | `tc2_generator` | Seguridad Social |
+| Finiquito, carta de cese, certificado de empresa | **PDF** | `finiquito_pdf_service`, `carta_cese_service`, `certificado_empresa_service` | Firma del empleado, email |
+| Documentos firmados por el empleado | PDF + OTP por SMS + sello TSA | `documento_firma_service`, `certificado_firma_service`, CF `onDocumentoFirmado` | `usuarios/{uid}/documentos` |
+| Modelos 111/115/130/202/390 | **PDF** | `modelo*_pdf_service`, `mod*_exporter` | Presentación en sede AEAT |
+| Modelos 303/347/349/111 | **Fichero posicional AEAT** | `exportadores_aeat/*` | Importación en la sede |
+| Libro registro IVA | **LL0 / LL1** | `libro_registro_iva_exporter` | AEAT |
+| PDF oficial del modelo relleno | **PDF** (formulario oficial) | `generarModeloPdf` (backend, `pdf-lib`) | Requiere plantilla en Storage |
+| Informe de fichajes | **PDF** | `features/fichajes` + CF `enviarInformeFichajes` | Email |
+| Listados | **CSV / Excel** | Clientes, servicios, empleados, contabilidad, soporte | Compartir/descargar |
+| Plantillas PDF configurables | JSON de bloques | `pdf_template_service` | `pdf_templates` |
+| Emails transaccionales | **HTML** (Resend) | `resend_service.ts`, `functions/src/templates` | Reservas, pedidos, bienvenida, alertas… |
+| Caché web | **JS estático** | `nazariCache`, `acentuarteCache` | Storage `cache/*.js` |
+| Sitemap, OG, blog | XML/HTML/JSON | CFs `generarSitemap`, `ogProxy`, `getBlog*` | Web pública |
+| Ebooks | Archivo + URL firmada | `nazariEbooks` | Descarga con token |
+
+---
+
+## 12. Integraciones externas
+
+| Servicio | Para qué | Dónde |
+|---|---|---|
+| **Firebase** (Auth, Firestore, Storage, FCM, Analytics, Crashlytics, Performance, App Check, Functions) | Base de la plataforma | App y backend |
+| **AEAT VeriFactu** (SOAP + mTLS) | Remisión de facturas | CF `remitirVerifactu`; `prewww2` / `www2.aeat.es` |
+| **Stripe** | Suscripciones de Fluix, tiendas de clientes, ebooks Nazarí | `stripeWebhook*`, `stripe_service`, `stripe` v16 |
+| **Resend** | Emails transaccionales y campañas | `resend_service.ts` (remitente `noreply@fluixtech.com`) |
+| **Twilio** | SMS (OTP de firma, avisos) | `smsOtp.ts`, `twilio_sms_service` |
+| **Meta WhatsApp Cloud API** | Chatbot y plantillas | `whatsappBot.ts` |
+| **Anthropic Claude** | OCR de facturas (`claude-sonnet-4-20250514`), chatbot de WhatsApp, y `ia_service` (`claude-haiku-4-5-20251001`) | Backend y app |
+| **OpenAI** | Alternativa en `ia_service` (`gpt-4o-mini`) con clave del propio usuario | App |
+| **Google Document AI** | OCR de facturas | `processInvoice` |
+| **Google Business Profile / Places API** | Reseñas y respuestas | `gmb*`, `google_reviews_service` |
+| **Google Calendar** | Sincronizar agenda | `google_calendar_service` |
+| **Google Secret Manager** | Tokens de Google Business | `gmbTokens.ts` |
+| **Google/Apple Sign-In** | Login | `google_sign_in`, `sign_in_with_apple` |
+| **SumUp** | Cobro con terminal físico | `terminal_fisica_service` |
+| **Holded** | Sincronizar clientes y facturas con Holded | `holded_service` |
+| **WordPress / Hostinger** | Webs de clientes que consumen Fluix | `wordpress-integration/`, `public_web_visor/` |
+| **BCE** (SDMX) | Tipo de cambio | `processInvoice`, `contabilidad_service` |
+| **VIES** (UE) | Validar NIF intracomunitario | `validacion_fiscal_service` |
+| **date.nager.at** | Festivos | `festivos_service` |
+| **Unsplash** | Imágenes de biblioteca/demo | `biblioteca_imagenes_service` |
+| **Redsys / PSD2** | Cobros bancarios (solo `billing_service`) | No conectado |
+
+---
+
+## 13. Flujos de extremo a extremo
+
+**A. Alta de cliente nuevo (SaaS).** Registro de empresa → `inicializarEmpresa` crea
+`empresas/{id}` y `suscripcion/actual` → onboarding → `PantallaDashboard`. Desde plataforma
+también `crearCuentaConPlan`. El plan se cobra por Stripe y `stripeWebhook` actualiza
+`packs_activos/addons_activos`.
+
+**B. Reserva pública.** Cliente abre `/reservar/{empresaId}` (o formulario embebido) →
+escribe en `negocios_publicos/{id}/reservas` → `onReservaPublicaCreada` envía email al
+negocio con botones JWT → `gestionarReservaPublica` confirma/rechaza → trigger de estado
+notifica al cliente → si no responde en el plazo, `expirarReservasPublicas` la caduca.
+
+**C. Venta en el TPV con factura.** Pedido en TPV → cobro (efectivo/tarjeta/SumUp) → ticket
+(impresora) → según `ModoFacturacionTpv` se factura por venta o al cierre del día
+(`generarFacturasResumenTpv`) → numeración `TPV-AAAA-NNNN` → VeriFactu (sección 8) →
+fin de turno: `cerrarCaja` genera el Z correlativo.
+
+**D. Factura recibida con IA.** Subir PDF/foto → `processInvoice` (Document AI + Claude)
+→ `posted` o `needs_review` → aparece en `facturas_recibidas` y alimenta modelos 303/130/115.
+
+**E. Nómina del mes.** `generarNominasMasivas` (calcula con los datos de nómina del empleado,
+convenio, embargos y ausencias configuradas) → borrador → aprobación → portal del empleado y firma → pago → remesa SEPA → modelos 111/190
+y fichero TC2.
+
+**F. Web de cliente con CMS.** El negocio edita blog/catálogo en Fluix → Firestore →
+triggers regeneran `cache/*.js` en Storage, purgan CDN y envían push → la web WordPress
+carga el JS de caché sin consultar Firestore en cada visita.
+
+**G. Reseñas de Google.** OAuth → tokens en Secret Manager → sincronización cada 30 min →
+alerta si hay reseñas negativas → respuesta publicada desde Fluix → resumen semanal.
+
+**H. Fidelización.** El cliente enseña su QR → el negocio lo escanea (`check-in`) →
+`onCheckinFidelizacion` suma sello → al completar la tarjeta el cliente genera un QR de canje →
+`onCanjeRecompensa` lo valida → trofeos y monedas.
+
+---
+
+## 14. Componentes fuera de la app Flutter
+
+### 14.1 `billing_service/` — microservicio de facturación automática
+* **Qué es:** servidor Dart (`shelf`, `shelf_router`) con **PostgreSQL**, multi-tenant,
+  idempotencia atómica (`ON CONFLICT DO NOTHING`), cola de reintentos, firma de webhooks
+  (HMAC-SHA256), JWT, cifrado de credenciales por tenant.
+* **Proveedores de pago:** **Stripe**, **Redsys**, **PSD2** (Berlin Group, consentimientos).
+* **Migraciones:** `001`–`005` (log de procesamiento, facturas, cola, tablas PSD2, multi-tenant).
+* **Estado:** su propio `BUILD_STATUS.md` (30/03/2026) dice «8/8 módulos, tests 0/0, falta validar credenciales reales».
+* ⚠️ **Sin Dockerfile y sin ninguna referencia** desde la app, las CFs o los workflows:
+  según el repositorio **no está desplegado ni integrado**. Además rompe `flutter analyze`
+  de la raíz (sus dependencias no se instalan con el `pub get` principal).
+
+### 14.2 Webs de clientes (`web/`, `public_web_visor/`, `wordpress-integration/`)
+Scripts embebibles que leen contenido público de Firestore/Storage: reservas, carta,
+catálogo, blog, formulario de contacto, popup, analítica. Hay variantes por cliente
+(Dama Juana, Guadalajara, Fluixtech) y un plugin PHP. `web/fluix-embed.js` y
+`fluix_script_universal.js` son los genéricos. **Hosting:** `firebase.json` publica la
+carpeta `web/` tal cual.
+
+### 14.3 `scripts/`
+Utilidades puntuales: activar admin de plataforma, crear cuenta demo, importar negocios de
+Guadalajara, importar *payment links* y arreglar inventario de Nazarí, generar nóminas y
+fichas, calcular nóminas, borrar facturas de prueba, auditoría de plantillas PDF, migración
+de fase 1 (`functions/scripts/migrate_fase1.ts`).
+
+### 14.4 Cuentas demo y datos de prueba
+`demo_cuenta_service`, `datos_prueba_*`, `seed_peluqueria_demo_service`, `fichaje_demo_data`.
+Una cuenta cuyo correo contiene «demo» se degrada a `admin` en `PermisosService`, y las
+reglas tienen una excepción para una cuenta demo concreta.
+
+---
+
+## 15. CI/CD, despliegue y vista previa web
+
+| Workflow | Disparador | Qué hace | Flutter |
+|---|---|---|---|
+| `flutter_tests.yml` (Flutter Tests CI) | push/PR a `main`, `develop` | pub get, **analyze**, tests con cobertura | 3.41.9 |
+| `android-build-check.yml` | manual | Compila APK/AAB de comprobación | 3.41.3 |
+| `android-firebase-distribution.yml` | manual | Distribuye a testers «Granada» (App Distribution) | 3.41.3 |
+| `android-firebase-nazari.yml` | manual | Distribuye a 3 testers Nazarí | 3.41.3 |
+| `android-play-closed-testing.yml` | manual | Sube a Google Play pruebas cerradas | no verificado |
+| `ios-firebase-distribution.yml` | manual | Distribuye iOS a testers | no verificado |
+| **`web-preview.yml`** | manual (`workflow_dispatch`) | Compila web y la publica en un **canal de vista previa** de Firebase Hosting (`planeaapp-4bea4`), caduca a los 7 días | 3.41.9 |
+
+* **Secretos usados:** `FIREBASE_TOKEN`, `CM_KEYSTORE`, `CM_KEYSTORE_PASSWORD`,
+  `CM_KEY_ALIAS`, `CM_KEY_PASSWORD`, `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS`.
+* **Vista previa web (sesión del 30/11/2026):** URL del canal `preview`:
+  `https://planeaapp-4bea4--preview-xaw2ndg0.web.app` (caduca el 07/12/2026). No toca el
+  sitio live. Si el login falla, añadir ese dominio en *Authentication → Authorized domains*.
+* **Compilar web en local/entorno restringido:** `flutter build web --release
+  --no-wasm-dry-run --no-web-resources-cdn` (incluye CanvasKit para no depender de `gstatic.com`).
+* ⚠️ **El CI de tests está en rojo:** (1) fallaba al instalar dependencias porque usaba
+  Flutter 3.24 (Dart < 3.11) — corregido; (2) tenía un paso de formato que fallaba porque
+  700 de 724 archivos de `lib/` y `test/` no están formateados — retirado; (3) **sigue
+  fallando en `flutter analyze`** por los errores de `billing_service/`. Solución propuesta:
+  ejecutar `flutter analyze lib test`.
+* **Versionado:** `1.0.30+31`. **Desplegar backend:** `cd functions && npm run build &&
+  firebase deploy --only functions`; reglas con `firebase deploy --only firestore:rules,storage`.
+
+---
+
+## 16. Seguridad y deuda técnica detectada
+
+### 16.1 Seguridad (ordenado por gravedad estimada)
+
+| # | Hallazgo | Detalle y recomendación |
+|---|---|---|
+| 1 | ⚠️ **Certificado digital y su contraseña en Firestore en claro** | `empresas/{id}/configuracion/certificado_verifactu` guarda `p12Base64` y `password`. Las reglas dejan leer toda `configuracion` a **cualquier miembro** de la empresa, incluido `staff`. Mover a **Secret Manager** (como ya se hace con Google Business) o restringir la lectura de ese documento a admin/propietario y a las CFs. |
+| 2 | ⚠️ **Otras credenciales en `configuracion`** | `whatsapp_bot` (`access_token`, `verify_token`), `api_keys` (claves de IA/Twilio del usuario), `integraciones` (SMTP, webhooks, claves secretas). Mismo riesgo de lectura por `staff`. |
+| 3 | ⚠️ **Secretos con valor por defecto en el código** | `reservasPublicas.ts` (`JWT_SECRET`) y `notificacionesReservas.ts` (`RESERVAS_TOKEN_SECRET`) usan `process.env.X \|\| "<valor fijo>"`. Si falta la variable se firma con un secreto público del repo. Quitar el *fallback* y fallar si no está definido. |
+| 4 | ⚠️ **Escritura en Storage con solo `request.auth != null`** | Las zonas públicas de `storage.rules` (`public/`, `catalogo/`, `catalogo_web/`, `autores/`…) permiten a **cualquier usuario autenticado** subir imágenes a **cualquier empresa**. Limitar a miembros de la empresa. |
+| 5 | ⚠️ **Lectura de `usuarios` activos por cualquier autenticado** | La regla de «selección de profesional B2C» deja leer documentos de usuario con `activo == true`. Revisar qué campos personales contienen. |
+| 6 | ⚠️ Claves `AIza…` adicionales en el repo | Hay 4 claves de Google distintas de las de Firebase en `contenido_web_service.dart`, `CONFIGURACION_GOOGLE_API.md`, `RESUMEN_MIGRACION_COMPLETADA.md` y HTML de integración. Comprobar en Google Cloud que tienen restricción por *referrer* y por API. **No hay claves de Stripe, Resend ni Anthropic, ni claves privadas** en el código. |
+| 7 | ⚠️ Cuentas personales/demo escritas en el código | En `pantalla_dashboard.dart`, `contacto_service`, `contacto_soporte_service`, `demo_cuenta_service`, `firestore.rules`, `index.ts`, `resend_service.ts`, `juanitaReservasEmail.ts`, `tareasFunciones.ts`. Mover a configuración. |
+| 8 | ⚠️ Endpoints de pruebas desplegados | `testEmail`, `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `simularCompraEbook`. |
+| 9 | Buen estado | Reglas con denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con verificación de firma y secretos live/test; `crearEmpresaHTTP` sin auth ya deshabilitada. |
+
+### 16.2 Deuda técnica
+
+* **Ficheros gigantes:** `pantalla_dashboard.dart` (9.752 l.), `tpv_peluqueria_screen` (11.209),
+  `tpv_root_screen` (8.567), `pantalla_contenido_web` (2.713), `pdf_service` (4.829),
+  `contenido_web_service` (3.566), `index.ts` (6.235). Dificultan los cambios y las revisiones.
+* **Duplicidades:** dos `cierre_caja_service`, dos `verifactu_service`, dos `pdf_block_builder`,
+  `core/constants` y `core/constantes`, `fichaje` y `fichajes`, `models/` y `domain/modelos/`,
+  dos motores de PDF, dos firmadores XAdES, dos planificadores de blog, dos generaciones fiscales.
+* **Arquitectura declarada ≠ real:** `domain/`, `data/`, `get_it` y `go_router` casi no se usan.
+* **Planes duplicados** entre app y backend con discrepancias (sección 5).
+* **Backend con clientes hardcodeados** (Nazarí, Acentuarte, Juanita) y funciones de prueba.
+* **Llamadas a funciones inexistentes** (sección 10.6) y 17 callables sin llamador.
+* **Higiene del repo:** `node_modules` trackeado (≈ 19.600 ficheros), 217 ficheros basura, 226 `.md`
+  sueltos en la raíz, `docs/` con miles de ficheros de dependencias.
+* **Tests:** 42 archivos, centrados en cálculo fiscal/laboral; no hay tests de UI ni de reglas
+  de Firestore. CI de tests en rojo (sección 15).
+* **Comentarios que no coinciden con el código** (p. ej. timeout de sesión 30 min vs 4 h).
+
+---
+
+## 17. Cómo revalidar este documento
+
+Comandos para comprobar que los datos siguen siendo ciertos (desde la raíz del repo):
+
+```bash
+# Tamaño de la app y de cada módulo
+find lib -name '*.dart' | wc -l; find lib -name '*.dart' -print0 | xargs -0 cat | wc -l
+for d in lib/features/*/; do echo "$(find $d -name '*.dart' | wc -l) $d"; done
+
+# Colecciones de Firestore que usa la app (frecuencia)
+grep -rhoE "\.collection\(\s*['\"][A-Za-z0-9_]+['\"]" lib | sed -E "s/.*['\"]([A-Za-z0-9_]+)['\"]/\1/" | sort | uniq -c | sort -rn
+
+# Cloud Functions por tipo de disparador (aprox.)
+grep -rhoE "(onCall|onRequest|onSchedule|onDocument(Created|Updated|Written|Deleted)|onObjectFinalized)\(" functions/src | sort | uniq -c
+
+# Funciones que la app llama (revisar que existan en functions/src)
+grep -rhoE "httpsCallable\(\s*['\"][A-Za-z0-9_]+['\"]" lib | sort -u
+
+# Planes y packs (comparar app vs backend)
+grep -n "modulosAdicionales\|modulosIncluidos" lib/core/config/planes_config.dart functions/src/planesConfigV2.ts
+
+# Reglas: lecturas públicas y escrituras solo-autenticado
+grep -nE "allow (read|write)[^:]*: *if true" firestore.rules storage.rules | wc -l
+grep -n "request.auth != null" storage.rules | wc -l
+```
+
+Compilar y probar: Flutter **3.41.x**; `flutter pub get`, `flutter analyze lib test`,
+`flutter test`, `flutter build web --release --no-wasm-dry-run`; backend: `cd functions && npm run build`.
+
+---
+
+## 18. Documentación previa y su fiabilidad
+
+* **`funcionamiento/00…17`** (18 `.md`, ~2.900 líneas): útiles como **guía de contexto de
+  negocio**, pero **no fiables en detalles técnicos**. Contrastado con el código: dice versión
+  `1.0.15` (real `1.0.30+31`), «Go Router» para navegación (no se usa), `get_it` como DI
+  (desactivado por flag), «26+ módulos» (hay 38 carpetas en `features/`) y confunde la versión
+  de Dart con la de Flutter.
+* **Raíz del repo** (`AUDITORIA_*`, `ANALISIS_*`, `CAMBIOS_*`, `CHECKLIST_*`…): fotografías
+  fechadas de cada momento (abril–mayo de 2026). **No son estado actual.** Útiles solo como histórico.
+* **`billing_service/docs/`**: describen un servicio que no está integrado (sección 14.1).
+* **Este documento** debe prevalecer sobre los anteriores; si se detecta una discrepancia con
+  el código, **manda el código** y se corrige aquí.
