@@ -1,0 +1,44 @@
+name: Web Preview (Firebase Hosting)
+
+# Compila Fluix para web y lo publica en un canal de vista previa de
+# Firebase Hosting. No toca el sitio en produccion (canal "live").
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Nombre del canal de vista previa'
+        required: false
+        default: 'preview'
+      days:
+        description: 'Dias antes de que caduque la vista previa'
+        required: false
+        default: '7'
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.9'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build web
+        run: flutter build web --release --no-wasm-dry-run
+
+      - name: Deploy to preview channel
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}]}}' > firebase.preview.json
+          npx -y firebase-tools@latest hosting:channel:deploy "${{ inputs.channel }}" \
+            --config firebase.preview.json \
+            --project planeaapp-4bea4 \
+            --expires "${{ inputs.days }}d" \
+            --token "$FIREBASE_TOKEN"
