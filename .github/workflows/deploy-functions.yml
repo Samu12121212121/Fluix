@@ -1,0 +1,88 @@
+name: Deploy Cloud Functions
+
+# Despliega Cloud Functions de la rama elegida a PRODUCCIÓN (planeaapp-4bea4).
+# Se lanza a mano: Actions → «Deploy Cloud Functions» → Run workflow.
+#
+#  - «funciones»: lista separada por comas. Solo se despliegan esas; el resto
+#    de funciones de producción NO se tocan ni se borran.
+#    Escribe TODAS para desplegar todas (Fase B: borra las que ya no existen
+#    en el código).
+#  - «confirmar»: escribe DESPLEGAR. Evita lanzarlo por error.
+#
+# Usa el mismo secreto FIREBASE_TOKEN que la vista previa web.
+
+on:
+  workflow_dispatch:
+    inputs:
+      funciones:
+        description: 'Funciones separadas por comas, o TODAS'
+        required: true
+        default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu'
+      confirmar:
+        description: 'Escribe DESPLEGAR para confirmar'
+        required: true
+        default: ''
+
+concurrency:
+  group: deploy-functions
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Comprobar confirmación y lista
+        id: lista
+        env:
+          FUNCIONES: ${{ inputs.funciones }}
+          CONFIRMAR: ${{ inputs.confirmar }}
+        run: |
+          if [ "$CONFIRMAR" != "DESPLEGAR" ]; then
+            echo "::error::Escribe DESPLEGAR en «confirmar» para desplegar."
+            exit 1
+          fi
+          LIMPIA=$(echo "$FUNCIONES" | tr -d ' ')
+          if [ "$LIMPIA" = "TODAS" ]; then
+            echo "only=functions" >> "$GITHUB_OUTPUT"
+            echo "Se desplegarán TODAS las funciones (y se borrarán las que ya no existan)."
+            exit 0
+          fi
+          if ! echo "$LIMPIA" | grep -Eq '^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$'; then
+            echo "::error::Lista no válida: usa nombres separados por comas (sin espacios raros)."
+            exit 1
+          fi
+          ONLY=$(echo "$LIMPIA" | sed 's/[^,]*/functions:&/g')
+          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+          echo "Se desplegarán: $LIMPIA"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Instalar dependencias y compilar
+        working-directory: functions
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Tests del modelo de reservas
+        working-directory: functions
+        run: npm run test:reservas
+
+      - name: Desplegar
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          ONLY: ${{ steps.lista.outputs.only }}
+        run: |
+          npx -y firebase-tools@13.29.1 deploy \
+            --only "$ONLY" \
+            --project planeaapp-4bea4 \
+            --non-interactive \
+            --force \
+            --token "$FIREBASE_TOKEN"
