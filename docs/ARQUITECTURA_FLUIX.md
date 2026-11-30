@@ -551,6 +551,8 @@ Ver sección 9. Pantallas de cada modelo (303, 115, 130, 190, 200, 202, 349, 390
 calendario fiscal, historial de presentaciones, exportación, subida del certificado.
 
 ### 7.15 Contenido web / CMS (dentro de `dashboard`, `web`, `negocio_publico`)
+> Guía completa y verificada (2026-11-30): **[`docs/MODULO_WEB.md`](MODULO_WEB.md)**.
+
 * **Para qué:** Fluix actúa de **CMS** de las webs de los clientes (WordPress/Hostinger).
   Edita **secciones**, **blog** (editor Quill y editor tipo Word, versiones, programación de
   publicación, autores, categorías), **galería**, **carta/menú semanal**, **catálogo web**,
@@ -975,6 +977,8 @@ alerta si hay reseñas negativas → respuesta publicada desde Fluix → resumen
   de la raíz (sus dependencias no se instalan con el `pub get` principal).
 
 ### 14.2 Webs de clientes (`web/`, `public_web_visor/`, `wordpress-integration/`)
+> Guía completa y verificada (2026-11-30): **[`docs/MODULO_WEB.md`](MODULO_WEB.md)**.
+
 Scripts embebibles que leen contenido público de Firestore/Storage: reservas, carta,
 catálogo, blog, formulario de contacto, popup, analítica. Hay variantes por cliente
 (Dama Juana, Guadalajara, Fluixtech) y un plugin PHP. `web/fluix-embed.js` y
