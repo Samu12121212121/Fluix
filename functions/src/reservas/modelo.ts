@@ -43,6 +43,8 @@ export interface ReservaNormalizada {
   notas: string | null;
   mensajeNegocio: string | null;
   motivoCancelacion: string | null;
+  /** «cliente» si la canceló el propio cliente desde Explorar. */
+  canceladaPor: string | null;
   /** Cuenta de cliente de Explorar (usuarios/{uid}). */
   clienteUid: string | null;
   /** Ficha del CRM (empresas/{id}/clientes/{id}). */
@@ -162,6 +164,7 @@ export function leerReserva(d: Datos): ReservaNormalizada {
     notas: texto(d.notas, d.comentarios, d.nota, d.mensaje, d.notes),
     mensajeNegocio: texto(d.mensaje_negocio),
     motivoCancelacion: texto(d.motivo_cancelacion),
+    canceladaPor: texto(d.cancelada_por),
     clienteUid: texto(d.cliente_uid, d.usuario_uid, d.usuarioUid),
     clienteId: texto(d.cliente_id),
     negocioNombre: texto(d.negocio_nombre, d.empresa_nombre),

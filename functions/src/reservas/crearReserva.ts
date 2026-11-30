@@ -32,6 +32,7 @@ export interface EntradaReserva {
   servicio?: string | null;
   servicioId?: string | null;
   profesionalId?: string | null;
+  profesionalNombre?: string | null;
   personas?: number | null;
   /** Solo reservas apuntadas por el negocio (manual/teléfono/TPV). */
   precio?: number | null;
@@ -161,6 +162,13 @@ export async function crearReservaInterna(
     if (val) camposExtra[String(k).slice(0, 60)] = val;
   }
 
+  // Nombre del negocio (para «Mis reservas» del cliente)
+  const negocioSnap = await db.collection("negocios_publicos")
+    .where("empresaIdVinculada", "==", empresaId).limit(1).get();
+  const negocio = negocioSnap.empty ? null : negocioSnap.docs[0];
+  const negocioNombre = (negocio?.data().nombre as string) ||
+    (empresa.data()?.nombre as string) || null;
+
   const ref = col.doc();
   await ref.set({
     estado,
@@ -174,6 +182,9 @@ export async function crearReservaInterna(
     servicio: limpiar(entrada.servicio, 120),
     servicio_id: limpiar(entrada.servicioId, 120),
     profesional_id: limpiar(entrada.profesionalId, 120),
+    nombre_profesional: limpiar(entrada.profesionalNombre, 120),
+    negocio_id: negocio?.id ?? null,
+    negocio_nombre: negocioNombre,
     numero_personas: entrada.personas ? Number(entrada.personas) : null,
     ...(!externa && entrada.precio != null && Number.isFinite(Number(entrada.precio)) && Number(entrada.precio) >= 0
       ? { precio: Number(entrada.precio) } : {}),
@@ -274,4 +285,31 @@ export const crearReservaWeb = onRequest({ region: REGION, cors: true }, async (
     console.error("[crearReservaWeb]", e);
     res.status(500).json({ ok: false, error: "No se pudo crear la reserva" });
   }
+});
+
+// ── Vincular reservas web hechas sin cuenta ──────────────────────────────────
+// Si el cliente reservó en la web de un negocio sin iniciar sesión y luego
+// usa Explorar con el MISMO email (verificado), esas reservas pasan a su
+// cuenta y las ve en «Mis reservas». Exigimos email verificado para que nadie
+// pueda adueñarse de reservas ajenas registrándose con el correo de otro.
+
+export const vincularMisReservas = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Inicia sesión");
+  const email = String(request.auth.token.email ?? "").toLowerCase();
+  if (!email || request.auth.token.email_verified !== true) return { vinculadas: 0 };
+
+  const db = admin.firestore();
+  const snap = await db.collectionGroup("reservas")
+    .where("email_cliente", "==", email).limit(100).get();
+  const batch = db.batch();
+  let n = 0;
+  for (const d of snap.docs) {
+    const empresaRef = d.ref.parent.parent;
+    if (!empresaRef || empresaRef.parent.id !== "empresas") continue;
+    if (d.data().cliente_uid) continue;
+    batch.update(d.ref, { cliente_uid: request.auth.uid, usuario_uid: request.auth.uid });
+    n++;
+  }
+  if (n) await batch.commit();
+  return { vinculadas: n };
 });

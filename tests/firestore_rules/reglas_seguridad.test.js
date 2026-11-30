@@ -224,3 +224,25 @@ test("nadie sin sesión puede cambiar la cuenta de Stripe de un negocio", async 
   const anon = env.unauthenticatedContext().firestore();
   await assertFails(setDoc(doc(anon, "empresas/victima/integraciones/stripe"), { stripe_account_id: "acct_atacante" }));
 });
+
+// ── Explorar: el cliente cancela su reserva ──────────────────────────────────
+
+test("el cliente cancela su reserva activa; no la de otro ni una ya cancelada", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "empresas/victima/reservas/mia"), { cliente_uid: "cli", estado: "confirmada" });
+    await setDoc(doc(db, "empresas/victima/reservas/ajena"), { cliente_uid: "otro", estado: "confirmada" });
+    await setDoc(doc(db, "empresas/victima/reservas/vieja"), { cliente_uid: "cli", estado: "CANCELADA" });
+  });
+  const cli = usuario("cli", "cli@mail.com");
+  const cancelar = { estado: "cancelada", cancelada_por: "cliente", motivo_cancelacion: "No puedo ir",
+    fecha_cancelacion: serverTimestamp() };
+  await assertSucceeds(updateDoc(doc(cli, "empresas/victima/reservas/mia"), cancelar));
+  await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/ajena"), cancelar));
+  await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/vieja"), cancelar));
+  // No puede «confirmarse» ni tocar otros campos
+  await env.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), "empresas/victima/reservas/mia2"), { cliente_uid: "cli", estado: "pendiente" }));
+  await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/mia2"), { estado: "confirmada" }));
+  await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/mia2"), { ...cancelar, fecha_hora: Timestamp.now() }));
+});

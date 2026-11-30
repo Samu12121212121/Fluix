@@ -4,6 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../../domain/modelos/config_reservas.dart';
 import '../../../models/negocio_publico_model.dart' show NegocioPublico;
 import '../../../core/widgets/flux_toast.dart';
+import '../../reservas/modelo/reserva_vista.dart';
+import '../../reservas/servicios/reservas_service.dart';
 
 // ─── Paleta ──────────────────────────────────────────────────────────────────
 const _kAccent   = Color(0xFF00BFA5);
@@ -70,6 +72,8 @@ class _BookingSheetState extends State<_BookingSheet> {
   ConfigReservas? _config;
   bool _cargando = true;
   bool _guardando = false;
+  /// Estado devuelto por crearReserva ('pendiente' | 'confirmada').
+  String? _estadoCreada;
   int _paso = 0; // 0=fecha, 1=hora, 2=datos, 3=confirmado
 
   DateTime? _fecha;
@@ -697,10 +701,12 @@ class _BookingSheetState extends State<_BookingSheet> {
           decoration: BoxDecoration(color: _kAccent.withValues(alpha: 0.12), shape: BoxShape.circle),
           child: const Icon(Icons.check_rounded, color: _kAccent, size: 38)),
         const SizedBox(height: 16),
-        const Text('¡Reserva enviada!',
-            style: TextStyle(color: _kTexto, fontSize: 20, fontWeight: FontWeight.w800)),
+        Text(_estadoCreada == EstadoReserva.confirmada ? '¡Reserva confirmada!' : '¡Solicitud enviada!',
+            style: const TextStyle(color: _kTexto, fontSize: 20, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
-        Text('Te contactaremos en breve para confirmar tu reserva en ${widget.negocio.nombre}.',
+        Text(_estadoCreada == EstadoReserva.confirmada
+                ? 'Te esperamos en ${widget.negocio.nombre}. La tienes en «Mis reservas».'
+                : '${widget.negocio.nombre} la confirmará y te avisaremos en la app. Puedes seguirla en «Mis reservas».',
             textAlign: TextAlign.center, style: const TextStyle(color: _kMuted, fontSize: 13, height: 1.5)),
         const SizedBox(height: 24),
         Container(
@@ -799,56 +805,40 @@ class _BookingSheetState extends State<_BookingSheet> {
     setState(() => _guardando = true);
     try {
       final tipo = _config?.tipo ?? TipoReserva.generico;
-      final uid  = FirebaseAuth.instance.currentUser?.uid;
       final empresaId = widget.negocio.empresaIdVinculada;
+      if (empresaId.isEmpty) {
+        throw Exception('Este negocio aún no acepta reservas online');
+      }
       final fechaHora = DateTime(_fecha!.year, _fecha!.month, _fecha!.day,
           int.parse(_hora!.split(':')[0]), int.parse(_hora!.split(':')[1]));
 
-      final camposExtra = <String, dynamic>{};
+      final camposExtra = <String, String>{};
       for (final c in (_config?.camposExtra ?? [])) {
         final v = _camposExtraCtrl[c.id]?.text.trim() ?? '';
         if (v.isNotEmpty) camposExtra[c.id] = v;
       }
 
-      final reserva = ReservaUnificada(
-        id: '',
-        tipo: tipo,
-        fechaHora: fechaHora,
-        fecha: '${_fecha!.year}-${_fecha!.month.toString().padLeft(2,'0')}-${_fecha!.day.toString().padLeft(2,'0')}',
-        hora: _hora!,
-        fechaCreacion: DateTime.now(),
-        negocioId: widget.negocio.id,
-        negocioNombre: widget.negocio.nombre,
+      // Puerta única: el backend valida, decide si queda confirmada o
+      // pendiente (según el negocio) y avisa al negocio y al cliente.
+      final creada = await ReservasService().crearDesdeExplorar(
         empresaId: empresaId,
-        clienteUid: uid,
-        clienteNombre: _nombreCtrl.text.trim(),
-        clienteEmail: _emailCtrl.text.trim(),
-        clienteTelefono: _telCtrl.text.trim(),
-        // Servicio
+        fechaHora: fechaHora,
+        nombre: _nombreCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        telefono: _telCtrl.text.trim(),
+        servicio: widget.servicioNombre,
         servicioId: widget.servicioId,
-        servicioNombre: widget.servicioNombre,
-        empleadoId: _empleadoId,
-        empleadoNombre: _empleadoNombre,
-        duracionMinutos: widget.duracion,
-        precio: widget.precio,
-        // Mesa
-        numPersonas: tipo == TipoReserva.mesa || tipo == TipoReserva.espacio ? _numPersonas : null,
+        profesionalId: _empleadoId,
+        profesionalNombre: _empleadoNombre,
+        personas: tipo == TipoReserva.mesa || tipo == TipoReserva.espacio ? _numPersonas : null,
         zona: _zona,
-        alergenos: _tieneAlergenos ? 'si' : null,
-        alergenosDetalle: _tieneAlergenos ? _alergenosCtrl.text.trim() : null,
+        alergenos: _tieneAlergenos
+            ? (_alergenosCtrl.text.trim().isEmpty ? 'Sí' : _alergenosCtrl.text.trim())
+            : null,
+        notas: _notasCtrl.text.trim(),
         camposExtra: camposExtra,
-        notas: _notasCtrl.text.trim().isEmpty ? null : _notasCtrl.text.trim(),
-        estado: (_config?.requiereConfirmacion ?? false) ? 'pendiente' : 'confirmada',
       );
-
-      final col = empresaId.isNotEmpty
-          ? FirebaseFirestore.instance.collection('empresas').doc(empresaId).collection('reservas')
-          : FirebaseFirestore.instance.collection('negocios_publicos').doc(widget.negocio.id).collection('reservas');
-
-      await col.add(reserva.toMap());
-      // El aviso al negocio (bandeja + push + email) lo genera el backend
-      // (notificarReserva). El cliente no puede escribir en la bandeja del
-      // negocio: antes fallaba aquí y mostraba «Error al reservar».
+      _estadoCreada = creada.estado;
 
       if (mounted) setState(() { _guardando = false; _paso = 3; });
     } catch (e) {

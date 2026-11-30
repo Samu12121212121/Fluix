@@ -52,7 +52,7 @@ export { crearEmpleadoConCredenciales } from "./crearEmpleado";
 export { asignarAdminPlataforma } from "./adminClaims";
 // ── RESERVAS: puerta única de entrada + canal único de avisos ──
 export { confirmarReserva, rechazarReserva } from "./notificacionesReservas";
-export { crearReserva, crearReservaWeb } from "./reservas/crearReserva";
+export { crearReserva, crearReservaWeb, vincularMisReservas } from "./reservas/crearReserva";
 export { notificarReserva } from "./reservas/notificarReserva";
 export { recordatoriosReservas } from "./reservas/recordatorios";
 // ── SECRETOS: certificado VeriFactu y WhatsApp en Secret Manager ──

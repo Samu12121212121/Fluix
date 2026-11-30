@@ -399,8 +399,16 @@ genera o consume. «Plan» = qué pack lo desbloquea.
   * La app ya **no** da de alta clientes ni escribe avisos: lo hace el backend.
 * **Puerta única de entrada** (`functions/src/reservas/crearReserva.ts`): `crearReserva`
   (callable: Explorar y negocio) y `crearReservaWeb` (HTTP para webs sin cuenta, límite por IP).
-  ⚠️ Pendiente (pasos 3 y 4): Explorar (`booking_sheet`, `formulario_reserva_factory`), la web
-  Flutter `/reservar` y los scripts `web/reservas*.js` aún escriben directamente en Firestore.
+  Explorar (`booking_sheet`, `formulario_reserva_factory`) ya reserva por `crearReserva`.
+  ⚠️ Pendiente (paso 4): la web Flutter `/reservar` y los scripts `web/reservas*.js` aún
+  escriben directamente en Firestore.
+* **Explorar — «Mis reservas»** (`reservas_cliente/pantallas/mis_reservas_screen.dart`):
+  próximas e historial con el estado que da el negocio (esperando confirmación, confirmada con
+  su mensaje, rechazada con motivo), cancelación por el cliente (`cancelada_por: 'cliente'`,
+  el negocio recibe «Cancelada por el cliente») y acceso desde el perfil, la bandeja y las push
+  (marcadas `para: 'cliente'`). `vincularMisReservas` asigna a la cuenta las reservas web hechas
+  con el mismo email **verificado**. Explorar arranca `NotificacionesService` para registrar el
+  token del cliente (antes ninguna push llegaba al cliente).
 * **Canal único de avisos** (`reservas/notificarReserva.ts`): un trigger decide qué avisar
   según el evento (nueva/confirmada/cancelada/completada). Negocio: bandeja + push (solo a
   quien tiene el módulo) + email (`configuracion/propietario.correo_reservas` o

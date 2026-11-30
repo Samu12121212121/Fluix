@@ -147,6 +147,11 @@ class ReservaVista {
   final String? clienteUid;
   final String? clienteId;
   final String? motivoCancelacion;
+  /// Mensaje del negocio al confirmar (p. ej. «¡Te esperamos!»).
+  final String? mensajeNegocio;
+  /// 'cliente' si la canceló el propio cliente.
+  final String? canceladaPor;
+  final String? negocioNombre;
 
   ReservaVista._({
     this.doc,
@@ -167,11 +172,21 @@ class ReservaVista {
     this.clienteUid,
     this.clienteId,
     this.motivoCancelacion,
+    this.mensajeNegocio,
+    this.canceladaPor,
+    this.negocioNombre,
   });
 
   String get id => ref.id;
   bool get pendiente => estado == EstadoReserva.pendiente;
   bool get activa => estado == EstadoReserva.pendiente || estado == EstadoReserva.confirmada;
+
+  /// Id de la empresa (empresas/{empresaId}/reservas/{id}).
+  String get empresaId => ref.parent.parent?.id ?? '';
+
+  /// El cliente aún puede cancelarla (activa y no ha pasado).
+  bool get cancelablePorCliente =>
+      activa && (fechaHora == null || fechaHora!.isAfter(DateTime.now()));
 
   static String? _txt(Map<String, dynamic> d, List<String> claves) {
     for (final k in claves) {
@@ -229,6 +244,9 @@ class ReservaVista {
       clienteUid: _txt(d, ['cliente_uid', 'usuario_uid']),
       clienteId: _txt(d, ['cliente_id']),
       motivoCancelacion: _txt(d, ['motivo_cancelacion']),
+      mensajeNegocio: _txt(d, ['mensaje_negocio']),
+      canceladaPor: _txt(d, ['cancelada_por']),
+      negocioNombre: _txt(d, ['negocio_nombre', 'empresa_nombre']),
     );
   }
 }

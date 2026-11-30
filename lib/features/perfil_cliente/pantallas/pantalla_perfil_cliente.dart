@@ -5,6 +5,7 @@ import '../../../models/user_model.dart';
 import '../../autenticacion/pantallas/pantalla_login.dart';
 import '../../dashboard/pantallas/pantalla_dashboard.dart';
 import 'pantalla_trofeos.dart';
+import '../../reservas_cliente/pantallas/mis_reservas_screen.dart';
 import '../../../services/trofeos_service.dart';
 import '../../tienda_monedas/widgets/avatar_con_marco.dart';
 import '../widgets/avatar_picker_sheet.dart';
@@ -449,7 +450,7 @@ class _ReservasRecientes extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             const Expanded(child: Text('Mis Reservas', style: TextStyle(color: _kTexto, fontSize: 15, fontWeight: FontWeight.bold))),
-            TextButton(onPressed: () {}, child: const Text('Ver todo', style: TextStyle(color: _kAccent, fontSize: 12))),
+            TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MisReservasScreen())), child: const Text('Ver todo', style: TextStyle(color: _kAccent, fontSize: 12))),
           ]),
         ),
         StreamBuilder<QuerySnapshot>(

@@ -640,8 +640,12 @@ service cloud.firestore {
       allow update: if esUsuarioReal()
           && (resource.data.get('usuario_uid', '') == uid()
               || resource.data.get('cliente_uid', '') == uid())
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado'])
-          && request.resource.data.estado in ['cancelada', 'CANCELADA'];
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['estado', 'motivo_cancelacion', 'cancelada_por', 'fecha_cancelacion'])
+          && resource.data.get('estado', '').lower() in ['pendiente', 'confirmada']
+          && request.resource.data.estado == 'cancelada'
+          && request.resource.data.get('cancelada_por', '') == 'cliente'
+          && request.resource.data.get('motivo_cancelacion', '').size() <= 300;
 
       // ── CREACIÓN ─────────────────────────────────────────────────────────
       // 1. Admin/propietario/plataforma puede crear cualquier reserva

@@ -129,4 +129,81 @@ class ReservasService {
     });
     return (r.data as Map)['reservaId'] as String;
   }
+
+  // ── Cliente (app Explorar) ──────────────────────────────────────────────────
+
+  /// Reservas del cliente en todos los negocios, más recientes primero.
+  Stream<List<ReservaVista>> streamCliente(String uid) => _db
+      .collectionGroup('reservas')
+      .where('cliente_uid', isEqualTo: uid)
+      .orderBy('fecha_creacion', descending: true)
+      .limit(100)
+      .snapshots()
+      .map((s) => s.docs
+          // Solo empresas/{id}/reservas (no negocios_publicos/… antiguos)
+          .where((d) => d.reference.parent.parent?.parent.id == 'empresas')
+          .map(ReservaVista.desdeDoc)
+          .toList());
+
+  /// El cliente cancela su reserva. El negocio recibe el aviso
+  /// («Cancelada por el cliente») desde el backend.
+  Future<void> cancelarComoCliente(DocumentReference<Map<String, dynamic>> ref, {String? motivo}) =>
+      ref.update({
+        'estado': EstadoReserva.cancelada,
+        'cancelada_por': 'cliente',
+        'fecha_cancelacion': FieldValue.serverTimestamp(),
+        if (motivo != null && motivo.trim().isNotEmpty)
+          'motivo_cancelacion': motivo.trim().substring(0, motivo.trim().length.clamp(0, 300)),
+      });
+
+  /// Reserva desde Explorar a través de la puerta única `crearReserva`.
+  /// La cuenta del cliente (nombre, email, teléfono) la completa el backend.
+  /// Devuelve `{reservaId, estado}` (estado 'pendiente' o 'confirmada' según
+  /// la configuración del negocio).
+  Future<({String id, String estado})> crearDesdeExplorar({
+    required String empresaId,
+    required DateTime fechaHora,
+    String? nombre,
+    String? email,
+    String? telefono,
+    String? servicio,
+    String? servicioId,
+    String? profesionalId,
+    String? profesionalNombre,
+    int? personas,
+    String? zona,
+    String? alergenos,
+    String? notas,
+    Map<String, String>? camposExtra,
+  }) async {
+    final datos = <String, dynamic>{
+      'empresaId': empresaId,
+      'fechaHora': fechaHora.toUtc().toIso8601String(),
+      'nombre': nombre,
+      'email': email,
+      'telefono': telefono,
+      'servicio': servicio,
+      'servicioId': servicioId,
+      'profesionalId': profesionalId,
+      'profesionalNombre': profesionalNombre,
+      'personas': personas,
+      'zona': zona,
+      'alergenos': alergenos,
+      'notas': notas,
+      'camposExtra': camposExtra,
+    }..removeWhere((_, v) => v == null || (v is String && v.trim().isEmpty) || (v is Map && v.isEmpty));
+    final r = await _fn.httpsCallable('crearReserva').call(datos);
+    final m = Map<String, dynamic>.from(r.data as Map);
+    return (id: m['reservaId'] as String, estado: m['estado'] as String);
+  }
+
+  /// Pasa a la cuenta del cliente las reservas que hizo en webs sin iniciar
+  /// sesión con su mismo email (solo si el email está verificado).
+  Future<void> vincularMisReservas() async {
+    try {
+      await _fn.httpsCallable('vincularMisReservas').call();
+    } catch (_) {
+      // No bloquear «Mis reservas» si falla
+    }
+  }
 }

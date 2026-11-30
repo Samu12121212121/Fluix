@@ -223,10 +223,13 @@ async function procesar(
     }
 
     case "cancelada": {
-      const titulo = "❌ Reserva cancelada";
-      await bandejaNegocio(empresaId, reservaId, r, "reservaCancelada", titulo, resumen(r, fecha));
-      await enviarNotificacionEquipoModulo(empresaId, "reservas", titulo, resumen(r, fecha),
+      const porCliente = r.canceladaPor === "cliente";
+      const titulo = porCliente ? "❌ Cancelada por el cliente" : "❌ Reserva cancelada";
+      const cuerpo = resumen(r, fecha) + (porCliente && r.motivoCancelacion ? ` · Motivo: ${r.motivoCancelacion}` : "");
+      await bandejaNegocio(empresaId, reservaId, r, "reservaCancelada", titulo, cuerpo);
+      await enviarNotificacionEquipoModulo(empresaId, "reservas", titulo, cuerpo,
         { tipo: "reserva_cancelada", reserva_id: reservaId });
+      if (porCliente) break; // el cliente ya lo sabe: lo ha hecho él
       await avisarCliente({ r, empresaId, reservaId, tipo: "reserva_cancelada",
         titulo,
         cuerpo: `Tu reserva en ${nombreNegocio} del ${fecha} ha sido cancelada` +

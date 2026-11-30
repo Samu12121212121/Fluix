@@ -52,7 +52,8 @@ export async function enviarNotifCliente(opts: {
     await admin.messaging().send({
       token,
       notification: { title: titulo, body: cuerpo },
-      data: { tipo, ...extra },
+      // «para: cliente» → la app Explorar sabe que este aviso es suyo
+      data: { tipo, para: "cliente", ...extra },
       android: {
         priority: "high",
         notification: { channelId: "fluixcrm_canal_principal", sound: "default" },

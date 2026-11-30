@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
+import '../../reservas_cliente/pantallas/mis_reservas_screen.dart';
 
 class PantallaNotificacionesCliente extends StatelessWidget {
   const PantallaNotificacionesCliente({super.key});
@@ -142,6 +143,12 @@ class _NotifItem extends StatelessWidget {
               .collection('notificaciones')
               .doc(docId)
               .update({'leida': true});
+        }
+        // Avisos de reservas → abrir «Mis reservas» con la reserva resaltada
+        if (tipo.startsWith('reserva') || tipo == 'recordatorio_reserva') {
+          Navigator.push(context, MaterialPageRoute(
+            builder: (_) => MisReservasScreen(reservaId: data['reserva_id'] as String?),
+          ));
         }
       },
       child: Container(
