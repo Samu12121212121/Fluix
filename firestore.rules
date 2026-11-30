@@ -26,12 +26,49 @@ service cloud.firestore {
     return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
   }
 
-  function perteneceAEmpresa(empresaId) {
+  // Miembro de la empresa, HAYA PAGADO O NO. Solo para lo que una empresa sin
+  // pago debe poder leer (su documento, su suscripción y sus pagos, para
+  // mostrar la pantalla de «suscripción vencida»).
+  function esMiembro(empresaId) {
     let data = getUserData();
     return esUsuarioReal()
       && existeUsuarioDoc()
       && (data.empresa_id == empresaId
           || data.get('empresa_ids', []).hasAny([empresaId]));
+  }
+
+  // ── BLOQUEO POR FALTA DE PAGO (fase 3) ─────────────────────────────────
+  // Interruptor: plataforma_config/bloqueo { activo: true }. Sin ese documento
+  // (o con activo != true) el bloqueo está APAGADO: así se pueden desplegar las
+  // reglas antes de revisar las cuentas y encender o apagar sin redesplegar.
+  function bloqueoPagoActivo() {
+    let ref = /databases/$(database)/documents/plataforma_config/bloqueo;
+    return exists(ref) && get(ref).data.get('activo', false) == true;
+  }
+
+  // Pagada: estado ACTIVA/PRUEBA y «pagado hasta» + 7 días de gracia (los
+  // mismos que la app y verificarSuscripciones). Sin suscripción o sin fecha
+  // (PENDIENTE) NO es válida. Las cuentas demo (es_demo) pasan siempre.
+  function suscripcionAlDia(empresaId) {
+    let d = get(suscRef(empresaId)).data;
+    return d.get('es_demo', false) == true
+      || (d.get('estado', '') in ['ACTIVA', 'PRUEBA']
+          && d.get('fecha_fin', null) is timestamp
+          && request.time < d.fecha_fin + duration.value(7, 'd'));
+  }
+
+  // Miembro de la empresa Y con la suscripción al día. Es lo que usan todas
+  // las colecciones de la empresa. La plataforma pasa siempre.
+  // Con el bloqueo apagado siempre es true. Úsala sola en las reglas que
+  // comprueban la pertenencia «a mano» (sin pasar por perteneceAEmpresa).
+  function pagoAlDia(empresaId) {
+    return !bloqueoPagoActivo()
+      || esPlataformaAdmin()
+      || (exists(suscRef(empresaId)) && suscripcionAlDia(empresaId));
+  }
+
+  function perteneceAEmpresa(empresaId) {
+    return esMiembro(empresaId) && pagoAlDia(empresaId);
   }
 
   function getRol() {
@@ -475,7 +512,7 @@ service cloud.firestore {
     // Solo get (lectura de un doc específico), no list (no pueden enumerar empresas).
     allow get: if true;
 
-    allow read: if perteneceAEmpresa(empresaId);
+    allow read: if esMiembro(empresaId);
     allow read: if esPlataformaAdmin();
     allow read: if isAuth()
       && !esAnonimo()
@@ -847,6 +884,7 @@ service cloud.firestore {
           && request.auth.token.firebase.sign_in_provider != 'anonymous'
           && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.empresa_id == empresaId
+          && pagoAlDia(empresaId)
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol in ['staff', 'admin', 'propietario'];
       allow delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
       // Herramienta de importación masiva (usuario anónimo — solo empresa Nazarí)
@@ -866,6 +904,7 @@ service cloud.firestore {
             && request.auth.token.firebase.sign_in_provider != 'anonymous'
             && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
             && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.empresa_id == empresaId
+            && pagoAlDia(empresaId)
             && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol in ['staff', 'admin', 'propietario'];
       }
     }
@@ -889,6 +928,7 @@ service cloud.firestore {
           && request.auth.token.firebase.sign_in_provider != 'anonymous'
           && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.empresa_id == empresaId
+          && pagoAlDia(empresaId)
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol in ['admin', 'propietario'];
     }
 
@@ -906,6 +946,7 @@ service cloud.firestore {
           && request.auth.token.firebase.sign_in_provider != 'anonymous'
           && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.empresa_id == empresaId
+          && pagoAlDia(empresaId)
           && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol in ['staff', 'admin', 'propietario'];
     }
 
@@ -994,7 +1035,7 @@ service cloud.firestore {
     // pueden cambiar estado, fecha_fin, módulos o precio. Antes el admin/
     // propietario de la empresa podía editarla y darse acceso sin pagar.
     match /suscripcion/{docId} {
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
+      allow read: if esMiembro(empresaId) || esPlataformaAdmin();
       allow create, update: if esPlataformaAdmin();
       // Excepción: la empresa demo (cuenta demo, solo debug).
       allow create, update: if esUsuarioReal()
@@ -1007,7 +1048,7 @@ service cloud.firestore {
     // registra pagos; el admin/propietario de la empresa puede consultarlos.
     match /pagos/{pagoId} {
       allow read: if esPlataformaAdmin()
-        || (perteneceAEmpresa(empresaId)
+        || (esMiembro(empresaId)
             && (getRol() == 'admin' || getRol() == 'propietario'));
       allow create, update, delete: if esPlataformaAdmin();
     }
@@ -1768,6 +1809,7 @@ match /pdf_templates/{templateId} {
       && existeUsuarioDoc()
       && (getRol() == 'admin' || getRol() == 'propietario')
       && resource.data.empresa_id == getUserData().empresa_id
+      && pagoAlDia(resource.data.empresa_id)
     );
 
   allow get: if esPlataformaAdmin()
@@ -1776,6 +1818,7 @@ match /pdf_templates/{templateId} {
       && existeUsuarioDoc()
       && (getRol() == 'admin' || getRol() == 'propietario')
       && resource.data.empresa_id == getUserData().empresa_id
+      && pagoAlDia(resource.data.empresa_id)
     );
 
   allow create: if esPlataformaAdmin()
@@ -1784,6 +1827,7 @@ match /pdf_templates/{templateId} {
       && existeUsuarioDoc()
       && (getRol() == 'admin' || getRol() == 'propietario')
       && request.resource.data.empresa_id == getUserData().empresa_id
+      && pagoAlDia(request.resource.data.empresa_id)
     );
 
   allow update: if esPlataformaAdmin()
@@ -1792,6 +1836,7 @@ match /pdf_templates/{templateId} {
       && existeUsuarioDoc()
       && (getRol() == 'admin' || getRol() == 'propietario')
       && resource.data.empresa_id == getUserData().empresa_id
+      && pagoAlDia(resource.data.empresa_id)
     );
 
   allow delete: if esPlataformaAdmin()
@@ -1800,6 +1845,7 @@ match /pdf_templates/{templateId} {
       && existeUsuarioDoc()
       && (getRol() == 'admin' || getRol() == 'propietario')
       && resource.data.empresa_id == getUserData().empresa_id
+      && pagoAlDia(resource.data.empresa_id)
     );
 }
   // ════════════════════════════════════════════════════════════════════
@@ -1887,6 +1933,17 @@ match /pdf_templates/{templateId} {
   match /pdf_template_system/{templateId} {
     allow read: if esPlataformaAdmin();
     allow write: if false;
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // CONFIGURACIÓN DE PLATAFORMA (interruptor del bloqueo por pago)
+  // ════════════════════════════════════════════════════════════════════
+  // Las reglas leen plataforma_config/bloqueo con get(); aquí solo se decide
+  // quién puede verlo y cambiarlo.
+  match /plataforma_config/{docId} {
+    // La app lee el interruptor para decidir igual que las reglas.
+    allow get: if esUsuarioReal() && docId == 'bloqueo';
+    allow read, write: if esPlataformaAdmin();
   }
 
   // ════════════════════════════════════════════════════════════════════

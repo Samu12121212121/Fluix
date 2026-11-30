@@ -291,3 +291,61 @@ class SuscripcionService {
   }
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BLOQUEO POR FALTA DE PAGO (fase 3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Interruptor del bloqueo: `plataforma_config/bloqueo { activo: true }`.
+/// Es el mismo que leen las reglas de Firestore, así app y servidor deciden igual.
+/// Si no existe o falla la lectura, el bloqueo se considera apagado.
+Future<bool> bloqueoPagoActivo() async {
+  try {
+    final doc = await FirebaseFirestore.instance
+        .collection('plataforma_config')
+        .doc('bloqueo')
+        .get();
+    return doc.data()?['activo'] == true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Devuelve `null` si la empresa puede entrar, o el estado a mostrar en la
+/// pantalla de suscripción (`PENDIENTE`, `SUSPENDIDA` o `VENCIDA`).
+///
+/// * Bloqueo apagado: comportamiento de siempre. Sin suscripción entra; solo se
+///   bloquea `VENCIDA`/`SUSPENDIDA` o `ACTIVA` con más de 7 días de retraso.
+/// * Bloqueo encendido: entra solo con estado `ACTIVA`/`PRUEBA` y «pagado hasta»
+///   (`fecha_fin`) + 7 días de gracia. Sin suscripción o sin fecha = `PENDIENTE`.
+///   Las cuentas `es_demo` y la plataforma entran siempre.
+String? estadoBloqueoPago(
+  Map<String, dynamic>? suscripcion, {
+  required bool bloqueoActivo,
+  bool esPlataforma = false,
+  DateTime? ahora,
+}) {
+  if (esPlataforma) return null;
+  final ahoraDt = ahora ?? DateTime.now();
+  final fechaFin = suscripcion?['fecha_fin'] is Timestamp
+      ? (suscripcion!['fecha_fin'] as Timestamp).toDate()
+      : null;
+  final pasadoGracia =
+      fechaFin != null && ahoraDt.difference(fechaFin).inDays > 7;
+
+  if (!bloqueoActivo) {
+    if (suscripcion == null) return null;
+    final estado = suscripcion['estado'] as String? ?? 'ACTIVA';
+    if (estado == 'VENCIDA' || estado == 'SUSPENDIDA') return estado;
+    if (estado == 'ACTIVA' && pasadoGracia) return 'VENCIDA';
+    return null;
+  }
+
+  if (suscripcion == null) return 'PENDIENTE';
+  if (suscripcion['es_demo'] == true) return null;
+  final estado = suscripcion['estado'] as String? ?? '';
+  if (estado == 'SUSPENDIDA' || estado == 'VENCIDA') return estado;
+  if (estado != 'ACTIVA' && estado != 'PRUEBA') return 'PENDIENTE';
+  if (fechaFin == null) return 'PENDIENTE';
+  return pasadoGracia ? 'VENCIDA' : null;
+}

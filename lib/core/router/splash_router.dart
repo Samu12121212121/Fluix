@@ -8,6 +8,7 @@ import 'package:planeag_flutter/features/explorar_negocios/pantallas/pantalla_ex
 import 'package:planeag_flutter/features/onboarding/pantallas/pantalla_onboarding.dart';
 import 'package:planeag_flutter/features/suscripcion/pantallas/pantalla_suscripcion_vencida.dart';
 import 'package:planeag_flutter/features/multisede/servicios/multisede_service.dart';
+import 'package:planeag_flutter/services/suscripcion_service.dart';
 import 'package:planeag_flutter/features/multisede/pantallas/selector_sede_screen.dart';
 
 final _log = Logger();
@@ -86,21 +87,23 @@ class _SplashRouterState extends State<SplashRouter> {
         return PantallaOnboarding(empresaId: empresaIdEfectivo);
       }
 
-      // 3. Verificar suscripción
-      if (suscData != null && suscDoc.exists) {
-        final estado = suscData['estado'] as String? ?? 'ACTIVA';
-        if (estado == 'VENCIDA' || estado == 'SUSPENDIDA') {
-          DateTime? fechaFin;
-          final raw = suscData['fecha_fin'];
-          if (raw is Timestamp) fechaFin = raw.toDate();
+      // 3. Verificar suscripción (el mismo criterio que main.dart y las reglas)
+      final estadoBloqueo = estadoBloqueoPago(
+        suscDoc.exists ? suscData : null,
+        bloqueoActivo: await bloqueoPagoActivo(),
+        esPlataforma: userData['es_plataforma_admin'] == true,
+      );
+      if (estadoBloqueo != null) {
+        DateTime? fechaFin;
+        final raw = suscData?['fecha_fin'];
+        if (raw is Timestamp) fechaFin = raw.toDate();
 
-          return PantallaSuscripcionVencida(
-            empresaId: empresaIdEfectivo,
-            estado: estado,
-            fechaFin: fechaFin,
-            esPropietario: (userData['rol'] as String?) == 'propietario',
-          );
-        }
+        return PantallaSuscripcionVencida(
+          empresaId: empresaIdEfectivo,
+          estado: estadoBloqueo,
+          fechaFin: fechaFin,
+          esPropietario: (userData['rol'] as String?) == 'propietario',
+        );
       }
 
       return const PantallaDashboard();
