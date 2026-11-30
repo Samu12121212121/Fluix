@@ -2,9 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../dashboard/pantallas/pantalla_dashboard.dart';
 
-/// Onboarding obligatorio de 4 pasos para nuevas empresas.
-/// Se muestra una sola vez. Al completarlo, guarda onboarding_completado: true
-/// en el documento de la empresa.
+/// Onboarding de 4 pasos que ve el CLIENTE cuando se le entrega la cuenta.
+///
+/// La plataforma crea la cuenta con `onboarding_completado: true` (no se
+/// muestra) y lo activa desde Gestión de cuentas poniéndolo a `false` justo
+/// antes de entregarla. Al completarlo vuelve a `true`.
+///
+/// Reglas para no pisar lo que la plataforma deja preparado:
+///  - Los pasos se rellenan con los datos actuales de la empresa.
+///  - Solo se guardan los campos que el cliente deja con valor.
+///  - NUNCA escribe la suscripción ni la configuración de módulos
+///    (los decide la plataforma según el presupuesto).
 class PantallaOnboarding extends StatefulWidget {
   final String empresaId;
   const PantallaOnboarding({super.key, required this.empresaId});
@@ -23,6 +31,29 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
   final _datosServicio = <String, dynamic>{};
   final _datosHorario = <String, dynamic>{};
   bool _webActiva = false;
+
+  // Datos que la plataforma ya dejó preparados en la empresa
+  Map<String, dynamic> _empresaActual = const {};
+  bool _cargandoEmpresa = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarEmpresa();
+  }
+
+  Future<void> _cargarEmpresa() async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('empresas')
+          .doc(widget.empresaId)
+          .get();
+      _empresaActual = snap.data() ?? const {};
+    } catch (_) {
+      _empresaActual = const {};
+    }
+    if (mounted) setState(() => _cargandoEmpresa = false);
+  }
 
   @override
   void dispose() {
@@ -74,18 +105,24 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
     final empresaRef = db.collection('empresas').doc(widget.empresaId);
 
     try {
-      // 1. Guardar perfil de empresa
-      final tipoNegocio = _datosPerfil['tipo_negocio'] ?? '';
-      final sector = _inferirSector(tipoNegocio);
+      // 1. Guardar perfil de empresa — solo los campos con valor, para no
+      //    borrar lo que la plataforma dejó preparado.
+      final perfil = <String, dynamic>{};
+      for (final campo in const ['nombre', 'telefono', 'direccion', 'descripcion']) {
+        final valor = (_datosPerfil[campo] ?? '').trim();
+        if (valor.isNotEmpty) perfil[campo] = valor;
+      }
+      final tipoNegocio = (_datosPerfil['tipo_negocio'] ?? '').trim();
+      if (tipoNegocio.isNotEmpty) {
+        perfil['tipo_negocio'] = tipoNegocio;
+        perfil['sector'] = _inferirSector(tipoNegocio);
+      }
       await empresaRef.set({
-        'nombre': _datosPerfil['nombre'] ?? '',
-        'telefono': _datosPerfil['telefono'] ?? '',
-        'direccion': _datosPerfil['direccion'] ?? '',
-        'descripcion': _datosPerfil['descripcion'] ?? '',
-        'tipo_negocio': tipoNegocio,
-        'sector': sector,
+        ...perfil,
+        // Preferencia informativa: NO activa ni desactiva el módulo web.
+        'web_interes': _webActiva,
         'onboarding_completado': true,
-        'fecha_creacion': FieldValue.serverTimestamp(),
+        'onboarding_completado_en': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
       // 2. Crear primer servicio si se rellenó
@@ -107,30 +144,8 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
         await empresaRef.set({'horarios': _datosHorario}, SetOptions(merge: true));
       }
 
-      // 4. Configuración inicial de módulos (web activa si eligió)
-      await empresaRef.collection('configuracion').doc('modulos').set({
-        'reservas': true,
-        'citas': false,
-        'clientes': true,
-        'empleados': true,
-        'servicios': true,
-        'estadisticas': true,
-        'valoraciones': true,
-        'web': _webActiva,
-        'pedidos': false,
-        'facturacion': false,
-        'whatsapp': false,
-        'tareas': false,
-      }, SetOptions(merge: true));
-
-      // 5. Suscripción de prueba (30 días)
-      await empresaRef.collection('suscripcion').doc('actual').set({
-        'estado': 'ACTIVA',
-        'fecha_inicio': FieldValue.serverTimestamp(),
-        'fecha_fin': Timestamp.fromDate(DateTime.now().add(const Duration(days: 30))),
-        'plan': 'prueba',
-        'aviso_enviado': false,
-      });
+      // Módulos y suscripción NO se tocan aquí: los gestiona la plataforma
+      // desde Gestión de cuentas (y las reglas de Firestore lo impiden).
 
       if (mounted) {
         Navigator.of(context).pushAndRemoveUntil(
@@ -151,6 +166,13 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
 
   @override
   Widget build(BuildContext context) {
+    if (_cargandoEmpresa) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF5F7FA),
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final horariosActuales = _empresaActual['horarios'];
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
       body: SafeArea(
@@ -165,9 +187,15 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
                 controller: _pageController,
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  _PasoPerfil(onSiguiente: _siguiente),
+                  _PasoPerfil(onSiguiente: _siguiente, inicial: _empresaActual),
                   _PasoServicio(onSiguiente: _siguiente, onAnterior: _anterior),
-                  _PasoHorarios(onSiguiente: _siguiente, onAnterior: _anterior),
+                  _PasoHorarios(
+                    onSiguiente: _siguiente,
+                    onAnterior: _anterior,
+                    inicial: horariosActuales is Map
+                        ? Map<String, dynamic>.from(horariosActuales)
+                        : const {},
+                  ),
                   _PasoWeb(
                     onSiguiente: _siguiente,
                     onAnterior: _anterior,
@@ -271,7 +299,10 @@ class _PantallaOnboardingState extends State<PantallaOnboarding> {
 
 class _PasoPerfil extends StatefulWidget {
   final Function(Map<String, dynamic>) onSiguiente;
-  const _PasoPerfil({required this.onSiguiente});
+
+  /// Documento actual de la empresa, para rellenar el formulario.
+  final Map<String, dynamic> inicial;
+  const _PasoPerfil({required this.onSiguiente, this.inicial = const {}});
 
   @override
   State<_PasoPerfil> createState() => _PasoPerfilState();
@@ -296,6 +327,22 @@ class _PasoPerfilState extends State<_PasoPerfil> {
     'Construcción / Obra',
     'Otro',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    String texto(String campo) {
+      final v = widget.inicial[campo];
+      return v is String ? v : '';
+    }
+    _nombreCtrl.text = texto('nombre');
+    _telefonoCtrl.text = texto('telefono');
+    _direccionCtrl.text = texto('direccion');
+    _descripcionCtrl.text = texto('descripcion');
+    // Solo se preselecciona si coincide con una opción del desplegable.
+    final tipo = texto('tipo_negocio');
+    if (_tiposNegocio.contains(tipo)) _tipoNegocio = tipo;
+  }
 
   @override
   void dispose() {
@@ -457,7 +504,14 @@ class _PasoServicioState extends State<_PasoServicio> {
 class _PasoHorarios extends StatefulWidget {
   final Function(Map<String, dynamic>) onSiguiente;
   final VoidCallback onAnterior;
-  const _PasoHorarios({required this.onSiguiente, required this.onAnterior});
+
+  /// Horarios actuales de la empresa (`empresas/{id}.horarios`), si existen.
+  final Map<String, dynamic> inicial;
+  const _PasoHorarios({
+    required this.onSiguiente,
+    required this.onAnterior,
+    this.inicial = const {},
+  });
 
   @override
   State<_PasoHorarios> createState() => _PasoHorariosState();
@@ -476,6 +530,17 @@ class _PasoHorariosState extends State<_PasoHorarios> {
     super.initState();
     // Por defecto: lunes a viernes activos
     _diasActivos = [true, true, true, true, true, false, false];
+
+    // Si la plataforma ya dejó horarios, se muestran esos.
+    final inicial = widget.inicial;
+    final apertura = inicial['apertura'];
+    final cierre = inicial['cierre'];
+    if (apertura is String && apertura.isNotEmpty) _apertura.text = apertura;
+    if (cierre is String && cierre.isNotEmpty) _cierre.text = cierre;
+    for (int i = 0; i < _diasClave.length; i++) {
+      final dia = inicial[_diasClave[i]];
+      if (dia is bool) _diasActivos[i] = dia;
+    }
   }
 
   @override
