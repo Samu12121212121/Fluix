@@ -6387,52 +6387,7 @@ class _ColTicketState extends State<_ColTicket> {
                 ),
               ),
               Expanded(
-                child: LayoutBuilder(builder: (context, c) {
-                  if (c.maxWidth >= 300) {
-                    return GridView.builder(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
-                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 220,
-                        mainAxisExtent: 62,
-                        crossAxisSpacing: 6,
-                        mainAxisSpacing: 6,
-                      ),
-                      itemCount: servicios.length,
-                      itemBuilder: (context, idx) {
-                        final s = servicios[idx];
-                        return Material(
-                          color: tema.superficie,
-                          borderRadius: BorderRadius.circular(10),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () => widget.onServicioAdded(Map<String, dynamic>.from(s)),
-                            child: Container(
-                              padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: tema.divisor),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(s['nombre'] as String, maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 12, height: 1.15,
-                                          fontWeight: FontWeight.w600, color: tema.textoPrimario)),
-                                  const SizedBox(height: 2),
-                                  Text(fmt.format(s['precio']),
-                                      style: TextStyle(fontSize: 11.5,
-                                          fontWeight: FontWeight.w700, color: tema.primario)),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  }
-                  return ListView.separated(
+                child: ListView.separated(
                   itemCount: servicios.length,
                   separatorBuilder: (_, __) => Divider(
                     height: 1,
@@ -6470,8 +6425,7 @@ class _ColTicketState extends State<_ColTicket> {
                       ),
                     );
                   },
-                );
-                }),
+                ),
               ),
             ]);
           },
@@ -6791,43 +6745,7 @@ class _ColTicketState extends State<_ColTicket> {
       ),
     ];
 
-    // Ancho suficiente: catálogo y ticket en dos columnas. Si no, una sola
-    // columna como antes (catálogo arriba, ticket y cobro abajo).
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth < 560) {
-        return Column(children: [...catalogo, ...ticket, ...cobro]);
-      }
-      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(flex: 11, child: Column(children: catalogo)),
-        VerticalDivider(width: 1, color: tema.divisor),
-        Expanded(
-          flex: 9,
-          child: Column(children: [
-            Expanded(
-              child: widget.lineas.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.receipt_long_outlined, size: 40, color: tema.divisor),
-                          const SizedBox(height: 10),
-                          Text('Ticket vacío',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                                  color: tema.textoSecundario)),
-                          const SizedBox(height: 4),
-                          Text('Toca un servicio o una cita para añadirla',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 11, color: tema.textoSecundario)),
-                        ]),
-                      ),
-                    )
-                  : SingleChildScrollView(child: Column(children: ticket)),
-            ),
-            ...cobro,
-          ]),
-        ),
-      ]);
-    });
+    return Column(children: [...catalogo, ...ticket, ...cobro]);
   }
 
   /// Abre un bottom sheet con el historial de actividad del cliente.
