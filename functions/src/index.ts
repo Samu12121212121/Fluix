@@ -3380,14 +3380,16 @@ export const onVacacionEstadoCambiado = onDocumentUpdated(
     const empleadoDoc = await db.collection("usuarios").doc(empleadoId).get();
     const tokenFCM = empleadoDoc.data()?.token_dispositivo as string | undefined;
 
-    // Guardar en bandeja de notificaciones in-app
+    // T14: bandeja personal del empleado (antes la bandeja común de la empresa,
+    // visible para todos los compañeros).
     await db
+      .collection("usuarios")
+      .doc(empleadoId)
       .collection("notificaciones")
-      .doc(empresaId)
-      .collection("items")
       .add({
         titulo,
         cuerpo,
+        empresa_id: empresaId,
         tipo: "vacacion_estado",
         timestamp: admin.firestore.FieldValue.serverTimestamp(),
         leida: false,
@@ -3583,7 +3585,8 @@ export const scheduledExpiracionCarryover = onSchedule(
           const token = tokenDoc.data()?.token_dispositivo;
 
           // In-app notification
-          await db.collection("notificaciones").doc(empresaId).collection("items").add({
+          await db.collection("usuarios").doc(empleadoId).collection("notificaciones").add({
+            empresa_id: empresaId, // T14: bandeja personal
             titulo: "⏰ Días traspasados por expirar",
             cuerpo: `Tienes ${restantes.toFixed(1)} días de vacaciones traspasados que expiran el ${diaExp}/${mesExp}/${anio}`,
             tipo: "vacacion_carryover_expira",
@@ -3620,7 +3623,8 @@ export const scheduledExpiracionCarryover = onSchedule(
           });
 
           // Notificar al empleado
-          await db.collection("notificaciones").doc(empresaId).collection("items").add({
+          await db.collection("usuarios").doc(empleadoId).collection("notificaciones").add({
+            empresa_id: empresaId, // T14: bandeja personal
             titulo: "📅 Días traspasados expirados",
             cuerpo: `Se han eliminado ${restantes.toFixed(1)} días de vacaciones traspasados no disfrutados`,
             tipo: "vacacion_carryover_expirado",

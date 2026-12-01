@@ -101,7 +101,7 @@
   (escritura solo CF); `usuarios.monedas` deja de usarse.
 - [x] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
   `visitas_*` con `hasOnly` de los campos de tracking. `vehiculos_cad`: `hasAny` → `hasOnly`.
-- [~] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
+- [x] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
   `notificaciones/{empresaId}/items` (visible por todos): usar
   `usuarios/{uid}/notificaciones`. Leer `notas` además de `motivo_rechazo` en
   `onVacacionEstadoCambiado`.
@@ -241,3 +241,4 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   obtenerFichajeHoy y fichajeHoyStream); jornada sin salida > 16 h no suma horas; CSV con comillas y anti-fórmulas.
   PENDIENTE: varias jornadas por día (los informes agrupan por fecha); horas extra según jornada_diaria;
   portal_empleado_screen lee fichajes sin distinguir originales/correcciones.
+- 2026-12-01 · T14 · (este commit) · avisos de vacaciones y de arrastre a usuarios/{uid}/notificaciones.
