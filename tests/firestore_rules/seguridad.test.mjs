@@ -9,8 +9,10 @@ const env = await initializeTestEnvironment({
   firestore: { rules: readFileSync('../../firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
 });
 
-const as = (uid) => env.authenticatedContext(uid, { email: `${uid}@x.com`, email_verified: true }).firestore();
-const anonimo = () => env.authenticatedContext('anon1', { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+// Un contexto por uid (crear dos para el mismo uid falla en el SDK).
+const _ctx = {};
+const as = (uid) => (_ctx[uid] ??= env.authenticatedContext(uid, { email: `${uid}@x.com`, email_verified: true }).firestore());
+const anonimo = () => (_ctx.__anon ??= env.authenticatedContext('anon1', { firebase: { sign_in_provider: 'anonymous' } }).firestore());
 const sinSesion = () => env.unauthenticatedContext().firestore();
 
 async function sembrar() {
@@ -31,6 +33,8 @@ async function sembrar() {
     await setDoc(doc(d, 'empresas/A/integraciones/stripe'), { secret_key: 'sk_real' });
     await setDoc(doc(d, 'empresas/A/configuracion/certificado_verifactu'), { p12Base64: 'x', password: 'p' });
     await setDoc(doc(d, 'empresas/A/configuracion/vacaciones'), { minimo_cobertura_porcentaje: 50 });
+    await setDoc(doc(d, 'empresas/A/estadisticas/resumen'), { ingresos_mes: 1000, visitas_total: 5 });
+    await setDoc(doc(d, 'empresas/A/vehiculos_cad/v1'), { lat: 1, lng: 1, matricula: '1234ABC' });
   });
 }
 
@@ -99,8 +103,7 @@ await t('T09 empleado SÍ inicia pausa ahora',
 await t('T09 empleado NO mete una pausa de hace 3 h',
   assertFails(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { pausas: [{ inicio: hace(180), fin: null }, { inicio: Timestamp.now(), fin: null }] })));
 {
-  let f;
-  await env.withSecurityRulesDisabled(async (c) => { f = (await getDoc(doc(c.firestore(), 'empresas/A/fichajes/f1'))).data(); });
+  const f = (await getDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'))).data();
   await t('T09 empleado SÍ cierra la pausa ahora',
     assertSucceeds(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { pausas: [{ inicio: f.pausas[0].inicio, fin: Timestamp.now() }] })));
 }
@@ -127,6 +130,21 @@ await t('T11 empleado NO crea solicitud ya aprobada',
   assertFails(setDoc(doc(as('stfA'), 'vacaciones/A/solicitudes/s2'), sol('aprobado'))));
 await t('T11 empleado SÍ retira su solicitud pendiente',
   assertSucceeds(deleteDoc(doc(as('stfA'), 'vacaciones/A/solicitudes/s1'))));
+
+// ── T13 · estadísticas y CAD ────────────────────────────────────────────────
+// (datos sembrados en sembrar(): solo se puede usar withSecurityRulesDisabled una vez por contexto)
+await t('T13 script web (anónimo) SÍ suma visitas en resumen',
+  assertSucceeds(updateDoc(doc(anonimo(), 'empresas/A/estadisticas/resumen'), { visitas_total: 6, ultima_visita: 'x' })));
+await t('T13 anónimo NO cambia ingresos del panel',
+  assertFails(updateDoc(doc(anonimo(), 'empresas/A/estadisticas/resumen'), { ingresos_mes: 0 })));
+await t('T13 anónimo SÍ escribe trafico_web',
+  assertSucceeds(setDoc(doc(anonimo(), 'empresas/A/estadisticas/trafico_web'), { visitas: 1 }, { merge: true })));
+await t('T13 anónimo NO crea otros documentos de estadísticas',
+  assertFails(setDoc(doc(anonimo(), 'empresas/A/estadisticas/kpis'), { x: 1 })));
+await t('T13 staff SÍ mueve el vehículo',
+  assertSucceeds(updateDoc(doc(as('stfA'), 'empresas/A/vehiculos_cad/v1'), { lat: 2, lng: 3 })));
+await t('T13 staff NO cambia la matrícula aprovechando lat',
+  assertFails(updateDoc(doc(as('stfA'), 'empresas/A/vehiculos_cad/v1'), { lat: 2, matricula: 'X' })));
 
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();

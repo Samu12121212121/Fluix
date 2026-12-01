@@ -99,7 +99,7 @@
 - [ ] **T12 · Fidelización y monedas.** Mover check-in y canje a CF (callable) que validen
   QR, tiempos y saldo; el cliente solo lee `tarjetas_sellos`. Saldo único en `monedero/main`
   (escritura solo CF); `usuarios.monedas` deja de usarse.
-- [ ] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
+- [x] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
   `visitas_*` con `hasOnly` de los campos de tracking. `vehiculos_cad`: `hasAny` → `hasOnly`.
 - [~] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
   `notificaciones/{empresaId}/items` (visible por todos): usar
@@ -202,3 +202,7 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   ConvenioFirestoreService._db pasa a getter para poder instanciar NominasService en tests. Sin ejecutar (no hay Flutter).
 - 2026-12-01 · T28/T29 · (este commit) · tope judicial aplicado; SEPA escapa concepto, trunca antes de escapar, CtrlSum en céntimos.
   Nota: test/embargo_calculator_test.dart ya esperaba el tope (los tests no se ejecutan en CI).
+- 2026-12-01 · T13 · (este commit) · quitadas reglas `allow write: if true` sobre estadisticas (sin sesión se
+  escribía/borraba cualquier estadística); 'resumen' anónimo solo campos de visitas (camposWebResumen);
+  vehiculos_cad hasOnly. Pendiente: la regla «VISITAS DIARIAS» deja LEER cualquier estadística a cualquier
+  sesión (anónima incluida); los scripts web leen resumen/trafico_web, así que restringirla exige revisar scripts.

@@ -80,6 +80,15 @@ service cloud.firestore {
           || pausasValidas(resource.data.get('pausas', []), request.resource.data.pausas));
   }
 
+  // Campos de estadisticas/resumen que escriben los scripts de las webs (T13).
+  function camposWebResumen() {
+    return ['visitas', 'visitas_total', 'visitas_totales', 'visitas_hoy', 'visitas_semana',
+            'visitas_mes', 'visitas_diarias', 'visitas_web_mes', 'visitas_web_mes_anterior',
+            'ultima_visita', 'ultima_actualizacion', 'fecha', 'fecha_actualizacion',
+            'paginas_vistas', 'paginasVistas', 'paginas', 'referrers', 'referrer_actual',
+            'origen', 'pais', 'rebote', 'rebotes', 'sesion', 'web', 'registrada'];
+  }
+
   // Documentos de empresas/{id}/configuracion con secretos (T05).
   function configuracionSensible() {
     return ['certificado_verifactu', 'whatsapp_bot', 'gmb_config', 'verifactu'];
@@ -1035,19 +1044,10 @@ service cloud.firestore {
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 
-    // Analytics web — escritura pública (el script JS del cliente escribe visitas)
-    match /estadisticas/trafico_web {
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow write: if true; // el script anónimo escribe visitas
-    }
-    match /estadisticas/{visitaDoc} {
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow write: if true; // visitas_YYYY-MM-DD escritas por el script anónimo
-    }
-    match /estadisticas/trafico_web/historico_diario/{fecha} {
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow write: if true;
-    }
+    // T13: aquí había `allow write: if true` sobre estadisticas/{doc},
+    // trafico_web y su histórico (escritura y borrado sin sesión de cualquier
+    // estadística). Las reglas de tráfico web están más abajo
+    // («WEB_RESUMEN», «VISITAS DIARIAS», «TRÁFICO WEB», «HISTÓRICO DIARIO»).
 
     match /contacto_web/{mensajeId} {
       allow create: if request.resource.data.keys().hasAll(['nombre', 'email', 'mensaje'])
@@ -1309,7 +1309,12 @@ service cloud.firestore {
 
     match /estadisticas/resumen {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow create, update: if isAuth() && request.resource.data.size() <= 10;
+      // T13: los scripts web solo tocan campos de visitas (antes size() <= 10,
+      // que permitía sobrescribir los KPI del panel en documentos pequeños).
+      allow create, update: if isAuth()
+        && (resource == null
+            ? request.resource.data.keys().hasOnly(camposWebResumen())
+            : request.resource.data.diff(resource.data).affectedKeys().hasOnly(camposWebResumen()));
       allow delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 
@@ -1339,14 +1344,17 @@ service cloud.firestore {
 
     // ── ESTADÍSTICAS WEB (tracking.js desde la web pública) ──────────────
     // El script usa auth anónima (isAuth()), nunca escribe sin token.
+    // T13: los miembros escriben libremente. Los documentos que escriben los
+    // scripts web (resumen, trafico_web, web_resumen, visitas_*, histórico)
+    // tienen reglas propias más abajo.
     match /estadisticas/{docId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow create, update: if isAuth() && request.resource.data.size() <= 20;
+      allow create, update: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
     match /estadisticas/{docId}/historico_diario/{diaId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
-      allow create, update: if isAuth() && request.resource.data.size() <= 10;
+      allow create, update: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 
@@ -1607,9 +1615,10 @@ service cloud.firestore {
     match /vehiculos_cad/{vehiculoId} {
       allow read:   if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow write:  if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // T13: hasOnly (con hasAny se podía cambiar cualquier campo tocando 'lat').
       allow update: if perteneceAEmpresa(empresaId)
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['lat', 'lng', 'rumbo', 'velocidad', 'estado',
+            .hasOnly(['lat', 'lng', 'rumbo', 'velocidad', 'estado',
                      'alerta_asignada_id', 'ultima_actualizacion']);
     }
 
