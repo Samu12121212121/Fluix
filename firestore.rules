@@ -92,6 +92,17 @@ service cloud.firestore {
             'origen', 'pais', 'rebote', 'rebotes', 'sesion', 'web', 'registrada'];
   }
 
+  // ── Facturas (T16) ──────────────────────────────────────────────────────
+  function facturaRegistrada() {
+    return resource.data.get('verifactu', {}).get('hash_registro', '') != '';
+  }
+  function camposFiscalesFactura() {
+    return ['numero_factura', 'serie', 'tipo', 'lineas', 'subtotal', 'total_iva', 'total',
+            'descuento_global', 'importe_descuento_global', 'porcentaje_irpf', 'retencion_irpf',
+            'total_recargo_equivalencia', 'fecha_emision', 'fecha_operacion', 'datos_fiscales',
+            'cliente_nombre', 'snapshot_emisor', 'empresa_id'];
+  }
+
   // Documentos de empresas/{id}/configuracion con secretos (T05).
   function configuracionSensible() {
     return ['certificado_verifactu', 'whatsapp_bot', 'gmb_config', 'verifactu'];
@@ -777,8 +788,18 @@ service cloud.firestore {
 
     match /facturas/{facturaId} {
       allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow write: if (esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
+      allow create: if (esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
         || esPlataformaAdmin();
+      // T16: una factura ya registrada en VeriFactu (tiene huella) no se borra ni
+      // cambia sus datos fiscales: se corrige con una rectificativa. Cobros,
+      // estados, PDF, envíos y datos de VeriFactu sí se pueden actualizar.
+      allow update: if ((esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
+          || esPlataformaAdmin())
+        && (!facturaRegistrada()
+            || !request.resource.data.diff(resource.data).affectedKeys().hasAny(camposFiscalesFactura()));
+      allow delete: if ((esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
+          || esPlataformaAdmin())
+        && !facturaRegistrada();
     }
 
     match /facturas_recibidas/{facturaId} {

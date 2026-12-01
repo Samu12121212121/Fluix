@@ -107,7 +107,7 @@
   `onVacacionEstadoCambiado`.
 - [ ] **T15 · Tareas.** Regla de creación anónima de leads (empresa fija): limitar campos y
   tamaño con `hasOnly`. Staff: solo editar/borrar tareas asignadas a él.
-- [ ] **T16 · Facturas inmutables.** `facturas`: `delete` denegado; `update` solo de campos de
+- [~] **T16 · Facturas inmutables.** `facturas`: `delete` denegado; `update` solo de campos de
   estado/cobro (`estado`, `fecha_pago`, `metodo_pago`, `verifactu.*`, `pdf_url`…).
   `cierres_caja`: create solo por CF `cerrarCaja`. Pedidos pagados: staff no puede cambiar
   `total`, `lineas`, `estado_pago`.
@@ -219,3 +219,8 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   3) reglas. Si se despliegan antes las reglas, la app de clientes verá solo «Cualquier profesional».
 - 2026-12-01 · T08 · (este commit) · CF aplicarBajaEmpleado (Auth disabled + revokeRefreshTokens + PIN inactivo,
   y al revés si se revierte); perteneceAEmpresa exige activo != false y acceso_bloqueado != true; baja en un batch.
+- 2026-12-01 · T16 (parcial) · (este commit) · facturas con verifactu.hash_registro: sin delete y sin cambios en
+  campos fiscales (camposFiscalesFactura); editarFactura avisa. PENDIENTE (decisión del usuario):
+  · `cierres_caja`: la CF `cerrarCaja` (Z correlativo) NO la llama nadie; los TPV escriben el cierre desde la app
+    (cierre_caja_service, tpv_peluqueria_screen, tpv_tienda_screen). Pasar los TPV a la CF antes de cerrar la regla.
+  · Pedidos pagados editables por staff; «deshacer factura» en tab_pedidos_web_nazari borra facturas sin registro.

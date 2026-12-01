@@ -28,6 +28,9 @@ async function sembrar() {
       datos_nomina: { salario_bruto_anual: 20000 },
     });
     await setDoc(doc(d, 'usuarios/stfB'), { empresa_id: 'B', rol: 'staff', activo: true });
+    await setDoc(doc(d, 'usuarios/plat'), { empresa_id: '', rol: 'propietario', es_plataforma_admin: true });
+    await setDoc(doc(d, 'empresas/A/facturas/fReg'), { numero_factura: 'F-2026-0001', total: 121, estado: 'pendiente', verifactu: { hash_registro: 'ABC' } });
+    await setDoc(doc(d, 'empresas/A/facturas/fPro'), { numero_factura: 'P-2026-0001', total: 50, estado: 'borrador' });
     await setDoc(doc(d, 'usuarios/stfBaja'), { empresa_id: 'A', rol: 'staff', activo: false, acceso_bloqueado: true });
     await setDoc(doc(d, 'usuarios/admMulti'), { empresa_id: 'A', empresa_ids: ['C'], rol: 'admin', activo: true });
     await setDoc(doc(d, 'usuarios/cli1'), { empresa_id: '', rol: 'clienteFinal', activo: true, monedas: 100 });
@@ -168,6 +171,16 @@ await t('T08 empleado de baja NO ficha',
   assertFails(setDoc(doc(as('stfBaja'), 'empresas/A/fichajes/fb'), { ...jornada(), empleado_id: 'stfBaja' })));
 await t('T08 empleado activo SÍ lee datos de la empresa',
   assertSucceeds(getDoc(doc(as('stfA'), 'empresas/A/configuracion/tpv'))));
+
+// ── T16 · facturas registradas en VeriFactu ────────────────────────────────
+await t('T16 NO se cambia el total de una factura registrada',
+  assertFails(updateDoc(doc(as('plat'), 'empresas/A/facturas/fReg'), { total: 10 })));
+await t('T16 SÍ se marca como pagada una factura registrada',
+  assertSucceeds(updateDoc(doc(as('plat'), 'empresas/A/facturas/fReg'), { estado: 'pagada' })));
+await t('T16 NO se borra una factura registrada',
+  assertFails(deleteDoc(doc(as('plat'), 'empresas/A/facturas/fReg'))));
+await t('T16 SÍ se edita una proforma sin registrar',
+  assertSucceeds(updateDoc(doc(as('plat'), 'empresas/A/facturas/fPro'), { total: 60 })));
 
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();

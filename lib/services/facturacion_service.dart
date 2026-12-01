@@ -311,6 +311,12 @@ class FacturacionService {
     if (factura.estado != EstadoFactura.pendiente) {
       throw Exception('Solo se pueden editar facturas pendientes');
     }
+    // T16: una factura con registro VeriFactu no se modifica (las reglas lo
+    // impiden); se corrige con una factura rectificativa.
+    if (((factura.verifactu?['hash_registro'] as String?) ?? '').isNotEmpty) {
+      throw Exception('Esta factura ya está registrada en VeriFactu. '
+          'Para corregirla emite una factura rectificativa.');
+    }
 
     final nuevasLineas = lineas ?? factura.lineas;
     final nuevoDescGlobal = descuentoGlobal ?? factura.descuentoGlobal;
