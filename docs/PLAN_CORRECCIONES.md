@@ -159,11 +159,11 @@
 
 ## FASE 3 — Fiscal y VeriFactu (requiere contrastar con documentación AEAT)
 
-- [ ] **T40 · Huella VeriFactu.** Verificar con la especificación oficial (formato
+- [!] **T40 · Huella VeriFactu.** Verificar con la especificación oficial (formato
   `Campo=valor&…`, mayúsculas) y unificar en **una** implementación; borrar las otras dos.
-- [ ] **T41 · Cadena transaccional.** Obtener huella anterior y guardar el registro en una
+- [!] **T41 · Cadena transaccional.** Obtener huella anterior y guardar el registro en una
   transacción sobre un doc `configuracion/verifactu_cadena`; incluir anulaciones.
-- [ ] **T42 · Envío AEAT.** Revisar endpoint/operación (`RegFactuSistemaFacturacion`), no
+- [!] **T42 · Envío AEAT.** Revisar endpoint/operación (`RegFactuSistemaFacturacion`), no
   anidar `<?xml?>` dentro del SOAP; crear `anularFacturaVerifactu` y
   `verificarIntegridadCadena` o quitar sus llamadas.
 - [~] **T43 · 303.** Criterio de caja sin ventana de 120 días; intracomunitarias en sus
@@ -263,3 +263,13 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   devengo forzoso del criterio de caja a 31/12 del año siguiente.
 - 2026-12-01 · T45 · (este commit) · processInvoice: posible duplicado o subida de no-admin → needs_review;
   cantidades decimales; estado 'pendiente' (no 'emitida'); acepta empresa_ids y rechaza bajas.
+- 2026-12-01 · T40-T42 BLOQUEADAS · la red de la sesión no resuelve www.agenciatributaria.es ni
+  sede.agenciatributaria.gob.es; hace falta la especificación de la huella y el WSDL de VERI*FACTU
+  (Veri-Factu_especificaciones_huella_hash_registros.pdf, SistemaFacturacion.wsdl). Permitir esos hosts o
+  pegar los documentos. No cambiar la huella sin la especificación delante.
+
+### Estado al cierre de esta sesión de trabajo
+Hecho: T01-T11, T13, T14, T17, T20-T24, T26-T30, T32, T35, T45 · Parcial: T12, T15, T16, T25, T31, T33, T36, T43
+Pendiente sin bloqueo: T06b, T44, T46 · Necesitan decisión del usuario: T16 (cierres de caja / pedidos), T34
+Bloqueadas: T40-T42 (documentación AEAT)
+Despliegue: funciones → `node scripts/backfill_profesionales_publicos.js --escribir` → reglas (firestore y storage).
