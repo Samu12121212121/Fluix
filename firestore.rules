@@ -824,10 +824,21 @@ service cloud.firestore {
     match /tareas/{tareaId} {
       // Permite crear tareas desde el formulario de contacto (sin autenticar)
       // Solo en la empresa propietaria y con el campo origen='lead_contacto'
+      // T15: además, sin asignar, no recurrente, pendiente y de tamaño acotado
+      // (antes cualquiera podía crear tareas asignadas o recurrentes sin límite).
       allow create: if !isAuth()
           && empresaId == '37KyODVYpXYD04VwG3Vf'
           && request.resource.data.get('origen', '') == 'lead_contacto'
-          && request.resource.data.get('solo_propietario', false) == true;
+          && request.resource.data.get('solo_propietario', false) == true
+          && request.resource.data.get('estado', '') == 'pendiente'
+          && request.resource.data.get('usuario_asignado_id', null) == null
+          && request.resource.data.get('equipo_id', null) == null
+          && request.resource.data.get('creado_por_id', '') == 'sistema_contacto'
+          && request.resource.data.get('es_recurrente', false) == false
+          && request.resource.data.get('es_plantilla_recurrencia', false) == false
+          && request.resource.data.size() <= 40
+          && request.resource.data.get('titulo', '').size() <= 200
+          && request.resource.data.get('descripcion', '').size() <= 5000;
       allow read, write: if puedeVerModulo(empresaId, 'tareas') || esPlataformaAdmin();
       match /mensajes/{mensajeId} {
         allow read, write: if puedeVerModulo(empresaId, 'tareas') || esPlataformaAdmin();

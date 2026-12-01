@@ -105,7 +105,7 @@
   `notificaciones/{empresaId}/items` (visible por todos): usar
   `usuarios/{uid}/notificaciones`. Leer `notas` además de `motivo_rechazo` en
   `onVacacionEstadoCambiado`.
-- [ ] **T15 · Tareas.** Regla de creación anónima de leads (empresa fija): limitar campos y
+- [~] **T15 · Tareas.** Regla de creación anónima de leads (empresa fija): limitar campos y
   tamaño con `hasOnly`. Staff: solo editar/borrar tareas asignadas a él.
 - [~] **T16 · Facturas inmutables.** `facturas`: `delete` denegado; `update` solo de campos de
   estado/cobro (`estado`, `fecha_pago`, `metodo_pago`, `verifactu.*`, `pdf_url`…).
@@ -226,3 +226,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   · Pedidos pagados editables por staff; «deshacer factura» en tab_pedidos_web_nazari borra facturas sin registro.
 - 2026-12-01 · T17 · (este commit) · firma X-Hub-Signature-256 verificada si existe WHATSAPP_APP_SECRET.
   ⚠️ El usuario debe añadir el App Secret de Meta (functions/.env o secreto) para activarla.
+- 2026-12-01 · T15 (parcial) · (este commit) · lead anónimo acotado (sin asignar, no recurrente, tamaño).
+  PENDIENTE: staff solo edita sus tareas (revisar UI de tareas antes; no hecho).

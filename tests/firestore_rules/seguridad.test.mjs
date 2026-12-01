@@ -182,6 +182,17 @@ await t('T16 NO se borra una factura registrada',
 await t('T16 SÍ se edita una proforma sin registrar',
   assertSucceeds(updateDoc(doc(as('plat'), 'empresas/A/facturas/fPro'), { total: 60 })));
 
+// ── T15 · leads del formulario de contacto ─────────────────────────────────
+const lead = (extra = {}) => ({ origen: 'lead_contacto', solo_propietario: true, estado: 'pendiente',
+  usuario_asignado_id: null, equipo_id: null, creado_por_id: 'sistema_contacto',
+  es_recurrente: false, es_plantilla_recurrencia: false, titulo: 'Hablar posible nuevo cliente', ...extra });
+await t('T15 formulario público SÍ crea el lead',
+  assertSucceeds(setDoc(doc(sinSesion(), 'empresas/37KyODVYpXYD04VwG3Vf/tareas/l1'), lead())));
+await t('T15 formulario público NO crea tareas asignadas',
+  assertFails(setDoc(doc(sinSesion(), 'empresas/37KyODVYpXYD04VwG3Vf/tareas/l2'), lead({ usuario_asignado_id: 'propA' }))));
+await t('T15 formulario público NO crea tareas recurrentes',
+  assertFails(setDoc(doc(sinSesion(), 'empresas/37KyODVYpXYD04VwG3Vf/tareas/l3'), lead({ es_plantilla_recurrencia: true }))));
+
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();
 process.exit(bad ? 1 : 0);
