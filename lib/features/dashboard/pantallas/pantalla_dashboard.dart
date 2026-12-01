@@ -6739,14 +6739,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       decoration: BoxDecoration(
           color: bg, border: Border(left: BorderSide(color: border))),
       child: Column(children: [
-        // ── KPIs (solo admins) ────────────────────────────────────────────
-        if (esAdmin) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-            child: _buildKpiCarouselDoble(dark, text, sub),
-          ),
-          Divider(height: 1, color: border),
-        ],
+        // Sin tarjetas de cifras ni acciones rápidas para admins: ya están en
+        // el centro del inicio y aquí le quitaban casi todo el alto a
+        // «Actividad reciente».
         // ── Selector de pestaña (solo admins) ─────────────────────────────
         if (esAdmin) ...[
           Padding(
@@ -6773,7 +6768,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                         decoration: const BoxDecoration(color: Color(0xFF14B8A6), shape: BoxShape.circle)),
                     const SizedBox(width: 6),
                     Text('Actividad reciente',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: text)),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: text)),
                   ]),
                 ),
                 Expanded(child: _buildActividadRecientePanelDesktop(dark, text, sub, border)),
@@ -6781,8 +6776,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             )
           else
             Expanded(child: _buildStaffAlertasPanel(dark, text, sub, border)),
-          // ── Acciones rápidas (fijas abajo) ──────────────────────────────
-          if (acciones.isNotEmpty) ...[
+          // ── Acciones rápidas (fijas abajo; solo staff) ──────────────────
+          if (!esAdmin && acciones.isNotEmpty) ...[
             Divider(height: 1, color: border),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
@@ -7038,6 +7033,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
 
   // El carrusel KPI es un StatefulWidget aislado para que su timer
   // no provoque rebuilds del dashboard entero.
+  // ignore: unused_element
   Widget _buildKpiCarouselDoble(bool dark, Color text, Color sub) =>
       _KpiCarouselDoble(
         dark: dark, text: text, sub: sub,
@@ -7167,7 +7163,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
 
                 return ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  itemCount: items.take(8).length,
+                  itemCount: items.take(20).length,
                   itemBuilder: (_, i) {
                     final e = items[i];
                     return Padding(
