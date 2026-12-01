@@ -8,6 +8,7 @@ import '../../../core/utils/permisos_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 import '../../../core/widgets/flux_toast.dart';
 import '../modelo/reserva_vista.dart';
+import '../servicios/reservas_prueba_service.dart';
 import '../servicios/reservas_service.dart';
 import '../widgets/detalle_reserva_panel.dart';
 import '../widgets/form_reserva.dart';
@@ -64,6 +65,8 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
           context.read<FluixModuleActionsNotifier>().setActions([
             IconButton(icon: const Icon(Icons.add_rounded), tooltip: 'Nueva reserva', onPressed: _nueva),
             IconButton(icon: const Icon(Icons.tune_rounded), tooltip: 'Configuración de reservas', onPressed: _configurar),
+            if (_esPropietario)
+              IconButton(icon: const Icon(Icons.science_outlined), tooltip: 'Datos de prueba', onPressed: _menuPrueba),
           ]);
         } catch (_) {/* sin cabecera de dashboard */}
       });
@@ -77,6 +80,51 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
   }
 
   void _nueva() => FormReserva.nueva(context, empresaId: widget.empresaId);
+
+  bool get _esPropietario =>
+      (widget.sesion ?? PermisosService().sesion)?.esPropietarioPlatforma == true;
+
+  /// Solo propietario: generar/borrar reservas de prueba (es_prueba: true).
+  Future<void> _menuPrueba() async {
+    final accion = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Datos de prueba'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'crear'),
+            child: const ListTile(
+              leading: Icon(Icons.playlist_add_rounded),
+              title: Text('Crear 50 reservas de hoy'),
+              subtitle: Text('Repartidas de 9:00 a 20:30, varios canales y estados. '
+                  'Pueden llegar avisos al equipo por cada una.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'borrar'),
+            child: const ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: Colors.red),
+              title: Text('Borrar las reservas de prueba'),
+              subtitle: Text('Solo las creadas con esta opción.'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accion == null || !mounted) return;
+    try {
+      final svc = ReservasPruebaService();
+      if (accion == 'crear') {
+        final n = await svc.generarHoy(widget.empresaId);
+        if (mounted) FluxToast.exito(context, '$n reservas de prueba creadas');
+      } else {
+        final n = await svc.borrar(widget.empresaId);
+        if (mounted) FluxToast.exito(context, '$n reservas de prueba borradas');
+      }
+    } catch (e) {
+      if (mounted) FluxToast.error(context, 'No se pudo: $e');
+    }
+  }
 
   void _configurar() => Navigator.push(context, MaterialPageRoute(
         builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
@@ -96,6 +144,8 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
             showLeading: true,
             extraActions: [
               IconButton(icon: const Icon(Icons.tune_rounded), tooltip: 'Configuración de reservas', onPressed: _configurar),
+              if (_esPropietario)
+                IconButton(icon: const Icon(Icons.science_outlined), tooltip: 'Datos de prueba', onPressed: _menuPrueba),
               PopupMenuButton<String>(
                 tooltip: 'Más opciones',
                 onSelected: (v) { if (v == 'borrar') _confirmarBorrarPasadas(); },
@@ -148,6 +198,7 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
         onNueva: _nueva,
         onConfigurar: _configurar,
         onBorrarPasadas: _confirmarBorrarPasadas,
+        onPrueba: _esPropietario ? _menuPrueba : null,
       ),
       Expanded(
         child: Padding(

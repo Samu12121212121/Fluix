@@ -145,6 +145,8 @@ class PanelLateralReservas extends StatelessWidget {
   final VoidCallback onNueva;
   final VoidCallback onConfigurar;
   final VoidCallback onBorrarPasadas;
+  /// Solo propietario de la plataforma: datos de prueba.
+  final VoidCallback? onPrueba;
 
   const PanelLateralReservas({
     super.key,
@@ -154,6 +156,7 @@ class PanelLateralReservas extends StatelessWidget {
     required this.onNueva,
     required this.onConfigurar,
     required this.onBorrarPasadas,
+    this.onPrueba,
   });
 
   @override
@@ -200,6 +203,8 @@ class PanelLateralReservas extends StatelessWidget {
           _titulo('AJUSTES', p),
           _fila(p, Icons.tune_rounded, 'Configuración', null, p.secundario, false, onConfigurar),
           _fila(p, Icons.delete_sweep_outlined, 'Borrar pasadas', null, p.secundario, false, onBorrarPasadas),
+          if (onPrueba != null)
+            _fila(p, Icons.science_outlined, 'Datos de prueba', null, p.secundario, false, onPrueba!),
         ],
       ),
     );
