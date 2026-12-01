@@ -73,7 +73,7 @@
   pantallas lean `empresas/{id}/empleados` (ya pública) o un doc público mínimo
   `empresas/{id}/profesionales_publicos/{uid}` mantenido por CF; (3) quitar la regla.
   *Requiere cambios Dart; hacerlo con cuidado.*
-- [ ] **T07 · Storage de documentos de empleados abierto.** `storage.rules`:
+- [x] **T07 · Storage de documentos de empleados abierto.** `storage.rules`:
   `empresas/{id}/empleados/**`, `empresas/{id}/private/documentos_usuarios/**`,
   `empleados/{empresaId}/{empleadoId}/**`: usar
   `firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid))` para exigir
@@ -206,3 +206,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   escribía/borraba cualquier estadística); 'resumen' anónimo solo campos de visitas (camposWebResumen);
   vehiculos_cad hasOnly. Pendiente: la regla «VISITAS DIARIAS» deja LEER cualquier estadística a cualquier
   sesión (anónima incluida); los scripts web leen resumen/trafico_web, así que restringirla exige revisar scripts.
+- 2026-12-01 · T07 · (este commit) · storage.rules con firestore.get (admin de la empresa o el propio empleado);
+  regla nueva fichajes/{empresaId}/**. Tests: `npm run test:storage` (10 OK).
+  ⚠️ Al desplegar, Firebase pide autorizar que Storage lea Firestore (aceptar en la consola/CLI).

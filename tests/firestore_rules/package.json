@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "firebase emulators:exec --config ../../firebase.json --only firestore --project demo-fluix \"node rules.test.mjs\"",
-    "test:seguridad": "firebase emulators:exec --config ../../firebase.json --only firestore --project demo-fluix \"node seguridad.test.mjs\""
+    "test:seguridad": "firebase emulators:exec --config ../../firebase.json --only firestore --project demo-fluix \"node seguridad.test.mjs\"",
+    "test:storage": "firebase emulators:exec --config ../../firebase.json --only firestore,storage --project demo-fluix \"node storage.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3.0.4",

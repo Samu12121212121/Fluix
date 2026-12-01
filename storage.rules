@@ -5,17 +5,32 @@ service firebase.storage {
     // ═══════════════════════════════════════════════════════════════════════════
     // STORAGE RULES — Fluix CRM
     //
-    // LIMITACIÓN: Storage rules NO pueden consultar Firestore.
-    // No es posible verificar empresa_id del usuario contra Firestore.
-    // Se usa request.auth != null como mínimo + custom claims si disponibles.
+    // Las rutas privadas usan firestore.get() para comprobar la empresa del
+    // usuario (T07). Antes bastaba con tener sesión, de cualquier empresa.
     // Las rutas más sensibles (certificados) están bloqueadas: solo Admin SDK.
     // ═══════════════════════════════════════════════════════════════════════════
 
-    // ── FUNCIÓN AUXILIAR ────────────────────────────────────────────────────
-    // Verificar custom claim de empresa (si se implementa en el futuro)
-    // function perteneceAEmpresa(empresaId) {
-    //   return request.auth.token.empresa_id == empresaId;
-    // }
+    // ── FUNCIONES AUXILIARES (T07) ──────────────────────────────────────────
+    // Las reglas de Storage SÍ pueden leer Firestore (firestore.get/exists).
+    function usuarioFs() {
+      return firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function esMiembroDe(empresaId) {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid))
+        && (usuarioFs().get('empresa_id', '') == empresaId
+            || usuarioFs().get('empresa_ids', []).hasAny([empresaId]))
+        && usuarioFs().get('activo', true) != false;
+    }
+    function esAdminDe(empresaId) {
+      return esMiembroDe(empresaId) && usuarioFs().get('rol', '') in ['admin', 'propietario'];
+    }
+    function esPlataforma() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid))
+        && usuarioFs().get('es_plataforma_admin', false) == true;
+    }
 
     // ── RUTAS PÚBLICAS (catálogo web, logo, web content) ────────────────────
 
@@ -101,9 +116,12 @@ service firebase.storage {
 
     // Documentos de empleados (foto, contratos, etc.)
     // Solo admin/propietario debería acceder — verificación completa en app
-    match /empresas/{empresaId}/empleados/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+    // Path: empresas/{empresaId}/empleados/{empleadoId}/documentos/...
+    match /empresas/{empresaId}/empleados/{empleadoId}/{allPaths=**} {
+      allow read: if esAdminDe(empresaId) || esPlataforma()
+        || (request.auth != null && request.auth.uid == empleadoId);
+      allow delete: if esAdminDe(empresaId) || esPlataforma();
+      allow create, update: if (esAdminDe(empresaId) || esPlataforma())
         && request.resource.size < 20 * 1024 * 1024  // max 20MB
         && (request.resource.contentType.matches('image/.*')
             || request.resource.contentType == 'application/pdf');
@@ -163,8 +181,8 @@ service firebase.storage {
 
     // Documentos personales de usuarios (DNI, titulaciones...)
     match /empresas/{empresaId}/private/documentos_usuarios/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esAdminDe(empresaId) || esPlataforma();
+      allow write: if (esAdminDe(empresaId) || esPlataforma())
         && request.resource.size < 20 * 1024 * 1024
         && (request.resource.contentType == 'application/pdf'
             || request.resource.contentType.matches('image/.*'));
@@ -229,9 +247,13 @@ service firebase.storage {
     // Path: empleados/{empresaId}/{empleadoId}/foto.jpg
     //       empleados/{empresaId}/{empleadoId}/docs/{filename}       ← documentos subidos
     //       empleados/{empresaId}/{empleadoId}/firmas_docs/{docId}.png ← firmas eIDAS
+    // T07: admin de la empresa o el propio empleado (firma sus documentos).
     match /empleados/{empresaId}/{empleadoId}/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
+      allow read: if esAdminDe(empresaId) || esPlataforma()
+        || (request.auth != null && request.auth.uid == empleadoId);
+      allow delete: if esAdminDe(empresaId) || esPlataforma();
+      allow create, update: if (esAdminDe(empresaId) || esPlataforma()
+            || (esMiembroDe(empresaId) && request.auth.uid == empleadoId))
         && request.resource.size < 25 * 1024 * 1024  // max 25MB (contratos, PDFs)
         && (request.resource.contentType.matches('image/.*')
             || request.resource.contentType == 'application/pdf'
@@ -290,6 +312,22 @@ service firebase.storage {
               || request.resource.contentType == 'application/msword'
               || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       allow read: if request.auth != null;
+    }
+
+    // Foto de perfil del empleado: visible para cualquier usuario con sesión
+    // (fichas de profesional en la app de clientes).
+    match /empleados/{empresaId}/{empleadoId}/foto.jpg {
+      allow read: if request.auth != null;
+    }
+
+    // Fotos de entrada del fichaje (kiosco). T07: antes no había regla y el
+    // fichaje con fotos obligatorias fallaba siempre.
+    // Path: fichajes/{empresaId}/{yyyy-MM-dd}/{empleadoId}/foto_N.jpg
+    match /fichajes/{empresaId}/{allPaths=**} {
+      allow read, delete: if esAdminDe(empresaId) || esPlataforma();
+      allow create, update: if esMiembroDe(empresaId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
     }
 
     // ── REGLA POR DEFECTO: denegar todo lo demás ────────────────────────────
