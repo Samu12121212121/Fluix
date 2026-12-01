@@ -198,16 +198,20 @@ export const generarFacturasResumenTpv = onSchedule(
           const lineasPedido = (pedidoDoc.data()["lineas"] as any[]) ?? [];
           return lineasPedido.map((l: any) => ({
             descripcion: l.producto_nombre ?? "Venta TPV",
+            // Los TPV guardan precio_unitario como base imponible (sin IVA).
             precio_unitario: l.precio_unitario ?? 0,
             cantidad: l.cantidad ?? 1,
-            porcentaje_iva: 10,
-            descuento: 0,
+            // T32: IVA real de la línea (antes 10 % fijo para todo).
+            porcentaje_iva: Number(l.porcentaje_iva ?? l.iva_porcentaje ?? l.iva ?? 21),
+            descuento: Number(l.descuento ?? 0),
             recargo_equivalencia: 0,
           }));
         });
 
-        const subtotal = lineas.reduce((s, l) => s + l.precio_unitario * l.cantidad, 0);
-        const totalIva  = lineas.reduce((s, l) => s + (l.precio_unitario * l.cantidad * l.porcentaje_iva / 100), 0);
+        const baseLinea = (l: { precio_unitario: number; cantidad: number; descuento: number }) =>
+          l.precio_unitario * l.cantidad * (1 - l.descuento / 100);
+        const subtotal = lineas.reduce((s, l) => s + baseLinea(l), 0);
+        const totalIva  = lineas.reduce((s, l) => s + baseLinea(l) * l.porcentaje_iva / 100, 0);
 
         // T03: la factura se crea en la misma transacción que reserva el número
         // (antes el contador avanzaba aunque la escritura fallase → huecos).
@@ -1284,8 +1288,9 @@ export const onNuevoPedidoGenerarFactura = onDocumentCreated(
         descripcion: (l.producto_nombre || l.descripcion || "Producto") as string,
         precio_unitario: (l.precio_unitario as number) || 0,
         cantidad: (l.cantidad as number) || 1,
-        // Usar el IVA real de la línea del pedido; si no existe, 21% por defecto
-        porcentaje_iva: (l.porcentaje_iva as number) || (l.iva as number) || 21.0,
+        // T32: IVA real de la línea (los TPV usan iva_porcentaje); `??` para que
+        // un 0 % (exento) no se convierta en 21 %.
+        porcentaje_iva: Number(l.porcentaje_iva ?? l.iva_porcentaje ?? l.iva ?? 21),
         descuento: (l.descuento as number) || 0,
         recargo_equivalencia: (l.recargo_equivalencia as number) || 0,
         referencia: (l.producto_id || l.referencia || null) as string | null,

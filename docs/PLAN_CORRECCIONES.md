@@ -145,7 +145,7 @@
 - [ ] **T31 · Fichajes.** Turnos nocturnos (buscar jornada abierta sin filtrar por fecha);
   varias jornadas por día; horas de jornadas abiertas no cuentan hasta «ahora» en informes;
   horas extra según `jornada_diaria`; CSV con comillas.
-- [ ] **T32 · IVA en TPV.** `cerrarCaja`, `generarFacturasResumenTpv` y
+- [x] **T32 · IVA en TPV.** `cerrarCaja`, `generarFacturasResumenTpv` y
   `onNuevoPedidoGenerarFactura`: si `precio_con_iva` (por defecto en TPV) desglosar la base
   (`precio / (1+iva)`), usar el IVA real de cada línea (no 10 % fijo, no `|| 21`).
 - [ ] **T33 · Numeración única de facturas.** Las CF deben usar el mismo contador que la app
@@ -228,3 +228,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   ⚠️ El usuario debe añadir el App Secret de Meta (functions/.env o secreto) para activarla.
 - 2026-12-01 · T15 (parcial) · (este commit) · lead anónimo acotado (sin asignar, no recurrente, tamaño).
   PENDIENTE: staff solo edita sus tareas (revisar UI de tareas antes; no hecho).
+- 2026-12-01 · T32 · (este commit) · CORRECCIÓN DEL ANÁLISIS: los TPV guardan precio_unitario como BASE (sin IVA) e
+  iva_porcentaje; cerrarCaja estaba bien. Arreglado: resumen diario usaba IVA 10 % fijo y sin descuentos;
+  onNuevoPedidoGenerarFactura no leía iva_porcentaje y convertía 0 % en 21 % (`||`).
