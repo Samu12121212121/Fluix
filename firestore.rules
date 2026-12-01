@@ -34,6 +34,14 @@ service cloud.firestore {
           || data.get('empresa_ids', []).hasAny([empresaId]));
   }
 
+  // Campos de usuarios/{uid} que el propio usuario no puede modificar (T04).
+  function camposProtegidosUsuario() {
+    return ['empresa_ids', 'nivel_jerarquico', 'departamento_id', 'rol_empresa_id',
+            'datos_nomina', 'activo', 'estado', 'acceso_bloqueado', 'modulos_permitidos',
+            'permisos', 'es_solo_ficha', 'fecha_baja', 'causa_baja', 'finiquito_id',
+            'claims_actualizados_at', 'invitado_por', 'asociado_por'];
+  }
+
   function getRol() {
     return existeUsuarioDoc() ? getUserData().rol : '';
   }
@@ -222,19 +230,31 @@ service cloud.firestore {
       && request.resource.data.get('es_plataforma_admin', false) == false
       && request.resource.data.rol != 'propietario';
 
+    // Auto-edición: el usuario no puede tocar campos que dan acceso, dinero o
+    // datos de nómina (T04). 'monedas' solo puede bajar (canjes de la tienda).
     allow update: if esUsuarioReal()
       && uid() == userId
       && request.resource.data.rol == resource.data.rol
       && request.resource.data.empresa_id == resource.data.empresa_id
-      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false);
+      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false)
+      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(camposProtegidosUsuario())
+      && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['monedas'])
+          || request.resource.data.get('monedas', 0) < resource.data.get('monedas', 0));
 
+    // Admin/propietario edita usuarios de su empresa. Solo el propietario puede
+    // tocar el documento de otro propietario, y empresa_ids solo puede recibir
+    // empresas que el propio editor gestiona (T04).
     allow update: if esUsuarioReal()
       && existeUsuarioDoc()
       && resource.data.empresa_id == getUserData().empresa_id
       && request.resource.data.empresa_id == resource.data.empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
+      && (resource.data.get('rol', '') != 'propietario' || getRol() == 'propietario')
       && request.resource.data.rol != 'propietario'
-      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false);
+      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false)
+      && request.resource.data.get('empresa_ids', []).toSet()
+           .difference(resource.data.get('empresa_ids', []).toSet())
+           .hasOnly(getUserData().get('empresa_ids', []).concat([getUserData().empresa_id]));
 
     allow update: if esPlataformaAdmin();
 
@@ -242,6 +262,7 @@ service cloud.firestore {
       && existeUsuarioDoc()
       && resource.data.empresa_id == getUserData().empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
+      && (resource.data.get('rol', '') != 'propietario' || getRol() == 'propietario')
       && uid() != userId;
 
     match /embargos/{embargoId} {

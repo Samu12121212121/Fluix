@@ -26,6 +26,8 @@ async function sembrar() {
       datos_nomina: { salario_bruto_anual: 20000 },
     });
     await setDoc(doc(d, 'usuarios/stfB'), { empresa_id: 'B', rol: 'staff', activo: true });
+    await setDoc(doc(d, 'usuarios/admMulti'), { empresa_id: 'A', empresa_ids: ['C'], rol: 'admin', activo: true });
+    await setDoc(doc(d, 'usuarios/cli1'), { empresa_id: '', rol: 'clienteFinal', activo: true, monedas: 100 });
     await setDoc(doc(d, 'empresas/A/integraciones/stripe'), { secret_key: 'sk_real' });
     await setDoc(doc(d, 'empresas/A/configuracion/certificado_verifactu'), { p12Base64: 'x', password: 'p' });
     await setDoc(doc(d, 'empresas/A/configuracion/vacaciones'), { minimo_cobertura_porcentaje: 50 });
@@ -63,6 +65,14 @@ await t('T04 admin NO borra al propietario',
   assertFails(deleteDoc(doc(as('admA'), 'usuarios/propA'))));
 await t('T04 admin SÍ edita a un empleado',
   assertSucceeds(updateDoc(doc(as('admA'), 'usuarios/stfA'), { puesto: 'Camarera' })));
+await t('T04 cliente SÍ gasta monedas (baja el saldo)',
+  assertSucceeds(updateDoc(doc(as('cli1'), 'usuarios/cli1'), { monedas: 40 })));
+await t('T04 cliente NO sube sus monedas',
+  assertFails(updateDoc(doc(as('cli1'), 'usuarios/cli1'), { monedas: 5000 })));
+await t('T04 admin multisede SÍ da acceso a su sede C',
+  assertSucceeds(updateDoc(doc(as('admMulti'), 'usuarios/stfA'), { empresa_ids: ['C'] })));
+await t('T04 admin SÍ asigna nivel jerárquico a un empleado',
+  assertSucceeds(updateDoc(doc(as('admA'), 'usuarios/stfA'), { nivel_jerarquico: 2 })));
 await t('T04 admin NO añade empresas ajenas a empresa_ids',
   assertFails(updateDoc(doc(as('admA'), 'usuarios/stfA'), { empresa_ids: ['B'] })));
 
