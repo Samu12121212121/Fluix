@@ -1101,8 +1101,9 @@ service cloud.firestore {
     match /integraciones/{integracionId} {
       allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      // Permitir escribir desde Cloud Functions (OAuth callback)
-      allow write: if !isAuth() && integracionId == 'stripe';
+      // Las Cloud Functions escriben con Admin SDK (no pasan por estas reglas).
+      // Antes había una escritura sin sesión para 'stripe' que permitía a
+      // cualquiera cambiar la secret_key y desviar los cobros (T01).
     }
 
     // ── PRODUCTOS DE TIENDA ONLINE ─────────────────────────────────────────
