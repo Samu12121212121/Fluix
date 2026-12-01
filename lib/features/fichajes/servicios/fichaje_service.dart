@@ -77,14 +77,40 @@ class FichajeService {
     required String empresaId,
     required String pin,
   }) async {
+    // T10: el PIN se guarda como hash (pin_hash). Los PIN antiguos en claro se
+    // aceptan una vez y se migran al hash en ese momento.
     final snap = await _empleados(empresaId)
-        .where('pin', isEqualTo: pin)
         .where('activo', isEqualTo: true)
-        .limit(1)
         .get();
+    for (final d in snap.docs) {
+      final data = d.data();
+      if (data['pin_hash'] == hashPin(empresaId, d.id, pin)) {
+        return EmpleadoFichaje.fromFirestore(d);
+      }
+      if (data['pin_hash'] == null && data['pin'] == pin) {
+        await d.reference.update({
+          'pin_hash': hashPin(empresaId, d.id, pin),
+          'pin': FieldValue.delete(),
+        }).catchError((_) {});
+        return EmpleadoFichaje.fromFirestore(d);
+      }
+    }
+    return null;
+  }
 
-    if (snap.docs.isEmpty) return null;
-    return EmpleadoFichaje.fromFirestore(snap.docs.first);
+  /// T10: hash del PIN ligado a empresa y empleado (no se guarda el PIN).
+  static String hashPin(String empresaId, String uid, String pin) =>
+      sha256.convert(utf8.encode('fluix-pin:$empresaId:$uid:$pin')).toString();
+
+  /// true si otro empleado activo ya usa ese PIN.
+  Future<bool> _pinEnUso(String empresaId, String pin, {String? exceptoUid}) async {
+    final snap = await _empleados(empresaId)
+        .where('activo', isEqualTo: true)
+        .get();
+    return snap.docs.any((d) =>
+        d.id != exceptoUid &&
+        (d.data()['pin_hash'] == hashPin(empresaId, d.id, pin) ||
+            d.data()['pin'] == pin));
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -748,15 +774,11 @@ class FichajeService {
     required String nombre,
     required String pin,
   }) async {
-    final dup = await _empleados(empresaId)
-        .where('pin', isEqualTo: pin)
-        .where('activo', isEqualTo: true)
-        .limit(1)
-        .get();
-    if (dup.docs.isNotEmpty) throw Exception('PIN $pin ya está en uso.');
-    await _empleados(empresaId).add({
+    if (await _pinEnUso(empresaId, pin)) throw Exception('Ese PIN ya está en uso.');
+    final ref = _empleados(empresaId).doc();
+    await ref.set({
       'nombre': nombre.trim(),
-      'pin': pin,
+      'pin_hash': hashPin(empresaId, ref.id, pin),
       'empresa_id': empresaId,
       'activo': true,
       'creado_at': FieldValue.serverTimestamp(),
@@ -776,17 +798,14 @@ class FichajeService {
     String? horarioSalida,
     List<bool>? diasLaborables,
   }) async {
-    final dup = await _empleados(empresaId)
-        .where('pin', isEqualTo: pin)
-        .where('activo', isEqualTo: true)
-        .limit(1)
-        .get();
-    if (dup.docs.isNotEmpty && dup.docs.first.id != uid) {
-      throw Exception('PIN $pin ya está en uso por otro empleado.');
+    // pin vacío = mantener el PIN actual (no se puede mostrar: está como hash).
+    if (pin.isNotEmpty && await _pinEnUso(empresaId, pin, exceptoUid: uid)) {
+      throw Exception('Ese PIN ya está en uso por otro empleado.');
     }
     await _empleados(empresaId).doc(uid).set({
       'nombre': nombre.trim(),
-      'pin': pin,
+      if (pin.isNotEmpty) 'pin_hash': hashPin(empresaId, uid, pin),
+      if (pin.isNotEmpty) 'pin': FieldValue.delete(),
       'empresa_id': empresaId,
       'activo': true,
       'jornada_diaria': jornadaDiaria,
@@ -805,17 +824,13 @@ class FichajeService {
     required String pin,
     int jornadaDiaria = 480,
   }) async {
-    final dup = await _empleados(empresaId)
-        .where('pin', isEqualTo: pin)
-        .where('activo', isEqualTo: true)
-        .limit(1)
-        .get();
-    if (dup.docs.isNotEmpty) {
-      throw Exception('El PIN $pin ya está en uso por otro empleado.');
+    if (await _pinEnUso(empresaId, pin)) {
+      throw Exception('Ese PIN ya está en uso por otro empleado.');
     }
-    final ref = await _empleados(empresaId).add({
+    final ref = _empleados(empresaId).doc();
+    await ref.set({
       'nombre': nombre.trim(),
-      'pin': pin,
+      'pin_hash': hashPin(empresaId, ref.id, pin),
       'empresa_id': empresaId,
       'activo': true,
       'jornada_diaria': jornadaDiaria,
@@ -833,19 +848,15 @@ class FichajeService {
     bool? activo,
     int? jornadaDiaria,
   }) async {
-    if (pin != null) {
-      final dup = await _empleados(empresaId)
-          .where('pin', isEqualTo: pin)
-          .where('activo', isEqualTo: true)
-          .limit(1)
-          .get();
-      if (dup.docs.isNotEmpty && dup.docs.first.id != uid) {
-        throw Exception('PIN $pin ya está en uso.');
-      }
+    if (pin != null && await _pinEnUso(empresaId, pin, exceptoUid: uid)) {
+      throw Exception('Ese PIN ya está en uso.');
     }
     final data = <String, dynamic>{};
     if (nombre != null) data['nombre'] = nombre.trim();
-    if (pin != null) data['pin'] = pin;
+    if (pin != null) {
+      data['pin_hash'] = hashPin(empresaId, uid, pin);
+      data['pin'] = FieldValue.delete();
+    }
     if (activo != null) data['activo'] = activo;
     if (jornadaDiaria != null) data['jornada_diaria'] = jornadaDiaria;
     await _empleados(empresaId).doc(uid).update(data);

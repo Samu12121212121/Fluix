@@ -193,6 +193,12 @@ await t('T15 formulario público NO crea tareas asignadas',
 await t('T15 formulario público NO crea tareas recurrentes',
   assertFails(setDoc(doc(sinSesion(), 'empresas/37KyODVYpXYD04VwG3Vf/tareas/l3'), lead({ es_plantilla_recurrencia: true }))));
 
+// ── T10 · PIN del kiosco ────────────────────────────────────────────────────
+await t('T10 staff NO lee los PIN del kiosco',
+  assertFails(getDocs(collection(as('stfA'), 'empresas/A/empleados_fichaje'))));
+await t('T10 admin (kiosco) SÍ lee empleados_fichaje',
+  assertSucceeds(getDocs(collection(as('admA'), 'empresas/A/empleados_fichaje'))));
+
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();
 process.exit(bad ? 1 : 0);

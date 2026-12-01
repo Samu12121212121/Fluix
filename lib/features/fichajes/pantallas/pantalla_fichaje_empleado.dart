@@ -94,16 +94,33 @@ class _PantallaFichajeEmpleadoState extends State<PantallaFichajeEmpleado> {
     setState(() { _pin = _pin.substring(0, _pin.length - 1); _error = null; });
   }
 
+  // T10: tras 5 PIN incorrectos seguidos el kiosco se bloquea 60 s
+  // (antes se podían probar los 10.000 PIN sin límite).
+  int _intentosFallidos = 0;
+  DateTime? _bloqueadoHasta;
+
   Future<void> _verificarPIN() async {
+    final bloqueo = _bloqueadoHasta;
+    if (bloqueo != null && DateTime.now().isBefore(bloqueo)) {
+      final seg = bloqueo.difference(DateTime.now()).inSeconds + 1;
+      setState(() { _error = 'Demasiados intentos. Espera $seg s'; _pin = ''; });
+      return;
+    }
     setState(() => _cargando = true);
     try {
       final empleado = await _service.verificarPIN(
         empresaId: widget.empresaId, pin: _pin,
       );
       if (empleado == null) {
+        _intentosFallidos++;
+        if (_intentosFallidos >= 5) {
+          _intentosFallidos = 0;
+          _bloqueadoHasta = DateTime.now().add(const Duration(seconds: 60));
+        }
         setState(() { _error = 'PIN incorrecto'; _pin = ''; });
         return;
       }
+      _intentosFallidos = 0;
       final fichaje = await _service.obtenerFichajeHoy(widget.empresaId, empleado.uid);
       setState(() { _empleado = empleado; _fichaje = fichaje; });
     } catch (_) {

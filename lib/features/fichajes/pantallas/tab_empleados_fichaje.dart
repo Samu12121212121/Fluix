@@ -260,7 +260,9 @@ class _TabEmpleadosFichajeState extends State<TabEmpleadosFichaje> {
                                   const Icon(Icons.pin_outlined,
                                       size: 12, color: kFSub),
                                   const SizedBox(width: 3),
-                                  Text('PIN: ${fichaje.pin}',
+                                  Text(fichaje.pin.isNotEmpty
+                                          ? 'PIN: ${fichaje.pin}'
+                                          : 'PIN: ••••',
                                       style: const TextStyle(
                                           fontSize: 11,
                                           fontFamily: 'monospace',

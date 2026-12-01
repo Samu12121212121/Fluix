@@ -92,7 +92,9 @@ class _DialogConfigurarPinState extends State<DialogConfigurarPin> {
                   TextFormField(
                     controller: _pinCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'PIN (4 dígitos)',
+                      labelText: widget.pinActual == null
+                          ? 'PIN (4 dígitos)'
+                          : 'Nuevo PIN (vacío = mantener el actual)',
                       border: OutlineInputBorder(),
                       prefixIcon: Icon(Icons.pin_outlined),
                     ),
@@ -100,6 +102,9 @@ class _DialogConfigurarPinState extends State<DialogConfigurarPin> {
                     maxLength: 4,
                     autofocus: true,
                     validator: (v) {
+                      // T10: el PIN guardado no se puede mostrar (está como hash);
+                      // vacío = mantener el actual.
+                      if ((v == null || v.isEmpty) && widget.pinActual != null) return null;
                       if (v == null || v.length != 4) return 'Debe tener 4 dígitos';
                       if (!RegExp(r'^\d{4}$').hasMatch(v)) return 'Solo números';
                       return null;

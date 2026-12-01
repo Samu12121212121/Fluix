@@ -92,7 +92,7 @@
   `pausas` solo añade al final. Admin: no puede `update` documentos originales (solo crear
   correcciones). `audit_log`: permitir `create` al admin con
   `corregido_por_uid == request.auth.uid` (hoy `corregirFichaje` falla) o moverlo a CF.
-- [ ] **T10 · PIN del kiosco.** Guardar hash (SHA-256 + sal por empresa) en vez del PIN;
+- [x] **T10 · PIN del kiosco.** Guardar hash (SHA-256 + sal por empresa) en vez del PIN;
   verificar en una CF con límite de intentos. `empleados_fichaje` legible solo por admin.
 - [x] **T11 · Vacaciones: solicitudes del empleado.** Regla create: `estado == 'solicitado'`.
   Permitir al empleado borrar su solicitud en `solicitado`.
@@ -242,3 +242,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   PENDIENTE: varias jornadas por día (los informes agrupan por fecha); horas extra según jornada_diaria;
   portal_empleado_screen lee fichajes sin distinguir originales/correcciones.
 - 2026-12-01 · T14 · (este commit) · avisos de vacaciones y de arrastre a usuarios/{uid}/notificaciones.
+- 2026-12-01 · T10 · (este commit) · pin_hash = sha256('fluix-pin:empresa:uid:PIN'); PIN en claro antiguo se migra al
+  verificarlo; kiosco bloquea 60 s tras 5 fallos; empleados_fichaje solo admin/jefes. Sin CF (el kiosco es sesión admin).
+  Dialogo de PIN: vacío = mantener. fichaje_demo_data sigue sembrando PIN en claro (se migra al usarse).

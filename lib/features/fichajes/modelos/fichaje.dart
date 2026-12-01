@@ -225,7 +225,11 @@ class Fichaje {
 class EmpleadoFichaje {
   final String uid;
   final String nombre;
-  final String pin; // 4 dígitos
+  /// PIN en claro: solo en documentos antiguos sin migrar (T10). Vacío si ya
+  /// está guardado como hash.
+  final String pin;
+  /// true si hay PIN configurado (en claro antiguo o como pin_hash).
+  final bool tienePin;
   final String empresaId;
   final bool activo;
   final int jornadaDiaria; // minutos por día, por defecto 480 (8h)
@@ -238,6 +242,7 @@ class EmpleadoFichaje {
     required this.uid,
     required this.nombre,
     required this.pin,
+    this.tienePin = false,
     required this.empresaId,
     this.activo = true,
     this.jornadaDiaria = 480,
@@ -253,6 +258,8 @@ class EmpleadoFichaje {
       uid: doc.id,
       nombre: data['nombre'] as String? ?? '',
       pin: data['pin'] as String? ?? '',
+      tienePin: (data['pin_hash'] as String? ?? '').isNotEmpty ||
+          (data['pin'] as String? ?? '').isNotEmpty,
       empresaId: data['empresa_id'] as String? ?? '',
       activo: data['activo'] as bool? ?? true,
       jornadaDiaria: data['jornada_diaria'] as int? ?? 480,
@@ -266,7 +273,7 @@ class EmpleadoFichaje {
 
   Map<String, dynamic> toFirestore() => {
     'nombre': nombre,
-    'pin': pin,
+    if (pin.isNotEmpty) 'pin': pin,
     'empresa_id': empresaId,
     'activo': activo,
     'jornada_diaria': jornadaDiaria,

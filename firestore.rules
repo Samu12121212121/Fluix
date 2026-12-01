@@ -924,8 +924,10 @@ service cloud.firestore {
     }
 
     match /empleados_fichaje/{docId} {
-      // Lectura para todo el personal: el kiosko verifica el PIN con el usuario logueado
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
+      // T10: el kiosco funciona con la sesión del admin; el personal raso ya no
+      // lee los PIN (antes en claro). Jefes (nivel ≤ 2) sí, para gestión.
+      allow read: if esAdminOPropietario(empresaId) || esJefeOSuperior(empresaId)
+        || esPlataformaAdmin();
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 
