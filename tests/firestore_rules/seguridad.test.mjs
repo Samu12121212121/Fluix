@@ -2,7 +2,7 @@
 // Uso: cd tests/firestore_rules && npm install && npm run test:seguridad
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'fs';
-import { doc, setDoc, getDoc, updateDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, serverTimestamp, Timestamp } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-fluix',
@@ -37,7 +37,7 @@ async function sembrar() {
 let ok = 0, bad = 0;
 const t = async (nombre, p) => {
   try { await p; ok++; console.log('OK  ', nombre); }
-  catch (e) { bad++; console.log('FAIL', nombre, '-', String(e.message).split('\n')[0].slice(0, 100)); }
+  catch (e) { bad++; console.log('FAIL', nombre, '-', String(e.message).slice(0, 600)); }
 };
 
 await sembrar();
@@ -83,6 +83,41 @@ await t('T05 admin SÍ lee certificado_verifactu',
   assertSucceeds(getDoc(doc(as('admA'), 'empresas/A/configuracion/certificado_verifactu'))));
 await t('T05 staff SÍ lee configuracion/vacaciones',
   assertSucceeds(getDoc(doc(as('stfA'), 'empresas/A/configuracion/vacaciones'))));
+
+// ── T09 · fichajes con hora del servidor ────────────────────────────────────
+const jornada = (extra = {}) => ({
+  empleado_id: 'stfA', empleado_nombre: 'Ana', fecha: '2026-12-01',
+  entrada: serverTimestamp(), salida: null, pausas: [], es_correccion: false, ...extra,
+});
+const hace = (min) => Timestamp.fromMillis(Date.now() - min * 60000);
+await t('T09 empleado SÍ ficha entrada con hora del servidor',
+  assertSucceeds(setDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), jornada())));
+await t('T09 empleado NO ficha entrada con hora inventada',
+  assertFails(setDoc(doc(as('stfA'), 'empresas/A/fichajes/f2'), jornada({ entrada: hace(180) }))));
+await t('T09 empleado SÍ inicia pausa ahora',
+  assertSucceeds(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { pausas: [{ inicio: Timestamp.now(), fin: null }] })));
+await t('T09 empleado NO mete una pausa de hace 3 h',
+  assertFails(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { pausas: [{ inicio: hace(180), fin: null }, { inicio: Timestamp.now(), fin: null }] })));
+{
+  let f;
+  await env.withSecurityRulesDisabled(async (c) => { f = (await getDoc(doc(c.firestore(), 'empresas/A/fichajes/f1'))).data(); });
+  await t('T09 empleado SÍ cierra la pausa ahora',
+    assertSucceeds(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { pausas: [{ inicio: f.pausas[0].inicio, fin: Timestamp.now() }] })));
+}
+await t('T09 empleado NO ficha salida con hora inventada',
+  assertFails(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { salida: hace(-120) })));
+await t('T09 empleado SÍ ficha salida con hora del servidor',
+  assertSucceeds(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { salida: serverTimestamp() })));
+await t('T09 empleado NO reabre la jornada cerrada',
+  assertFails(updateDoc(doc(as('stfA'), 'empresas/A/fichajes/f1'), { salida: null })));
+await t('T09 admin NO reescribe la entrada de un original',
+  assertFails(updateDoc(doc(as('admA'), 'empresas/A/fichajes/f1'), { entrada: hace(60) })));
+await t('T09 admin SÍ crea una corrección con otras horas',
+  assertSucceeds(setDoc(doc(as('admA'), 'empresas/A/fichajes/c1'), jornada({ entrada: hace(600), salida: hace(120), es_correccion: true, correccion_de: 'f1' }))));
+await t('T09 admin SÍ deja constancia en audit_log',
+  assertSucceeds(addDoc(collection(as('admA'), 'empresas/A/fichajes/f1/audit_log'), { tipo: 'correccion', corregido_por_uid: 'admA', timestamp: serverTimestamp() })));
+await t('T09 staff NO escribe audit_log',
+  assertFails(addDoc(collection(as('stfA'), 'empresas/A/fichajes/f1/audit_log'), { corregido_por_uid: 'stfA', timestamp: serverTimestamp() })));
 
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();

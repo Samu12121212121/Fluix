@@ -385,6 +385,8 @@ class FichajeService {
     // Se escribe en usuarios/{empleadoId}/notificaciones para que la vea
     // en el Portal Empleado. Cumple el deber de transparencia RDL 8/2019.
     final fecha = fechaDoc;
+    // No bloqueante: los empleados solo-kiosco no tienen usuarios/{id} y las
+    // reglas rechazan la notificación; la corrección ya está guardada.
     if (empleadoId.isNotEmpty) {
       final fechaFmt = _formatearFechaFichaje(fecha);
       await FirebaseFirestore.instance
@@ -402,7 +404,7 @@ class FichajeService {
         'empresa_id':      empresaId,
         'corregido_por_uid': corregidoPorUid,
         'motivo':          motivo.trim(),
-      });
+      }).then((_) {}, onError: (_) {});
     }
   }
 

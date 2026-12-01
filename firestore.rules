@@ -34,6 +34,52 @@ service cloud.firestore {
           || data.get('empresa_ids', []).hasAny([empresaId]));
   }
 
+  // ── Fichajes (T09) ──────────────────────────────────────────────────────
+  function haceMenosDe2Min(ts) {
+    return ts is timestamp
+      && ts > request.time - duration.value(2, 'm')
+      && ts < request.time + duration.value(2, 'm');
+  }
+
+  function jornadaNuevaValida() {
+    return request.resource.data.entrada == request.time
+      && request.resource.data.get('salida', null) == null
+      && request.resource.data.get('pausas', []).size() == 0;
+  }
+
+  // Iniciar pausa: se añade una al final, abierta, con hora actual.
+  function abrePausa(antes, despues) {
+    return despues.size() == antes.size() + 1
+      && (antes.size() == 0 ? true : despues[0:antes.size()] == antes)
+      && haceMenosDe2Min(despues[antes.size()].inicio)
+      && despues[antes.size()].fin == null;
+  }
+
+  // Finalizar pausa: se cierra la última, que estaba abierta (antes.size() > 0).
+  function cierraPausa(antes, despues, n) {
+    return despues.size() == n
+      && (n == 1 ? true : despues[0:n - 1] == antes[0:n - 1])
+      && despues[n - 1].inicio == antes[n - 1].inicio
+      && antes[n - 1].fin == null
+      && haceMenosDe2Min(despues[n - 1].fin);
+  }
+
+  function pausasValidas(antes, despues) {
+    // Ternarios: un slice vacío (lista[0:0]) da error de índice en las reglas.
+    return abrePausa(antes, despues)
+      || (antes.size() > 0 ? cierraPausa(antes, despues, antes.size()) : false);
+  }
+
+  function actualizacionJornadaValida() {
+    let cambios = request.resource.data.diff(resource.data).affectedKeys();
+    return resource.data.get('es_correccion', false) == false
+      && resource.data.get('salida', null) == null
+      && cambios.hasOnly(['salida', 'pausas', 'firma_salida'])
+      && (!cambios.hasAny(['salida']) || request.resource.data.salida == request.time)
+      && (!cambios.hasAny(['pausas'])
+          || pausasValidas(resource.data.get('pausas', []), request.resource.data.pausas));
+  }
+
   // Documentos de empresas/{id}/configuracion con secretos (T05).
   function configuracionSensible() {
     return ['certificado_verifactu', 'whatsapp_bot', 'gmb_config', 'verifactu'];
@@ -777,27 +823,32 @@ service cloud.firestore {
         // TODO: acotar a departamento_id cuando se propague el campo a fichajes.
         || esJefeOSuperior(empresaId);
 
-      // Empleado crea su propia jornada (fichar entrada — esquema jornada única)
+      // T09 (RDL 8/2019): la hora de entrada/salida es la del servidor y las pausas
+      // solo se añaden/cierran al final con hora actual (±2 min). Las correcciones
+      // son documentos nuevos (es_correccion: true) creados por admin.
+
+      // Empleado crea su propia jornada (fichar entrada)
       allow create: if perteneceAEmpresa(empresaId)
         && request.resource.data.empleado_id == request.auth.uid
         && request.resource.data.get('es_correccion', false) == false
         && request.resource.data.keys().hasAll(
-            ['empleado_id', 'empleado_nombre', 'fecha', 'entrada', 'es_correccion']);
+            ['empleado_id', 'empleado_nombre', 'fecha', 'entrada', 'es_correccion'])
+        && jornadaNuevaValida();
 
-      // Admin/propietario puede crear cualquier fichaje o corrección
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Admin/propietario: correcciones libres; originales (kiosco) con hora del servidor.
+      allow create: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
+        && (request.resource.data.get('es_correccion', false) == true
+            || jornadaNuevaValida()
+            || esDemoSuscripcion(empresaId));
 
-      // Empleado puede actualizar su propio fichaje (fichar salida, iniciar/finalizar pausa)
-      // salida solo se puede escribir si aún no tiene valor (no se puede reabrir una jornada cerrada)
+      // Empleado: fichar salida o pausas de su jornada abierta.
       allow update: if perteneceAEmpresa(empresaId)
         && resource.data.empleado_id == request.auth.uid
-        && resource.data.get('es_correccion', false) == false
-        && resource.data.get('salida', null) == null
-        && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['salida', 'pausas', 'firma_salida']);
+        && actualizacionJornadaValida();
 
-      // Admin puede corregir o modificar cualquier fichaje
-      allow update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Admin (kiosco): mismas condiciones; nunca reescribe horas ya registradas.
+      allow update: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
+        && actualizacionJornadaValida();
 
       allow delete: if false;
 
@@ -811,7 +862,12 @@ service cloud.firestore {
       // Solo lectura para admin/propietario; escritura exclusiva de Cloud Functions via Admin SDK
       match /audit_log/{entradaId} {
         allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-        allow create, update, delete: if false;
+        // T09: el admin que corrige deja constancia (antes create:false rompía
+        // corregirFichaje). Inmutable una vez creado.
+        allow create: if esAdminOPropietario(empresaId)
+          && request.resource.data.corregido_por_uid == request.auth.uid
+          && request.resource.data.timestamp == request.time;
+        allow update, delete: if false;
       }
     }
 
