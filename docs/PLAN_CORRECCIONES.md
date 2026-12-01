@@ -137,8 +137,8 @@
   con tramo pre-2012 a 45 días.
 - [ ] **T27 · Descuentos por ausencias.** Una sola fórmula (salario/30 × días naturales o
   salario/días hábiles × días hábiles, pero coherente); tope en el salario del mes.
-- [ ] **T28 · Embargos.** Aplicar `min(maxLEC, topeJudicial)`.
-- [ ] **T29 · SEPA.** Escapar `Ustrd`; truncar antes de escapar; `CtrlSum` como suma de
+- [x] **T28 · Embargos.** Aplicar `min(maxLEC, topeJudicial)`.
+- [x] **T29 · SEPA.** Escapar `Ustrd`; truncar antes de escapar; `CtrlSum` como suma de
   importes redondeados.
 - [x] **T30 · Servicios.** Editar no debe forzar `activo:true` ni `imagenes:[]`; aceptar coma
   decimal en precio; CSV con `;`, lotes de 450, compatible web (`bytes` de FilePicker).
@@ -200,3 +200,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T23/T30 · 9f7712df · nómina campo a campo; servicios.
 - 2026-12-01 · T24 · (este commit) · base anual/numPagas + prorrata; test nuevo nominas_prorrata_test.dart;
   ConvenioFirestoreService._db pasa a getter para poder instanciar NominasService en tests. Sin ejecutar (no hay Flutter).
+- 2026-12-01 · T28/T29 · (este commit) · tope judicial aplicado; SEPA escapa concepto, trunca antes de escapar, CtrlSum en céntimos.
+  Nota: test/embargo_calculator_test.dart ya esperaba el tope (los tests no se ejecutan en CI).

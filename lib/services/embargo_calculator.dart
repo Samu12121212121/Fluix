@@ -64,6 +64,8 @@ class EmbargoCalculator {
     if (importeMensualMaximo != null) {
       // Tope = 0 → el juez ordena no embargar nada
       if (importeMensualMaximo <= 0) return 0;
+      // T28: el tope fijado por el juzgado limita el importe (antes se ignoraba).
+      return maxLec < importeMensualMaximo ? maxLec : importeMensualMaximo;
     }
     return maxLec;
   }

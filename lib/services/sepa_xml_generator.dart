@@ -284,8 +284,9 @@ class SepaXmlGenerator {
     final msgIdFinal = id.length > 35 ? id.substring(0, 35) : id;
 
     final nbOfTxs = nominas.length;
-    final ctrlSum = nominas.fold(0.0, (s, n) => s + n.salarioNeto);
-    final ctrlSumStr = ctrlSum.toStringAsFixed(2);
+    // T29: CtrlSum = suma exacta (en céntimos) de los importes que van en el fichero.
+    final ctrlSumCent = nominas.fold<int>(0, (s, n) => s + (n.salarioNeto * 100).round());
+    final ctrlSumStr = (ctrlSumCent / 100).toStringAsFixed(2);
 
     // Mes/año del lote (se toma de la primera nómina)
     final mes = nominas.first.mes;
@@ -315,13 +316,14 @@ class SepaXmlGenerator {
       final endToEndId = 'NOMINA-${_f(anio, 4)}-${_f(mes, 2)}-$nifEmp';
       final endToEndIdFinal = endToEndId.length > 35 ? endToEndId.substring(0, 35) : endToEndId;
 
-      final nombreEmp = _truncar(_xmlEscape(n.empleadoNombre), 70);
-      final importe = n.salarioNeto.toStringAsFixed(2);
+      final nombreEmp = _xmlEscape(_truncar(n.empleadoNombre, 70));
+      final importe = ((n.salarioNeto * 100).round() / 100).toStringAsFixed(2);
 
-      final concepto = _truncar(
+      // T29: escapar (una razón social con '&' rompía el XML), después de truncar.
+      final concepto = _xmlEscape(_truncar(
         'NOMINA ${_f(mes, 2)}/${_f(anio, 4)} - ${_sinAcentos(ordenante.razonSocial)}',
         140,
-      );
+      ));
 
       transferencias.writeln('''      <CdtTrfTxInf>
         <PmtId>
@@ -350,8 +352,8 @@ class SepaXmlGenerator {
       </CdtTrfTxInf>''');
     }
 
-    final razonSocial = _truncar(_xmlEscape(ordenante.razonSocial), 70);
-    final direccion = _truncar(_xmlEscape(ordenante.direccion), 70);
+    final razonSocial = _xmlEscape(_truncar(ordenante.razonSocial, 70));
+    final direccion = _xmlEscape(_truncar(ordenante.direccion, 70));
 
     return '''<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"
