@@ -616,9 +616,20 @@ class NominasService {
     // Formación en alternancia: base fija = tope mínimo 1.424,40€/mes (Orden PJC/297/2026)
     // Si tiene grupo de cotización, usar su base mínima específica
     final baseMinGrupo = config.grupoCotizacion?.baseMinMensual ?? _baseMinMensual;
+    // T25: la base mensual lleva la prorrata de las pagas extra todos los meses
+    // (también si se cobran en junio/diciembre) y NO la paga extra del mes.
+    // Las horas extra no entran en la base de contingencias comunes (cotizan
+    // aparte, más abajo) pero sí en la de AT/desempleo/FP/FOGASA.
+    final prorrataPagasCotizacion = (!config.pagasProrrateadas && config.numPagas > 12)
+        ? brutoAnualAjustado / config.numPagas * (config.numPagas - 12) / 12
+        : 0.0;
+    final remuneracionCotizable = totalDevengos - pagaExtra + prorrataPagasCotizacion;
     final baseCot = config.tipoContrato == TipoContrato.formacion
         ? _baseMinMensual  // 1.424,40€ fija para formación (Orden PJC/297/2026)
-        : totalDevengos.clamp(baseMinGrupo, _baseMaxMensual);
+        : (remuneracionCotizable - importeHorasExtraFinal).clamp(baseMinGrupo, _baseMaxMensual);
+    final baseCotAT = config.tipoContrato == TipoContrato.formacion
+        ? _baseMinMensual
+        : remuneracionCotizable.clamp(baseMinGrupo, _baseMaxMensual);
 
     // ── SS Trabajador ────────────────────────────────────────────────────────
     // Contrato de formación en alternancia: cuotas fijas mensuales (Orden PJC/178/2025)
@@ -626,15 +637,15 @@ class NominasService {
 
     final esTemporal = config.tipoContrato.esTemporal;
     final ssTraCC     = esFormacion ? _formCCTra  : baseCot * _ssCC / 100;
-    final ssTraDesemp = esFormacion ? 0.0         : baseCot * (esTemporal ? _ssDesemplTemp : _ssDesempl) / 100;
-    final ssTraFP     = esFormacion ? _formFPTra  : baseCot * _ssFP / 100;
+    final ssTraDesemp = esFormacion ? 0.0         : baseCotAT * (esTemporal ? _ssDesemplTemp : _ssDesempl) / 100;
+    final ssTraFP     = esFormacion ? _formFPTra  : baseCotAT * _ssFP / 100;
     final ssMeiTra    = esFormacion ? 0.0         : baseCot * _ssMeiTra / 100;
 
     // ── Cotización solidaridad (exceso sobre base máxima) ────────────────────
     double ssSoliTra = 0;
     double ssSoliEmp = 0;
-    if (totalDevengos > _baseMaxMensual) {
-      final exceso = totalDevengos - _baseMaxMensual;
+    if (remuneracionCotizable > _baseMaxMensual) {
+      final exceso = remuneracionCotizable - _baseMaxMensual;
       final baseMaxAnualMes = _baseMaxAnual / 12;
       final t1Lim = baseMaxAnualMes * 0.10; // +10%
       final t2Lim = baseMaxAnualMes * 0.50; // +50%
@@ -661,8 +672,17 @@ class NominasService {
       retencionIrpf = totalDevengos * pctIrpf / 100;
     } else {
       final mesesRestantes = (13 - mes).clamp(1, 12);
+      // T25: proyectar el devengo ORDINARIO por los meses que quedan y sumar las
+      // pagas extra pendientes una sola vez (antes la paga del mes se
+      // multiplicaba por los meses restantes: en junio, ×7).
+      final mesesExtra = config.numPagas == 15 ? const [6, 9, 12] : const [6, 12];
+      final pagasExtraPendientes = (!config.pagasProrrateadas && config.numPagas > 12)
+          ? mesesExtra.where((m) => m >= mes).length * (brutoAnualAjustado / config.numPagas)
+          : 0.0;
       // La base anual estimada incluye las retribuciones en especie
-      final baseAnualEstimada = baseAcumuladaYtd + (totalDevengos * mesesRestantes)
+      final baseAnualEstimada = baseAcumuladaYtd
+          + ((totalDevengos - pagaExtra) * mesesRestantes)
+          + pagasExtraPendientes
           + config.otrasRentas;
 
       final edad = config.fechaNacimiento != null
@@ -709,15 +729,15 @@ class NominasService {
     // ── SS Empresa ───────────────────────────────────────────────────────────
     // Formación en alternancia: cuotas fijas (Orden PJC/178/2025)
     final ssEmpCC     = esFormacion ? _formCCEmp     : baseCot * _ssEmpCC / 100;
-    final ssEmpDesemp = esFormacion ? 0.0            : baseCot * (esTemporal ? _ssEmpDesemplT : _ssEmpDesempl) / 100;
-    final ssEmpFog    = esFormacion ? _formFogasaEmp : baseCot * _ssEmpFogasa / 100;
-    final ssEmpFP_    = esFormacion ? _formFPEmp     : baseCot * _ssEmpFP / 100;
+    final ssEmpDesemp = esFormacion ? 0.0            : baseCotAT * (esTemporal ? _ssEmpDesemplT : _ssEmpDesempl) / 100;
+    final ssEmpFog    = esFormacion ? _formFogasaEmp : baseCotAT * _ssEmpFogasa / 100;
+    final ssEmpFP_    = esFormacion ? _formFPEmp     : baseCotAT * _ssEmpFP / 100;
     // AT/EP: personalizado empleado > empresa (CNAE real) > grupo > media
     final tipoAT      = config.porcentajeATPersonalizado
         ?? tipoAtEmpresa
         ?? config.grupoCotizacion?.tipoATOrientativo
         ?? _ssEmpAT;
-    final ssEmpAT_    = esFormacion ? _formATEmp : baseCot * tipoAT / 100;
+    final ssEmpAT_    = esFormacion ? _formATEmp : baseCotAT * tipoAT / 100;
     final ssMeiEmp    = esFormacion ? 0.0        : baseCot * _ssMeiEmp / 100;
 
     // ── Embargo judicial (art. 607 LEC) ──────────────────────────────────────

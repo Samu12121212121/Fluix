@@ -630,8 +630,10 @@ class NominaPdfService {
     Nomina n, {
     required String nombreEmpresa,
   }) {
+    // T25: la base de contingencias comunes no incluye horas extra; la
+    // diferencia con la remuneración es la prorrata de pagas extra.
     final remuneracionMensual = n.salarioBrutoMensual + n.complementos +
-        n.importeHorasExtra + n.retribucionesEspecie;
+        n.retribucionesEspecie;
     final prorrataExtras = n.baseCotizacion - remuneracionMensual;
     final prorrataPositiva = prorrataExtras > 0 ? prorrataExtras : 0.0;
 

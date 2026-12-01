@@ -129,7 +129,7 @@
 - [x] **T24 · Nómina: prorrata duplicada.** `nominas_service.dart:~530`: con pagas
   prorrateadas `salarioBase = anual/numPagas` y `prorrata = anual/12 − anual/numPagas`.
   Añadir test que compruebe `totalDevengos`.
-- [ ] **T25 · Nómina: base de cotización e IRPF.** Base = salario mensual + prorrata de extras
+- [~] **T25 · Nómina: base de cotización e IRPF.** Base = salario mensual + prorrata de extras
   (sin la paga del mes ni horas extra para CC); proyección anual de IRPF sin multiplicar la
   paga extra. Revisar tipos de cuota de solidaridad 2026 con fuente oficial.
 - [x] **T26 · Finiquito.** Vacaciones devengadas desde el 1 de enero (o inicio si es posterior);
@@ -253,3 +253,8 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T36 (parcial) · (este commit) · utils/fechasMadrid.ts (diaMadrid, horaMadrid; probado con cambios de hora)
   aplicado a generarFacturasResumenTpv, cerrarCaja y scheduledTareasVencenHoy. PENDIENTE: setHours(8) de
   calcularProximaFecha (tareas recurrentes) sigue en UTC.
+- 2026-12-01 · T25 (parcial) · (este commit) · base CC = remuneración + prorrata de extras, sin paga del mes ni HE;
+  base AT/desempleo/FP/FOGASA con HE; solidaridad sobre remuneración cotizable; IRPF proyecta devengo ordinario +
+  pagas extra pendientes. PENDIENTE: tipos de la cuota de solidaridad 2026 (código usa 0,10/0,82 · 0,10/0,90 ·
+  0,12/1,05; contrastar con la Orden de cotización 2026); tipo AT por defecto 1,75 % (ambulancias) para todos;
+  el PDF calcula el «tipo AT» dividiendo por la base CC (con HE sale algo alto). Sin ejecutar tests (no hay Flutter).
