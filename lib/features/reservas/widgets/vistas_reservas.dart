@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../modelo/reserva_vista.dart';
+import 'paleta_reservas.dart';
 import 'tarjeta_reserva.dart';
 
 DateTime _dia(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -80,7 +81,8 @@ class _VistaHoyState extends State<VistaHoy> {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
+    const color = PaletaReservas.primario;
+    final p = PaletaReservas.actual;
     final hoy = _dia(DateTime.now());
     final reservas = _delDia(widget.todas, _sel);
     final conf = reservas.where((r) => r.estado == EstadoReserva.confirmada).length;
@@ -88,7 +90,7 @@ class _VistaHoyState extends State<VistaHoy> {
 
     return Column(children: [
       Container(
-        color: Colors.white,
+        color: p.superficie,
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(children: [
           Padding(
@@ -136,7 +138,7 @@ class _VistaHoyState extends State<VistaHoy> {
                               color: esSel ? Colors.white70 : Colors.grey[500])),
                       const SizedBox(height: 3),
                       Text('${dia.day}', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold,
-                          color: esSel ? Colors.white : Colors.black87)),
+                          color: esSel ? Colors.white : p.texto)),
                       const SizedBox(height: 3),
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         if (tieneConf) _punto(esSel ? Colors.white : EstadoReserva.color(EstadoReserva.confirmada)),
@@ -151,11 +153,11 @@ class _VistaHoyState extends State<VistaHoy> {
         ]),
       ),
       Container(
-        color: const Color(0xFFF5F7FA),
+        color: p.franja,
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(children: [
           Expanded(child: Text(_cap(DateFormat('EEEE, d MMMM', 'es').format(_sel)),
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14))),
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: p.texto))),
           if (conf > 0) ChipContador('$conf conf.', EstadoReserva.color(EstadoReserva.confirmada)),
           const SizedBox(width: 6),
           if (pend > 0) ChipContador('$pend pend.', EstadoReserva.color(EstadoReserva.pendiente)),
@@ -207,20 +209,21 @@ class _VistaSemanaState extends State<VistaSemana> {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
+    const color = PaletaReservas.primario;
+    final p = PaletaReservas.actual;
     final hoy = _dia(DateTime.now());
     final semana = List.generate(7, (i) => _lunes.add(Duration(days: i)));
 
     return Column(children: [
       Container(
-        color: Colors.white,
+        color: p.superficie,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         child: Row(children: [
           IconButton(icon: const Icon(Icons.chevron_left), color: color,
               onPressed: () => setState(() => _lunes = _lunes.subtract(const Duration(days: 7)))),
           Expanded(child: Center(child: Text(
               '${DateFormat('d MMM', 'es').format(semana.first)} – ${DateFormat('d MMM yyyy', 'es').format(semana.last)}',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)))),
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: p.texto)))),
           IconButton(icon: const Icon(Icons.chevron_right), color: color,
               onPressed: () => setState(() => _lunes = _lunes.add(const Duration(days: 7)))),
           TextButton(onPressed: () => setState(_irAHoy), child: const Text('Hoy', style: TextStyle(fontSize: 12))),
@@ -239,14 +242,14 @@ class _VistaSemanaState extends State<VistaSemana> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
-                  color: esHoy ? color : Colors.white,
+                  color: esHoy ? color : p.superficie,
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4, offset: const Offset(0, 2))],
                 ),
                 child: Row(children: [
                   Text(_cap(DateFormat('EEEE d', 'es').format(dia)),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14,
-                          color: esHoy ? Colors.white : Colors.black87)),
+                          color: esHoy ? Colors.white : p.texto)),
                   const Spacer(),
                   if (conf > 0) ChipContador('$conf conf.', esHoy ? Colors.white : EstadoReserva.color(EstadoReserva.confirmada),
                       colorTexto: esHoy ? color : null),
@@ -303,15 +306,20 @@ class _VistaEstadosState extends State<VistaEstados> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
+    final p = PaletaReservas.actual;
     final porEstado = {
       for (final g in _grupos) g.$1: widget.todas.where((r) => r.estado == g.$1).toList(),
     };
     return Column(children: [
       Container(
-        color: Colors.white,
+        color: p.superficie,
         child: TabBar(
           controller: _tc,
           isScrollable: true,
+          labelColor: PaletaReservas.primario,
+          unselectedLabelColor: p.secundario,
+          indicatorColor: PaletaReservas.primario,
+          dividerColor: p.borde,
           tabAlignment: TabAlignment.start,
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           unselectedLabelStyle: const TextStyle(fontSize: 12),

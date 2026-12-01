@@ -1,12 +1,17 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../../core/layout/fluix_module_actions.dart';
+import '../../../core/utils/app_settings.dart';
 import '../../../core/utils/permisos_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 import '../../../core/widgets/flux_toast.dart';
 import '../modelo/reserva_vista.dart';
 import '../servicios/reservas_service.dart';
 import '../widgets/form_nueva_reserva.dart';
+import '../widgets/paleta_reservas.dart';
+import '../widgets/panel_reservas.dart';
 import '../widgets/vistas_reservas.dart';
 import 'configuracion_reservas_screen.dart';
 
@@ -20,20 +25,47 @@ class ModuloReservasScreen extends StatefulWidget {
   final SesionUsuario? sesion;
   /// Canal preseleccionado (p. ej. 'web' al venir desde el módulo Web).
   final String? canalInicial;
-  const ModuloReservasScreen({super.key, required this.empresaId, this.sesion, this.canalInicial});
+  /// Solo para pruebas: sustituye la lectura de Firestore.
+  @visibleForTesting
+  final Stream<List<ReservaVista>>? streamPrueba;
+  const ModuloReservasScreen({super.key, required this.empresaId, this.sesion, this.canalInicial, this.streamPrueba});
 
   @override
   State<ModuloReservasScreen> createState() => _ModuloReservasScreenState();
 }
 
 class _ModuloReservasScreenState extends State<ModuloReservasScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tc = TabController(length: 3, vsync: this);
-  late final Stream<List<ReservaVista>> _stream = ReservasService().stream(
+  static const _anchoEscritorio = 900.0;
+
+  late final TabController _tc = TabController(length: 3, vsync: this)
+    ..addListener(() { if (mounted) setState(() {}); });
+  late final Stream<List<ReservaVista>> _stream = widget.streamPrueba ?? ReservasService().stream(
     widget.empresaId,
     desde: DateTime.now().subtract(const Duration(days: 90)),
   );
-  late String? _canal = widget.canalInicial;
-  String? _profesional;
+  late FiltroReservas _filtro = FiltroReservas(canal: widget.canalInicial);
+  bool _accionesEnCabecera = false;
+
+  /// Dentro del panel del dashboard (escritorio/tablet) el módulo no es una
+  /// ruta propia: usa la cabecera y el menú lateral del dashboard.
+  bool get _embebido => ModalRoute.of(context)?.isFirst ?? true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_embebido && !_accionesEnCabecera) {
+      _accionesEnCabecera = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          context.read<FluixModuleActionsNotifier>().setActions([
+            IconButton(icon: const Icon(Icons.add_rounded), tooltip: 'Nueva reserva', onPressed: _nueva),
+            IconButton(icon: const Icon(Icons.tune_rounded), tooltip: 'Configuración de reservas', onPressed: _configurar),
+          ]);
+        } catch (_) {/* sin cabecera de dashboard */}
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -41,89 +73,188 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
     super.dispose();
   }
 
-  List<ReservaVista> _filtrar(List<ReservaVista> todas) => todas.where((r) {
-        if (_canal != null && r.canal != _canal) return false;
-        if (_profesional != null && r.profesional != _profesional) return false;
-        return true;
-      }).toList();
+  void _nueva() => FormNuevaReserva.mostrar(context, empresaId: widget.empresaId);
+
+  void _configurar() => Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
+      ));
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
-      appBar: FluixAppBar(
-        titulo: 'Reservas',
-        showLeading: Navigator.of(context).canPop(),
-        extraActions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Configuración de reservas',
-            onPressed: () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
-            )),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete_sweep_outlined),
-            tooltip: 'Borrar reservas pasadas',
-            onPressed: _confirmarBorrarPasadas,
-          ),
-        ],
-      ),
-      body: StreamBuilder<List<ReservaVista>>(
-        stream: _stream,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return VacioReservas(icono: Icons.error_outline, mensaje: 'No se pudieron cargar las reservas\n${snap.error}');
-          }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final todas = snap.data!;
-          final filtradas = _filtrar(todas);
-          final pendientes = filtradas.where((r) => r.pendiente).length;
-
-          return Column(children: [
-            Container(
-              color: Colors.white,
-              child: TabBar(
-                controller: _tc,
-                indicatorColor: const Color(0xFF3B82F6),
-                labelColor: const Color(0xFF3B82F6),
-                unselectedLabelColor: Colors.grey.shade500,
-                labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                tabs: const [
-                  Tab(icon: Icon(Icons.today, size: 16), text: 'Día'),
-                  Tab(icon: Icon(Icons.view_week, size: 16), text: 'Semana'),
-                  Tab(icon: Icon(Icons.list_alt, size: 16), text: 'Estados'),
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppSettings.darkMode,
+      builder: (context, oscuro, _) => LayoutBuilder(builder: (context, c) {
+        final escritorio = c.maxWidth >= _anchoEscritorio;
+        final p = PaletaReservas.actual;
+        return Scaffold(
+          backgroundColor: p.fondo,
+          appBar: _embebido ? null : FluixAppBar(
+            titulo: 'Reservas',
+            showLeading: true,
+            extraActions: [
+              IconButton(icon: const Icon(Icons.tune_rounded), tooltip: 'Configuración de reservas', onPressed: _configurar),
+              PopupMenuButton<String>(
+                tooltip: 'Más opciones',
+                onSelected: (v) { if (v == 'borrar') _confirmarBorrarPasadas(); },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'borrar', child: ListTile(
+                    dense: true, contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.delete_sweep_outlined), title: Text('Borrar reservas pasadas'),
+                  )),
                 ],
               ),
-            ),
-            if (pendientes > 0) _avisoPendientes(pendientes),
-            _filtros(todas),
-            const Divider(height: 1),
-            Expanded(
-              child: TabBarView(controller: _tc, children: [
-                VistaHoy(todas: filtradas, empresaId: widget.empresaId),
-                VistaSemana(todas: filtradas, empresaId: widget.empresaId),
-                VistaEstados(todas: filtradas, empresaId: widget.empresaId),
-              ]),
-            ),
-          ]);
-        },
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab_reservas',
-        onPressed: () => FormNuevaReserva.mostrar(context, empresaId: widget.empresaId),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Nueva reserva', style: TextStyle(fontWeight: FontWeight.w600)),
-        backgroundColor: const Color(0xFF3B82F6),
-        foregroundColor: Colors.white,
-      ),
+            ],
+          ),
+          body: StreamBuilder<List<ReservaVista>>(
+            stream: _stream,
+            builder: (context, snap) {
+              if (snap.hasError) {
+                return VacioReservas(icono: Icons.error_outline, mensaje: 'No se pudieron cargar las reservas\n${snap.error}');
+              }
+              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              final todas = snap.data!;
+              final filtradas = todas.where(_filtro.admite).toList();
+              return escritorio ? _escritorio(todas, filtradas, p) : _movil(todas, filtradas, p);
+            },
+          ),
+          floatingActionButton: escritorio ? null : FloatingActionButton.extended(
+            heroTag: 'fab_reservas',
+            onPressed: _nueva,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Nueva reserva', style: TextStyle(fontWeight: FontWeight.w600)),
+            backgroundColor: PaletaReservas.primario,
+            foregroundColor: Colors.white,
+          ),
+        );
+      }),
     );
   }
+
+  // ── Escritorio: menú lateral de filtros + cifras + vista ──────────────────
+  Widget _escritorio(List<ReservaVista> todas, List<ReservaVista> filtradas, PaletaReservas p) {
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      PanelLateralReservas(
+        todas: todas,
+        filtro: _filtro,
+        onFiltro: (f) => setState(() => _filtro = f),
+        onNueva: _nueva,
+        onConfigurar: _configurar,
+        onBorrarPasadas: _confirmarBorrarPasadas,
+      ),
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ResumenReservas(cifras: CifrasReservas.de(todas), onPorConfirmar: () => _tc.animateTo(2)),
+            const SizedBox(height: 16),
+            Expanded(
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: p.superficie,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: p.borde),
+                ),
+                child: Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Row(children: [
+                      Text(_tituloVista, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: p.texto)),
+                      if (!_filtro.vacio) ...[
+                        const SizedBox(width: 10),
+                        InputChip(
+                          label: Text([
+                            if (_filtro.canal != null) CanalReserva.etiqueta(_filtro.canal!),
+                            if (_filtro.profesional != null) _filtro.profesional!,
+                          ].join(' · '), style: const TextStyle(fontSize: 12)),
+                          onDeleted: () => setState(() => _filtro = const FiltroReservas()),
+                        ),
+                      ],
+                      const Spacer(),
+                      _selectorVista(p),
+                    ]),
+                  ),
+                  Divider(height: 1, color: p.borde),
+                  Expanded(child: _vistas(filtradas)),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  String get _tituloVista => const ['Agenda del día', 'Semana', 'Por estado'][_tc.index];
+
+  Widget _selectorVista(PaletaReservas p) {
+    const opciones = [(Icons.today, 'Día'), (Icons.view_week, 'Semana'), (Icons.list_alt, 'Estados')];
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: p.franja, borderRadius: BorderRadius.circular(10)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < opciones.length; i++)
+          Material(
+            color: _tc.index == i ? p.superficie : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            elevation: _tc.index == i ? 1 : 0,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _tc.animateTo(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Row(children: [
+                  Icon(opciones[i].$1, size: 15, color: _tc.index == i ? PaletaReservas.primario : p.secundario),
+                  const SizedBox(width: 6),
+                  Text(opciones[i].$2, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600,
+                      color: _tc.index == i ? PaletaReservas.primario : p.secundario)),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  // ── Móvil / tablet: cifras compactas, pestañas, chips de filtro ───────────
+  Widget _movil(List<ReservaVista> todas, List<ReservaVista> filtradas, PaletaReservas p) {
+    final pendientes = filtradas.where((r) => r.pendiente).length;
+    return Column(children: [
+      ResumenReservas(cifras: CifrasReservas.de(todas), compacto: true, onPorConfirmar: () => _tc.animateTo(2)),
+      Divider(height: 1, color: p.borde),
+      Container(
+        color: p.superficie,
+        child: TabBar(
+          controller: _tc,
+          indicatorColor: PaletaReservas.primario,
+          labelColor: PaletaReservas.primario,
+          unselectedLabelColor: p.secundario,
+          dividerColor: p.borde,
+          labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          tabs: const [
+            Tab(height: 44, child: _EtiquetaTab(Icons.today, 'Día')),
+            Tab(height: 44, child: _EtiquetaTab(Icons.view_week, 'Semana')),
+            Tab(height: 44, child: _EtiquetaTab(Icons.list_alt, 'Estados')),
+          ],
+        ),
+      ),
+      if (pendientes > 0) _avisoPendientes(pendientes),
+      FiltrosReservasChips(todas: todas, filtro: _filtro, onFiltro: (f) => setState(() => _filtro = f)),
+      Divider(height: 1, color: p.borde),
+      Expanded(child: _vistas(filtradas)),
+    ]);
+  }
+
+  Widget _vistas(List<ReservaVista> filtradas) => TabBarView(controller: _tc, children: [
+        VistaHoy(todas: filtradas, empresaId: widget.empresaId),
+        VistaSemana(todas: filtradas, empresaId: widget.empresaId),
+        VistaEstados(todas: filtradas, empresaId: widget.empresaId),
+      ]);
 
   Widget _avisoPendientes(int n) {
     final c = EstadoReserva.color(EstadoReserva.pendiente);
     return Material(
-      color: c.withValues(alpha: 0.08),
+      color: c.withValues(alpha: 0.10),
       child: InkWell(
         onTap: () => _tc.animateTo(2),
         child: Padding(
@@ -142,54 +273,6 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
     );
   }
 
-  Widget _filtros(List<ReservaVista> todas) {
-    final porCanal = <String, int>{};
-    for (final r in todas) {
-      porCanal[r.canal] = (porCanal[r.canal] ?? 0) + 1;
-    }
-    final profesionales = todas.map((r) => r.profesional).whereType<String>().toSet().toList()..sort();
-
-    return Container(
-      height: 52,
-      color: Colors.white,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        children: [
-          FilterChip(
-            label: Text('Todas · ${todas.length}'),
-            selected: _canal == null && _profesional == null,
-            onSelected: (_) => setState(() { _canal = null; _profesional = null; }),
-          ),
-          const SizedBox(width: 8),
-          for (final c in CanalReserva.todos)
-            if ((porCanal[c] ?? 0) > 0 || _canal == c)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: FilterChip(
-                  avatar: Icon(CanalReserva.icono(c), size: 14, color: CanalReserva.color(c)),
-                  label: Text('${CanalReserva.etiqueta(c)} · ${porCanal[c] ?? 0}', style: const TextStyle(fontSize: 12)),
-                  selected: _canal == c,
-                  onSelected: (_) => setState(() => _canal = _canal == c ? null : c),
-                ),
-              ),
-          if (profesionales.isNotEmpty)
-            const Padding(padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4), child: VerticalDivider(width: 1)),
-          for (final p in profesionales)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilterChip(
-                avatar: const Icon(Icons.person, size: 14),
-                label: Text(p, style: const TextStyle(fontSize: 12)),
-                selected: _profesional == p,
-                onSelected: (_) => setState(() => _profesional = _profesional == p ? null : p),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _confirmarBorrarPasadas() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -200,8 +283,8 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
           Text('Borrar reservas pasadas'),
         ]),
         content: Text(
-          'Se eliminarán las reservas${_canal != null ? ' de ${CanalReserva.etiqueta(_canal!)}' : ''}'
-          '${_profesional != null ? ' de $_profesional' : ''} cuya fecha ya ha pasado.\n\n'
+          'Se eliminarán las reservas${_filtro.canal != null ? ' de ${CanalReserva.etiqueta(_filtro.canal!)}' : ''}'
+          '${_filtro.profesional != null ? ' de ${_filtro.profesional}' : ''} cuya fecha ya ha pasado.\n\n'
           'Esta acción no se puede deshacer.',
         ),
         actions: [
@@ -220,7 +303,7 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
       final db = FirebaseFirestore.instance;
       final snap = await db.collection('empresas').doc(widget.empresaId).collection('reservas').get();
       final ahora = DateTime.now();
-      final aBorrar = _filtrar(snap.docs.map(ReservaVista.desdeDoc).toList())
+      final aBorrar = snap.docs.map(ReservaVista.desdeDoc).where(_filtro.admite)
           .where((r) => r.fechaHora != null && r.fechaHora!.isBefore(ahora))
           .toList();
       var batch = db.batch();
@@ -239,4 +322,17 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
       if (mounted) FluxToast.error(context, 'Error: $e');
     }
   }
+}
+
+class _EtiquetaTab extends StatelessWidget {
+  final IconData icono;
+  final String texto;
+  const _EtiquetaTab(this.icono, this.texto);
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icono, size: 16),
+        const SizedBox(width: 5),
+        Flexible(child: Text(texto, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      ]);
 }

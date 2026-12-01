@@ -171,6 +171,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     _AppTile('dashboard',     Icons.grid_view_rounded,           'Dashboard',    Color(0xFF3B82F6)),
     _AppTile('facturacion',   Icons.receipt_long_rounded,        'Facturación',  Color(0xFF10B981)),
     _AppTile('clientes',      Icons.people_alt_rounded,          'Clientes',     Color(0xFF3B82F6)),
+    _AppTile('reservas',      Icons.calendar_month_rounded,      'Reservas',     Color(0xFF6366F1)),
     _AppTile('web',           Icons.language_rounded,            'Web',          Color(0xFF22D3EE)),
     _AppTile('tpv',           Icons.point_of_sale_rounded,       'TPV',          Color(0xFFF59E0B)),
     _AppTile('personal',      Icons.badge_rounded,               'Personal',     Color(0xFF8B5CF6)),
@@ -284,7 +285,6 @@ class _PantallaDashboardState extends State<PantallaDashboard>
   };
 
   static const _kFolderTiles = [
-    _AppTile('reservas',       Icons.calendar_month_rounded,      'Reservas',     Color(0xFF8B5CF6)),
     _AppTile('fichaje',        Icons.schedule_rounded,            'Fichaje',      Color(0xFF14B8A6)),
     _AppTile('vacaciones',     Icons.beach_access_rounded,        'Vacaciones',   Color(0xFF0EA5E9)),
     _AppTile('servicios',      Icons.build_rounded,               'Servicios',    Color(0xFFF97316)),
@@ -3259,6 +3259,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       if (_enPlan('dashboard'))                      _SidebarItem(Icons.dashboard_rounded,       'Dashboard',     'dashboard'),
       if (_enPlan('facturacion'))                    _SidebarItem(Icons.receipt_long_rounded,    'Facturación',   'facturacion'),
       if (_enPlan('clientes'))                       _SidebarItem(Icons.people_alt_rounded,      'Clientes',      'clientes'),
+      if (_enPlan('reservas') && !_esNazari)         _SidebarItem(Icons.calendar_month_rounded,  'Reservas',      'reservas'),
       if (_enPlan('pedidos'))                        _SidebarItem(Icons.inventory_2_rounded,     'Pedidos',       'pedidos'),
       if (_enPlan('tpv'))                            _SidebarItem(Icons.point_of_sale_rounded,   'TPV',           'tpv'),
       if (_enPlan('tareas') && !_esNazari)           _SidebarItem(Icons.task_alt_rounded,        'Tareas',        'tareas'),

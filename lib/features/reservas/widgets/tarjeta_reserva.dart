@@ -5,6 +5,7 @@ import '../../../core/widgets/flux_toast.dart';
 import '../modelo/reserva_vista.dart';
 import '../pantallas/detalle_reserva_screen.dart';
 import '../servicios/reservas_service.dart';
+import 'paleta_reservas.dart';
 
 /// Tarjeta de una reserva (cualquier canal). Si está pendiente muestra
 /// «Aceptar» / «Rechazar» sin tener que abrir el detalle.
@@ -26,8 +27,11 @@ class TarjetaReserva extends StatelessWidget {
     final color = EstadoReserva.color(r.estado);
     final fecha = r.fechaHora ?? DateTime.now();
     final canalColor = CanalReserva.color(r.canal);
+    final p = PaletaReservas.actual;
 
     return Card(
+      color: p.superficie,
+      surfaceTintColor: Colors.transparent,
       margin: const EdgeInsets.only(bottom: 8),
       elevation: compact ? 0.5 : 1.5,
       shape: RoundedRectangleBorder(
@@ -62,7 +66,7 @@ class TarjetaReserva extends StatelessWidget {
                   Row(children: [
                     Expanded(
                       child: Text(r.nombre,
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: p.texto),
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     _Etiqueta(
@@ -72,7 +76,7 @@ class TarjetaReserva extends StatelessWidget {
                     ),
                   ]),
                   if (r.servicio != null)
-                    Text(r.servicio!, style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                    Text(r.servicio!, style: TextStyle(color: p.secundario, fontSize: 12),
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                   if (!compact)
                     Wrap(spacing: 10, children: [
@@ -86,7 +90,7 @@ class TarjetaReserva extends StatelessWidget {
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 if (r.precio != null)
                   Text('€${r.precio!.toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: p.texto)),
                 const SizedBox(height: 4),
                 Tooltip(
                   message: EstadoReserva.etiqueta(r.estado),
