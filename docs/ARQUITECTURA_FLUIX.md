@@ -599,9 +599,14 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
 * **`explorar_negocios`** (4 / 3.565): app del **cliente final** — mapa (`flutter_map`),
   favoritos, notificaciones, GPS.
 * **`reservas_cliente`**: reservar desde esa app. **`perfil_cliente`**: monedero, trofeos.
-* **`fidelizacion`** (6 / 1.480): **tarjeta de sellos** con QR; el negocio escanea el QR del
-  cliente (check-in) y el cliente canjea recompensas con otro QR. CFs `onCheckinFidelizacion`,
-  `onCanjeRecompensa`, `marcarQRsExpirados` (cada hora), `verificarCaducidadSellos` (03:00).
+* **`fidelizacion`** (6 / 1.480): **tarjeta de sellos** con QR. El check-in lo hace la app del
+  **cliente** (`FidelizacionService`), que escribe su propia `usuarios/{uid}/tarjetas_sellos`;
+  el negocio confirma el canje con otro QR. CFs `onCheckinFidelizacion`, `onCanjeRecompensa`
+  (solo notifican), `marcarQRsExpirados` (cada hora), `verificarCaducidadSellos` (03:00).
+  ⚠️ El cliente puede escribir sus sellos y recompensas; `confirmarCanje` escribe en la tarjeta
+  de otro usuario (las reglas lo impiden) y lee después de escribir en la transacción.
+* ⚠️ Hay dos saldos de monedas: `usuarios.monedas` (editable por el propio usuario) y
+  `usuarios/{uid}/monedero/main` (escritura denegada al cliente, que es quien intenta escribirlo).
 * **Gamificación** (`trofeos`, `tienda_monedas`): trofeos que dan monedas
   (`onCitaCompletadaTrofeos`, `onResenaCreadaTrofeos`, `fanNumero1Job` el día 1 de cada mes)
   y una **tienda de monedas**.
@@ -772,6 +777,9 @@ La app trata la revisión en `invoice_result_screen`.
   conversión de divisa con el BCE.
 * **Validaciones:** NIF/CIF/NIE (`validador_nif_cif_test`), VIES (`validacion_fiscal_service`
   → `ec.europa.eu`).
+* ⚠️ Los modelos (303, 130, 347, 390) solo leen `facturas` y `facturas_recibidas`. Las ventas
+  del TPV que no se convierten en factura (por defecto `resumenDiario` con
+  `generar_automaticamente: false`) no entran en ningún modelo.
 * **Plan:** pack Fiscal AI.
 
 ---
