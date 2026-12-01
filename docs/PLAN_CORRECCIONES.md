@@ -166,7 +166,7 @@
 - [ ] **T42 · Envío AEAT.** Revisar endpoint/operación (`RegFactuSistemaFacturacion`), no
   anidar `<?xml?>` dentro del SOAP; crear `anularFacturaVerifactu` y
   `verificarIntegridadCadena` o quitar sus llamadas.
-- [ ] **T43 · 303.** Criterio de caja sin ventana de 120 días; intracomunitarias en sus
+- [~] **T43 · 303.** Criterio de caja sin ventana de 120 días; intracomunitarias en sus
   casillas; quitar `GB`; tipos 0 %/exentas/recargo; cuotas a compensar.
 - [ ] **T44 · 130.** Gastos deducibles completos (nóminas, SS, gastos sin IVA); casilla 05.
 - [ ] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
@@ -258,3 +258,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   pagas extra pendientes. PENDIENTE: tipos de la cuota de solidaridad 2026 (código usa 0,10/0,82 · 0,10/0,90 ·
   0,12/1,05; contrastar con la Orden de cotización 2026); tipo AT por defecto 1,75 % (ambulancias) para todos;
   el PDF calcula el «tipo AT» dividiendo por la base CC (con HE sale algo alto). Sin ejecutar tests (no hay Flutter).
+- 2026-12-01 · T43 (parcial) · (este commit) · 303 con criterio de caja busca por fecha_pago; 'GB' fuera de la lista UE
+  (303, facturación y 349). PENDIENTE: casillas de intracomunitarias, 0 %/exentas/recargo, cuotas a compensar,
+  devengo forzoso del criterio de caja a 31/12 del año siguiente.

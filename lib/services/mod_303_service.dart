@@ -69,7 +69,8 @@ class Mod303Service {
     if (limpio.length < 2) return false;
     final prefijo = limpio.substring(0, 2);
     const codigos = {
-      'AT','BE','BG','CY','HR','CZ','DE','DK','EE','EL','FI','FR','GB','HU',
+      // T43: sin 'GB' (Reino Unido no es UE desde 2021; Irlanda del Norte = 'XI').
+      'AT','BE','BG','CY','HR','CZ','DE','DK','EE','EL','FI','FR','HU',
       'IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK','XI'
     };
     return codigos.contains(prefijo);
@@ -88,10 +89,18 @@ class Mod303Service {
     final criterio = await _obtenerCriterioIVA(empresaId);
 
     // Obtener facturas emitidas y recibidas con ventana amplia y filtrar por criterio
+    // T43: con criterio de caja se buscan por fecha de cobro/pago. Antes se
+    // buscaba por emisión en una ventana de 120 días y se perdían las facturas
+    // emitidas antes y cobradas dentro del trimestre.
+    final campoEmitidas =
+        criterio == CriterioIVA.caja ? 'fecha_pago' : 'fecha_emision';
+    final campoRecibidas =
+        criterio == CriterioIVA.caja ? 'fecha_pago' : 'fecha_recepcion';
     final facturasEmitidas = (await _obtenerFacturasEmitidas(
       empresaId,
-      fechaInicio.subtract(const Duration(days: 120)),
+      fechaInicio,
       fechaFin,
+      campo: campoEmitidas,
     ))
         .where((f) => _incluyeEmitida(f, criterio, fechaInicio, fechaFin))
         .where((f) => !_esFacturaIntracomunitaria(f))
@@ -99,8 +108,9 @@ class Mod303Service {
 
     final facturasRecibidas = (await _obtenerFacturasRecibidas(
       empresaId,
-      fechaInicio.subtract(const Duration(days: 120)),
+      fechaInicio,
       fechaFin,
+      campo: campoRecibidas,
     ))
         .where((f) => _incluyeRecibida(f, criterio, fechaInicio, fechaFin))
         .where((f) => !_esFacturaRecibidaIntracomunitaria(f))
@@ -116,14 +126,15 @@ class Mod303Service {
   Future<List<Factura>> _obtenerFacturasEmitidas(
     String empresaId,
     DateTime inicio,
-    DateTime fin,
-  ) async {
+    DateTime fin, {
+    String campo = 'fecha_emision',
+  }) async {
     final snap = await _db
         .collection('empresas')
         .doc(empresaId)
         .collection('facturas')
-        .where('fecha_emision', isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
-        .where('fecha_emision', isLessThan: Timestamp.fromDate(fin))
+        .where(campo, isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
+        .where(campo, isLessThan: Timestamp.fromDate(fin))
         .get();
 
     return snap.docs
@@ -136,14 +147,15 @@ class Mod303Service {
   Future<List<FacturaRecibida>> _obtenerFacturasRecibidas(
     String empresaId,
     DateTime inicio,
-    DateTime fin,
-  ) async {
+    DateTime fin, {
+    String campo = 'fecha_recepcion',
+  }) async {
     final snap = await _db
         .collection('empresas')
         .doc(empresaId)
         .collection('facturas_recibidas')
-        .where('fecha_recepcion', isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
-        .where('fecha_recepcion', isLessThan: Timestamp.fromDate(fin))
+        .where(campo, isGreaterThanOrEqualTo: Timestamp.fromDate(inicio))
+        .where(campo, isLessThan: Timestamp.fromDate(fin))
         .get();
 
     return snap.docs

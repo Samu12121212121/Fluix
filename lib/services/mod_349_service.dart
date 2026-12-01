@@ -187,7 +187,7 @@ class Mod349Service {
     'EL': RegExp(r'^[0-9]{9}$'),
     'FI': RegExp(r'^[0-9]{8}$'),
     'FR': RegExp(r'^[A-Z0-9]{11}$'),
-    'GB': RegExp(r'^([A-Z0-9]{5}|[A-Z0-9]{9}|[A-Z0-9]{12})$'),
+    // T43: 'GB' eliminado — el 349 solo recoge operaciones con la UE.
     'HU': RegExp(r'^[0-9]{8}$'),
     'IE': RegExp(r'^[A-Z0-9]{8,9}$'),
     'IT': RegExp(r'^[0-9]{11}$'),

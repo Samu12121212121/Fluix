@@ -1198,7 +1198,8 @@ class FacturacionService {
     if (limpio.length < 2) return false;
     final prefijo = limpio.substring(0, 2);
     const codigos = {
-      'AT','BE','BG','CY','HR','CZ','DE','DK','EE','EL','FI','FR','GB','HU',
+      // T43: sin 'GB' (no es UE desde 2021; Irlanda del Norte = 'XI').
+      'AT','BE','BG','CY','HR','CZ','DE','DK','EE','EL','FI','FR','HU',
       'IE','IT','LT','LU','LV','MT','NL','PL','PT','RO','SE','SI','SK','XI'
     };
     return codigos.contains(prefijo);
