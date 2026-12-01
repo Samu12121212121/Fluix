@@ -14,6 +14,10 @@ import '../domain/modelos/evento_web.dart';
 
 // ignore_for_file: avoid_print
 
+/// La caché estática de las webs la genera la Cloud Function; ver publicarCacheWeb().
+// ignore: prefer_const_declarations
+final bool _cacheDesdeAppActiva = false;
+
 class ContenidoWebService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
@@ -972,6 +976,13 @@ class ContenidoWebService {
   // Se llama (unawaited) después de cada guardar/eliminar/toggle en las 3 colecciones.
 
   Future<void> publicarCacheWeb(String empresaId) async {
+    // DESACTIVADO (2026-12): la caché de las webs la regenera ahora SOLO la Cloud Function
+    // (functions/src/nazariCache.ts) cada vez que cambia Firestore. Esta versión leía 3
+    // colecciones completas desde el móvil en cada edición, escribía en otra ruta
+    // (cache/{empresaId}/…) que ninguna web usa y con otro formato, y pisaba nada útil.
+    // Se deja el método (y sus llamadas) para no tocar más código; no hace nada.
+    if (!_cacheDesdeAppActiva) return;
+
     // En Windows/macOS/Linux los uploads de Storage pueden crashear el proceso
     // nativo. El caché JS se regenera igualmente desde los triggers de Cloud
     // Functions (nazariCache.ts) al cambiar Firestore. No es necesario aquí.
