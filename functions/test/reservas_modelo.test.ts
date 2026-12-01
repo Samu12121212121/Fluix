@@ -5,6 +5,7 @@ import * as assert from "node:assert/strict";
 import {
   canalDesdeOrigen, detectarEvento, leerReserva, normalizarEstado, parcheFormatoUnico,
 } from "../src/reservas/modelo";
+import { partesMadrid } from "../src/reservas/modelo";
 import { validarEntrada } from "../src/reservas/crearReserva";
 
 const ts = (d: Date) => ({ toDate: () => d });
@@ -99,4 +100,11 @@ test("parcheFormatoUnico solo devuelve lo que cambia", () => {
   const yaBien = parcheFormatoUnico({ estado: "pendiente", canal: "web", fecha_hora: ts(new Date()),
     nombre_cliente: "Ana", recordatorio_enviado: false, recordatorio_cliente_enviado: false });
   assert.deepEqual(yaBien, {});
+});
+
+test("partesMadrid da día y hora de España (invierno y verano)", () => {
+  // 6 dic 20:30 UTC → 21:30 en Madrid (UTC+1)
+  assert.deepEqual(partesMadrid(new Date("2026-12-06T20:30:00Z")), { fecha: "2026-12-06", hora: "21:30" });
+  // 15 jul 22:30 UTC → 00:30 del día siguiente en Madrid (UTC+2)
+  assert.deepEqual(partesMadrid(new Date("2026-07-15T22:30:00Z")), { fecha: "2026-07-16", hora: "00:30" });
 });

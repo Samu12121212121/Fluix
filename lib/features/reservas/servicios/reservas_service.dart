@@ -165,10 +165,17 @@ class ReservasService {
       'detalle_alergenos': alergenos,
       'estado': EstadoReserva.normalizar(estado),
       'fecha_hora': Timestamp.fromDate(fechaHora),
+      // Agenda del TPV (peluquería): día y hora en texto
+      'fecha': '${fechaHora.year}-${_dos(fechaHora.month)}-${_dos(fechaHora.day)}',
+      'hora_inicio': '${_dos(fechaHora.hour)}:${_dos(fechaHora.minute)}',
+      'cliente_nombre': nombre,
+      'cliente_telefono': telefono,
       'fecha_modificacion': FieldValue.serverTimestamp(),
       'gestionado_por': 'app',
     });
   }
+
+  static String _dos(int n) => n.toString().padLeft(2, '0');
 
   // ── Cliente (app Explorar) ──────────────────────────────────────────────────
 

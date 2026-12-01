@@ -19,7 +19,7 @@
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
-import { CanalReserva, EstadoReserva } from "./modelo";
+import { CanalReserva, EstadoReserva, partesMadrid } from "./modelo";
 
 const REGION = "europe-west1";
 
@@ -169,6 +169,19 @@ export async function crearReservaInterna(
   const negocioNombre = (negocio?.data().nombre as string) ||
     (empresa.data()?.nombre as string) || null;
 
+  // Campos que usa la agenda del TPV (peluquería/estética): día y hora en
+  // texto, profesional y duración (del servicio si se conoce).
+  const enMadrid = partesMadrid(fecha);
+  const profesionalId = limpiar(entrada.profesionalId, 120);
+  const servicioId = limpiar(entrada.servicioId, 120);
+  let duracion = 30;
+  if (servicioId) {
+    const serv = (await db.collection("empresas").doc(empresaId)
+      .collection("servicios").doc(servicioId).get()).data();
+    const d = Number(serv?.duracion_minutos ?? serv?.duracion);
+    if (Number.isFinite(d) && d > 0 && d <= 600) duracion = d;
+  }
+
   const ref = col.doc();
   await ref.set({
     estado,
@@ -180,8 +193,16 @@ export async function crearReservaInterna(
     telefono_cliente: limpiar(entrada.telefono, 30),
     ...(ctx.clienteUid ? { cliente_uid: ctx.clienteUid, usuario_uid: ctx.clienteUid } : {}),
     servicio: limpiar(entrada.servicio, 120),
-    servicio_id: limpiar(entrada.servicioId, 120),
-    profesional_id: limpiar(entrada.profesionalId, 120),
+    servicio_id: servicioId,
+    profesional_id: profesionalId,
+    // Compatibilidad con la agenda del TPV
+    fecha: enMadrid.fecha,
+    hora_inicio: enMadrid.hora,
+    prof_id: profesionalId,
+    duracion_minutos: duracion,
+    cliente_nombre: limpiar(entrada.nombre, 100),
+    cliente_telefono: limpiar(entrada.telefono, 30),
+    servicio_nombre: limpiar(entrada.servicio, 120),
     nombre_profesional: limpiar(entrada.profesionalNombre, 120),
     negocio_id: negocio?.id ?? null,
     negocio_nombre: negocioNombre,

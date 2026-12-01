@@ -225,3 +225,15 @@ export function parcheFormatoUnico(d: Datos): Record<string, unknown> {
   if (d.recordatorio_cliente_enviado === undefined) p.recordatorio_cliente_enviado = false;
   return p;
 }
+
+/**
+ * Día («YYYY-MM-DD») y hora («HH:mm») en hora de España. Los usa la agenda
+ * del TPV de peluquería, que busca las citas del día por estos campos.
+ */
+export function partesMadrid(fecha: Date): { fecha: string; hora: string } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(fecha).map((x) => [x.type, x.value]));
+  return { fecha: `${p.year}-${p.month}-${p.day}`, hora: `${p.hour}:${p.minute}` };
+}
