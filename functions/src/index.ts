@@ -46,7 +46,7 @@ export {
   evaluarTrofeosFidelidad,
   fanNumero1Job,
 } from "./trofeos";
-export { onInvitacionCreada } from "./invitaciones";
+export { onInvitacionCreada, aceptarInvitacion, verInvitacion } from "./invitaciones";
 export { sendResetPasswordEmail } from "./resetPassword";
 export { crearEmpleadoConCredenciales } from "./crearEmpleado";
 export { asignarAdminPlataforma } from "./adminClaims";

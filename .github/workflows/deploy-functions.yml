@@ -17,7 +17,7 @@ on:
       funciones:
         description: 'Funciones separadas por comas, o TODAS'
         required: true
-        default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu'
+        default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu,verInvitacion,aceptarInvitacion'
       confirmar:
         description: 'Escribe DESPLEGAR para confirmar'
         required: true

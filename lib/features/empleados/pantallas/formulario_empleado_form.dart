@@ -7,6 +7,7 @@ import 'package:planeag_flutter/core/widgets/flux_toast.dart';
 import '../../../domain/modelos/rol_empresa.dart';
 import '../../../domain/modelos/departamento_empresa.dart';
 import '../../../services/roles_departamentos_service.dart';
+import '../../../services/auth/invitaciones_service.dart';
 
 // Colores del sistema de diseño actual
 const _kBlue   = Color(0xFF3B82F6);
@@ -107,6 +108,40 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
     });
   }
 
+  Future<void> _ofrecerInvitacion(String correo) async {
+    if (!mounted) return;
+    final enviar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Este correo ya tiene cuenta'),
+        content: Text('$correo ya usa Fluix (por ejemplo, como cliente). '
+            'Te proponemos enviarle una invitación: al aceptarla entra con su '
+            'contraseña y queda unido a tu empresa como '
+            '${_rolSeleccionado == 'admin' ? 'administrador' : 'staff'}.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enviar invitación')),
+        ],
+      ),
+    );
+    if (enviar != true || !mounted) return;
+    try {
+      final empresa = await _firestore.collection('empresas').doc(widget.empresaId).get();
+      await InvitacionesService().enviarInvitacion(
+        email: correo,
+        rol: _rolSeleccionado == 'admin' ? 'admin' : 'staff',
+        empresaId: widget.empresaId,
+        empresaNombre: (empresa.data()?['nombre'] ?? '').toString(),
+        creadoPorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      FluxToast.exito(context, 'Invitación enviada a $correo');
+    } catch (e) {
+      if (mounted) FluxToast.error(context, 'No se pudo enviar la invitación: $e');
+    }
+  }
+
   String _generarPassword() {
     const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
     final rng = Random.secure();
@@ -177,10 +212,15 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
           nuevoUid = cred.user!.uid;
           await tempAuth.signOut();
         } on FirebaseAuthException catch (e) {
-          String msg = 'Error al crear la cuenta';
-          if (e.code == 'email-already-in-use') msg = 'Este correo ya tiene cuenta registrada.';
-          else if (e.code == 'invalid-email')   msg = 'Formato de correo no válido.';
-          else msg = e.message ?? msg;
+          if (e.code == 'email-already-in-use') {
+            // Ya tiene cuenta en Fluix (p. ej. de cliente): no se puede
+            // crear otra; se le invita y al aceptar se une con la suya.
+            await _ofrecerInvitacion(correo);
+            return;
+          }
+          final msg = e.code == 'invalid-email'
+              ? 'Formato de correo no válido.'
+              : (e.message ?? 'Error al crear la cuenta');
           if (mounted) FluxToast.error(context, msg);
           return;
         } finally {
