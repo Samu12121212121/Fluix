@@ -263,6 +263,45 @@ Timestamp? _fechaHoraTpv(String? fecha, String hora) {
   return d == null ? null : Timestamp.fromDate(d);
 }
 
+/// Reparte citas que se solapan en columnas reutilizando huecos: cada cita
+/// va a la primera columna libre de su grupo, y el grupo usa solo las
+/// columnas que de verdad necesita (antes cada cita abría una columna nueva
+/// y con muchas citas quedaba una escalera de barras finísimas).
+List<({Cita cita, int col, int total})> _empaquetarCitas(List<Cita> citas) {
+  int inicio(Cita c) {
+    final p = c.horaInicio.split(':');
+    return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
+  }
+  final orden = List<Cita>.from(citas)..sort((a, b) => inicio(a).compareTo(inicio(b)));
+  final res = <({Cita cita, int col, int total})>[];
+  var grupo = <({Cita cita, int col})>[];
+  var finCols = <int>[];
+  var finGrupo = -1;
+  void cerrar() {
+    for (final g in grupo) {
+      res.add((cita: g.cita, col: g.col, total: finCols.length));
+    }
+    grupo = [];
+    finCols = [];
+  }
+  for (final c in orden) {
+    final ini = inicio(c);
+    final fin = ini + (c.duracionMinutos > 0 ? c.duracionMinutos : 30);
+    if (grupo.isNotEmpty && ini >= finGrupo) cerrar();
+    var col = finCols.indexWhere((f) => f <= ini);
+    if (col == -1) {
+      finCols.add(fin);
+      col = finCols.length - 1;
+    } else {
+      finCols[col] = fin;
+    }
+    grupo.add((cita: c, col: col));
+    finGrupo = grupo.length == 1 ? fin : (fin > finGrupo ? fin : finGrupo);
+  }
+  cerrar();
+  return res;
+}
+
 class Cita {
   final String id;
   /// Día de la cita («yyyy-MM-dd»), si el documento lo tiene.
@@ -3640,31 +3679,10 @@ class _TodosTimelineState extends State<_TodosTimeline> {
   }
 
   /// Columnas por profesional dentro de su swim lane
-  List<Map<String, dynamic>> _columnasPorProf(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    final sorted = List<Cita>.from(citas)..sort((a, b) {
-      int toMin(Cita c) {
-        final p = c.horaInicio.split(':');
-        return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
-      }
-      return toMin(a).compareTo(toMin(b));
-    });
-    final result = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    for (final cita in sorted) {
-      bool added = false;
-      for (final g in grupos) {
-        if (g.any((x) => _seSolapan(cita, x))) { g.add(cita); added = true; break; }
-      }
-      if (!added) grupos.add([cita]);
-    }
-    for (final g in grupos) {
-      for (int i = 0; i < g.length; i++) {
-        result.add({'cita': g[i], 'col': i, 'total': g.length});
-      }
-    }
-    return result;
-  }
+  List<Map<String, dynamic>> _columnasPorProf(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'col': b.col, 'total': b.total},
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -3758,7 +3776,7 @@ class _TodosTimelineState extends State<_TodosTimeline> {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        prof.nombre.split(' ').first,
+                        prof.id.isEmpty ? prof.nombre : prof.nombre.split(' ').first,
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tema.secundario),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -4070,35 +4088,10 @@ class _TodosTimelineState extends State<_TodosTimeline> {
     );
   }
 
-  List<Map<String, dynamic>> _calcularColumnas(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    final citasOrd = List<Cita>.from(citas)..sort((a, b) {
-      int toMin(Cita c) {
-        final p = c.horaInicio.split(':');
-        return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
-      }
-      return toMin(a).compareTo(toMin(b));
-    });
-    final resultado = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    for (final cita in citasOrd) {
-      bool agregado = false;
-      for (final grupo in grupos) {
-        if (grupo.any((g) => _seSolapan(cita, g))) {
-          grupo.add(cita);
-          agregado = true;
-          break;
-        }
-      }
-      if (!agregado) grupos.add([cita]);
-    }
-    for (final grupo in grupos) {
-      for (int i = 0; i < grupo.length; i++) {
-        resultado.add({'cita': grupo[i], 'columna': i, 'totalColumnas': grupo.length});
-      }
-    }
-    return resultado;
-  }
+  List<Map<String, dynamic>> _calcularColumnas(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'columna': b.col, 'totalColumnas': b.total},
+      ];
 
   bool _seSolapan(Cita a, Cita b) {
     int toMin(Cita c) {
@@ -4335,58 +4328,10 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
   }
 
   // Calcular columnas para citas que se solapan
-  List<Map<String, dynamic>> _calcularColumnasParaCitas(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    
-    // Ordenar citas por hora de inicio
-    final citasOrdenadas = List<Cita>.from(citas)..sort((a, b) {
-      final aInicio = _getMinutosDesdeInicio(a);
-      final bInicio = _getMinutosDesdeInicio(b);
-      return aInicio.compareTo(bInicio);
-    });
-    
-    final resultado = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    
-    // Agrupar citas que se solapan
-    for (final cita in citasOrdenadas) {
-      bool agregado = false;
-      
-      for (final grupo in grupos) {
-        // Verificar si solapa con alguna cita del grupo
-        bool solapa = false;
-        for (final citaGrupo in grupo) {
-          if (_seSolapan(cita, citaGrupo)) {
-            solapa = true;
-            break;
-          }
-        }
-        
-        if (solapa) {
-          grupo.add(cita);
-          agregado = true;
-          break;
-        }
-      }
-      
-      if (!agregado) {
-        grupos.add([cita]);
-      }
-    }
-    
-    // Asignar columnas a cada cita
-    for (final grupo in grupos) {
-      for (int i = 0; i < grupo.length; i++) {
-        resultado.add({
-          'cita': grupo[i],
-          'columna': i,
-          'totalColumnas': grupo.length,
-        });
-      }
-    }
-    
-    return resultado;
-  }
+  List<Map<String, dynamic>> _calcularColumnasParaCitas(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'columna': b.col, 'totalColumnas': b.total},
+      ];
   
   int _getMinutosDesdeInicio(Cita cita) {
     final parts = cita.horaInicio.split(':');

@@ -31,10 +31,16 @@ class ReservasPruebaService {
 
     final servSnap = await emp.collection('servicios').where('activo', isEqualTo: true).limit(40).get();
     final servicios = servSnap.docs.map((d) => d.data()..['id'] = d.id).toList();
-    var profs = (await emp.collection('profesionales').limit(20).get()).docs;
-    if (profs.isEmpty) profs = (await emp.collection('empleados').limit(20).get()).docs;
-    final profesionales = profs
-        .where((d) => d.data()['activo'] != false)
+    // Mismo equipo que muestra la agenda del TPV: «profesionales» + usuarios
+    // de la empresa (y «empleados» si no hay ninguno de los anteriores).
+    final docs = [
+      ...(await emp.collection('profesionales').limit(20).get()).docs,
+      ...(await _db.collection('usuarios').where('empresa_id', isEqualTo: empresaId).limit(20).get()).docs,
+    ];
+    if (docs.isEmpty) docs.addAll((await emp.collection('empleados').limit(20).get()).docs);
+    final vistos = <String>{};
+    final profesionales = docs
+        .where((d) => d.data()['activo'] != false && vistos.add(d.id))
         .map((d) => (id: d.id, nombre: (d.data()['nombre'] ?? 'Profesional').toString()))
         .toList();
 
