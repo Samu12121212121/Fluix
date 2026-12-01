@@ -103,6 +103,7 @@ export {
 export {
   onAcentuarteCatalogoCambio,
   onAcentuarteAutoresCambio,
+  onAcentuarteOrdenAutoresCambio,
   onAcentuarteBlogCambio,
   regenerarCacheAcentuarte,
 } from "./acentuarteCache";

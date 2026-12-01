@@ -33,88 +33,20 @@ import * as admin from "firebase-admin";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
+import {
+  REGION, BUCKET, Doc, subirCache, serDoc, fechaMadrid, tsMs, porOrden, coalescer as coalescerComun,
+} from "./cacheComun";
+
+export { serDoc };
 
 const db     = admin.firestore();
-const REGION = "europe-west1";
 const EID    = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
-const BUCKET = "planeaapp-4bea4.firebasestorage.app";
-
-/** Espera para agrupar ráfagas de cambios (p. ej. reordenar 300 libros) en 1 regeneración. */
-const DEBOUNCE_MS = 2500;
-
-/** El navegador revalida siempre (304 si no cambió): cambios visibles al instante. */
-const CACHE_CONTROL = "public, no-cache, max-age=0, must-revalidate";
-
-type Doc = Record<string, unknown>;
 
 const empresa = () => db.collection("empresas").doc(EID);
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-// ── Utilidades ───────────────────────────────────────────────────────────────
-
-/** Sube un fichero JS a Storage (público, comprimido, siempre revalidable). */
-async function uploadCache(filename: string, content: string): Promise<void> {
-  const file = admin.storage().bucket(BUCKET).file(`cache/${filename}`);
-  await file.save(content, {
-    gzip: true,
-    contentType: "application/javascript; charset=utf-8",
-    metadata: { cacheControl: CACHE_CONTROL },
-  });
-  logger.info(`✅ cache/${filename} subido (${Math.round(content.length / 1024)} KB sin comprimir)`);
-}
-
-/** Serializa un doc de Firestore a JSON plano (Timestamps → ISO). */
-export function serDoc(data: FirebaseFirestore.DocumentData, id: string): Doc {
-  const out: Doc = { id, ...data };
-  for (const [k, v] of Object.entries(out)) {
-    if (v && typeof v === "object" && "toDate" in (v as object)) {
-      out[k] = (v as admin.firestore.Timestamp).toDate().toISOString();
-    }
-  }
-  return out;
-}
-
-/** Fecha 'YYYY-MM-DD' en hora de Madrid (como la ve el visitante, no en UTC). */
-function fechaMadrid(d: Date): string {
-  return d.toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
-}
-
-function tsMs(v: unknown): number {
-  if (!v) return 0;
-  if (typeof (v as { toDate?: unknown }).toDate === "function") return (v as admin.firestore.Timestamp).toDate().getTime();
-  if (typeof v === "object" && (v as { seconds?: number }).seconds) return (v as { seconds: number }).seconds * 1000;
-  const t = new Date(String(v)).getTime();
-  return isNaN(t) ? 0 : t;
-}
-
-function porOrden(a: Doc, b: Doc): number {
-  const oa = typeof a.orden === "number" ? a.orden : 9999;
-  const ob = typeof b.orden === "number" ? b.orden : 9999;
-  if (oa !== ob) return oa - ob;
-  return String(a.titulo ?? a.nombre ?? "").localeCompare(String(b.titulo ?? b.nombre ?? ""), "es");
-}
-
-/**
- * Agrupa ráfagas de cambios: cada invocación anota su "ficha", espera
- * DEBOUNCE_MS y solo regenera si nadie anotó una ficha más reciente. Si falla la
- * coordinación, regenera directamente (nunca se queda sin actualizar).
- */
-async function coalescer(nombre: string, regenerar: () => Promise<void>): Promise<void> {
-  const ref = empresa().collection("cache_estado").doc(nombre);
-  const ficha = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  try {
-    await ref.set({ ficha, solicitado: admin.firestore.FieldValue.serverTimestamp() });
-    await sleep(DEBOUNCE_MS);
-    const snap = await ref.get();
-    if (snap.get("ficha") !== ficha) {
-      logger.info(`⏭️ ${nombre}: hay un cambio más reciente, regenerará esa invocación`);
-      return;
-    }
-  } catch (e) {
-    logger.warn(`coalescer(${nombre}): sin coordinación, se regenera directamente`, e);
-  }
-  await regenerar();
-}
+/** Los ficheros de Nazarí viven en la raíz de cache/ (las URLs de la web ya apuntan ahí). */
+const uploadCache = (filename: string, content: string) => subirCache(`cache/${filename}`, content);
+const coalescer = (nombre: string, regenerar: () => Promise<void>) => coalescerComun(empresa(), nombre, regenerar);
 
 // ── Constructores de cada fichero ────────────────────────────────────────────
 
@@ -231,6 +163,8 @@ export async function regenerarPagos(data: Doc): Promise<void> {
 const CAMPOS_PESADOS = new Set([
   "contenido", "contenido_html", "html", "contenido_delta", "delta", "versiones",
   "contenido_md", "contenido_markdown", "cuerpo", "texto",
+  // Campos de importación/SEO que ningún listado usa
+  "url_original", "seo", "imagenes_contenido", "wp_id", "autor_wp_id", "categoria_ids_wp", "etiqueta_ids_wp",
 ]);
 
 function estaPublicado(p: Doc): boolean {
@@ -238,11 +172,15 @@ function estaPublicado(p: Doc): boolean {
   return p.estado === "publicado" || p.publicada === true;
 }
 
+/** El carrusel de las tarjetas del blog usa como mucho las 6 primeras imágenes. */
+const CAMPOS_GALERIA = new Set(["galeria", "imagenes"]);
+
 /** Versión ligera de una entrada para listados: sin el texto ni campos grandes. */
 export function postLigero(p: Doc): Doc {
   const out: Doc = {};
   for (const [k, v] of Object.entries(p)) {
     if (CAMPOS_PESADOS.has(k)) continue;
+    if (CAMPOS_GALERIA.has(k) && Array.isArray(v)) { out[k] = v.slice(0, 6); continue; }
     if (typeof v === "string" && v.length > 1500) continue;
     if (v && typeof v === "object" && JSON.stringify(v).length > 1500) continue;
     out[k] = v;
