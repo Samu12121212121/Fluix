@@ -107,6 +107,25 @@ async function bandejaNegocio(
   });
 }
 
+/**
+ * Actividad reciente del negocio (sin push ni campana): lo que ha hecho el
+ * propio negocio o lo que es solo informativo.
+ */
+async function actividadNegocio(
+  empresaId: string, reservaId: string, r: ReservaNormalizada,
+  tipo: string, titulo: string, cuerpo: string
+): Promise<void> {
+  await admin.firestore().collection("empresas").doc(empresaId).collection("actividad_negocio").add({
+    tipo,
+    titulo,
+    cuerpo,
+    modulo: "reservas",
+    entidad_id: reservaId,
+    canal: r.canal,
+    fecha: admin.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
 /** Avisa al cliente por el canal que le corresponde (cuenta → app; si no → email). */
 async function avisarCliente(opts: {
   r: ReservaNormalizada;
@@ -154,8 +173,12 @@ async function procesar(
     case "nueva": {
       const auto = r.estado === "confirmada";
       const titulo = `📅 Nueva reserva · ${ETIQUETA_CANAL[r.canal]}${auto ? " (confirmada)" : ""}`;
+      if (!externa) {
+        // La ha creado el propio negocio: solo actividad, sin avisos.
+        await actividadNegocio(empresaId, reservaId, r, "reservaNueva", titulo, resumen(r, fecha));
+        break;
+      }
       await bandejaNegocio(empresaId, reservaId, r, "reservaNueva", titulo, resumen(r, fecha));
-      if (!externa) break; // la ha creado el propio negocio
 
       await enviarNotificacionEquipoModulo(empresaId, "reservas", titulo, resumen(r, fecha),
         { tipo: "nueva_reserva", reserva_id: reservaId, canal: r.canal });
@@ -200,7 +223,9 @@ async function procesar(
     }
 
     case "confirmada": {
-      await bandejaNegocio(empresaId, reservaId, r, "reservaConfirmada",
+      // La confirma siempre el negocio (app o enlace del email): no se le
+      // notifica a sí mismo; queda en la actividad.
+      await actividadNegocio(empresaId, reservaId, r, "reservaConfirmada",
         "✅ Reserva confirmada", resumen(r, fecha));
       await avisarCliente({ r, empresaId, reservaId, tipo: "reserva_confirmada",
         titulo: "✅ Reserva confirmada",
@@ -211,13 +236,10 @@ async function procesar(
       if (crm?.nuevo) {
         const t = "👤 Nuevo cliente";
         const c = `${r.nombre} se ha añadido a Clientes desde una reserva (${ETIQUETA_CANAL[r.canal]})`;
-        await admin.firestore().collection("notificaciones").doc(empresaId).collection("items").add({
-          tipo: "nuevo_cliente", titulo: t, cuerpo: c, leida: false,
-          timestamp: admin.firestore.FieldValue.serverTimestamp(),
-          modulo_destino: "clientes", cliente_id: crm.clienteId, remitente_nombre: r.nombre,
+        await admin.firestore().collection("empresas").doc(empresaId).collection("actividad_negocio").add({
+          tipo: "nuevo_cliente", titulo: t, cuerpo: c, modulo: "clientes",
+          entidad_id: crm.clienteId, fecha: admin.firestore.FieldValue.serverTimestamp(),
         });
-        await enviarNotificacionEquipoModulo(empresaId, "clientes", t, c,
-          { tipo: "nuevo_cliente", cliente_id: crm.clienteId });
       }
       break;
     }
@@ -226,10 +248,15 @@ async function procesar(
       const porCliente = r.canceladaPor === "cliente";
       const titulo = porCliente ? "❌ Cancelada por el cliente" : "❌ Reserva cancelada";
       const cuerpo = resumen(r, fecha) + (porCliente && r.motivoCancelacion ? ` · Motivo: ${r.motivoCancelacion}` : "");
-      await bandejaNegocio(empresaId, reservaId, r, "reservaCancelada", titulo, cuerpo);
-      await enviarNotificacionEquipoModulo(empresaId, "reservas", titulo, cuerpo,
-        { tipo: "reserva_cancelada", reserva_id: reservaId });
-      if (porCliente) break; // el cliente ya lo sabe: lo ha hecho él
+      if (porCliente) {
+        // La ha cancelado el cliente: aviso al negocio (campana + push).
+        await bandejaNegocio(empresaId, reservaId, r, "reservaCancelada", titulo, cuerpo);
+        await enviarNotificacionEquipoModulo(empresaId, "reservas", titulo, cuerpo,
+          { tipo: "reserva_cancelada", reserva_id: reservaId });
+        break; // el cliente ya lo sabe: lo ha hecho él
+      }
+      // La ha cancelado el negocio: actividad para él y aviso al cliente.
+      await actividadNegocio(empresaId, reservaId, r, "reservaCancelada", titulo, cuerpo);
       await avisarCliente({ r, empresaId, reservaId, tipo: "reserva_cancelada",
         titulo,
         cuerpo: `Tu reserva en ${nombreNegocio} del ${fecha} ha sido cancelada` +

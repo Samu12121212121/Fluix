@@ -611,6 +611,12 @@ service cloud.firestore {
     allow update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     allow delete: if esPlataformaAdmin();
 
+    // Actividad reciente del negocio: la escribe el servidor; la ve el equipo.
+    match /actividad_negocio/{actividadId} {
+      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
+      allow write: if false;
+    }
+
     match /clientes/{clienteId} {
       // Datos personales de clientes: solo admin/propietario. El rol staff
       // no los lee aunque tenga el módulo marcado (en el TPV escribe el
