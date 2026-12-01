@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
@@ -271,11 +272,14 @@ class _ModuloServiciosScreenState extends State<ModuloServiciosScreen>
       ),
     );
     if (ok != true) return;
-    final batch = _firestore.batch();
-    for (final doc in servicios) {
-      batch.delete(doc.reference);
+    // T30: lotes de 450 (límite de 500 operaciones por batch).
+    for (var i = 0; i < servicios.length; i += 450) {
+      final batch = _firestore.batch();
+      for (final doc in servicios.skip(i).take(450)) {
+        batch.delete(doc.reference);
+      }
+      await batch.commit();
     }
-    await batch.commit();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Todos los servicios eliminados'),
@@ -321,15 +325,27 @@ class _ModuloServiciosScreenState extends State<ModuloServiciosScreen>
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv', 'txt'],
+      withData: true, // T30: en web no hay path, solo bytes
     );
     if (result == null || result.files.isEmpty) return;
 
-    final path = result.files.first.path;
-    if (path == null) return;
-
     try {
-      final content = await File(path).readAsString();
-      final rows = const CsvToListConverter(eol: '\n').convert(content);
+      final archivo = result.files.first;
+      final bytes = archivo.bytes ??
+          (archivo.path != null ? await File(archivo.path!).readAsBytes() : null);
+      if (bytes == null) return;
+      final content = utf8
+          .decode(bytes, allowMalformed: true)
+          .replaceAll('\r\n', '\n')
+          .replaceFirst('\uFEFF', '');
+      // Excel en español exporta con ';'
+      final primeraLinea = content.split('\n').first;
+      final separador = ';'.allMatches(primeraLinea).length >
+              ','.allMatches(primeraLinea).length
+          ? ';'
+          : ',';
+      final rows = CsvToListConverter(eol: '\n', fieldDelimiter: separador)
+          .convert(content);
       if (rows.isEmpty) return;
 
       // Detectar si la primera fila es cabecera
@@ -355,7 +371,9 @@ class _ModuloServiciosScreenState extends State<ModuloServiciosScreen>
 
       int importados = 0;
       int errores = 0;
-      final batch = _firestore.batch();
+      // T30: Firestore admite 500 operaciones por batch; se parte en lotes.
+      var batch = _firestore.batch();
+      var enLote = 0;
       final col = _firestore.collection('empresas').doc(widget.empresaId).collection('servicios');
 
       for (final row in datos) {
@@ -363,7 +381,7 @@ class _ModuloServiciosScreenState extends State<ModuloServiciosScreen>
         String get(int idx) => idx < row.length ? row[idx].toString().trim() : '';
         final nombre = get(iNombre);
         if (nombre.isEmpty) { errores++; continue; }
-        final precio = double.tryParse(get(iPrecio).replaceAll(',', '.')) ?? 0.0;
+        final precio = _parsearPrecio(get(iPrecio));
         final duracion = int.tryParse(get(iDuracion)) ?? 60;
         batch.set(col.doc(), {
           'nombre': nombre,
@@ -377,9 +395,14 @@ class _ModuloServiciosScreenState extends State<ModuloServiciosScreen>
           'fecha_creacion': FieldValue.serverTimestamp(),
         });
         importados++;
+        if (++enLote == 450) {
+          await batch.commit();
+          batch = _firestore.batch();
+          enLote = 0;
+        }
       }
 
-      await batch.commit();
+      if (enLote > 0) await batch.commit();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -657,11 +680,10 @@ class _FormularioServicioState extends State<_FormularioServicio> {
       final datos = {
         'nombre': _nombreCtrl.text.trim(),
         'descripcion': _descripcionCtrl.text.trim(),
-        'precio': double.tryParse(_precioCtrl.text.trim()) ?? 0.0,
+        // T30: aceptar coma decimal ("12,50") — antes se guardaba 0 €.
+        'precio': _parsearPrecio(_precioCtrl.text),
         'duracion_minutos': int.tryParse(_duracionCtrl.text.trim()) ?? 60,
         'categoria': _categoriaCtrl.text.trim().isEmpty ? 'General' : _categoriaCtrl.text.trim(),
-        'activo': true,
-        'imagenes': [],
         'empleados_ids': _empleadosSeleccionados.toList(),
         'iva_porcentaje': _ivaPorcentaje,
         'precio_con_iva': _precioConIva,
@@ -674,9 +696,15 @@ class _FormularioServicioState extends State<_FormularioServicio> {
           .collection('servicios');
 
       if (_esEdicion) {
+        // T30: editar no reactiva el servicio ni borra sus imágenes.
         await ref.doc(widget.id).update(datos);
       } else {
-        await ref.add({...datos, 'fecha_creacion': DateTime.now().toIso8601String()});
+        await ref.add({
+          ...datos,
+          'activo': true,
+          'imagenes': [],
+          'fecha_creacion': DateTime.now().toIso8601String(),
+        });
       }
 
       if (mounted) {
@@ -899,5 +927,18 @@ class _StatChip extends StatelessWidget {
   }
 }
 
-
-
+/// T30: "12,50", "12.50", "1.234,56", "1,234.56" o "12 €" → double.
+double _parsearPrecio(String texto) {
+  var t = texto.trim().replaceAll(RegExp(r'[^0-9,.\-]'), '');
+  if (t.contains(',') && t.contains('.')) {
+    // El último separador es el decimal.
+    if (t.lastIndexOf(',') > t.lastIndexOf('.')) {
+      t = t.replaceAll('.', '').replaceAll(',', '.');
+    } else {
+      t = t.replaceAll(',', '');
+    }
+  } else {
+    t = t.replaceAll(',', '.');
+  }
+  return double.tryParse(t) ?? 0.0;
+}

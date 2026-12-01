@@ -373,7 +373,9 @@ class _FormularioDatosNominaState extends State<FormularioDatosNomina>
           int.tryParse(_nivelCarnicasCtrl.text) ?? 5,
       if (_fechaAltaRealEmpresa != null)
         'fecha_alta_real_empresa': Timestamp.fromDate(_fechaAltaRealEmpresa!),
-      if (plusesVariables.isNotEmpty) 'pluses_variables': plusesVariables,
+      // Siempre se escribe: con la actualización campo a campo, si se quitan
+      // todos los pluses hay que guardar la lista vacía.
+      'pluses_variables': plusesVariables,
     };
 
     try {
@@ -381,7 +383,9 @@ class _FormularioDatosNominaState extends State<FormularioDatosNomina>
           .collection('usuarios')
           .doc(widget.empleadoId)
           .update({
-        'datos_nomina':                 datos,
+        // T23: actualizar campo a campo. Sustituir el mapa entero borraba
+        // fecha_fin_contrato, fecha_inicio_contrato, sector_empresa, etc.
+        for (final e in datos.entries) 'datos_nomina.${e.key}': e.value,
         'fecha_actualizacion_nomina':   DateTime.now(),
       });
       if (mounted) {
