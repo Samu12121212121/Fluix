@@ -612,7 +612,10 @@ service cloud.firestore {
     allow delete: if esPlataformaAdmin();
 
     match /clientes/{clienteId} {
-      allow read: if puedeVerModulo(empresaId, 'clientes') || esPlataformaAdmin();
+      // Datos personales de clientes: solo admin/propietario. El rol staff
+      // no los lee aunque tenga el módulo marcado (en el TPV escribe el
+      // nombre a mano).
+      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
       allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 

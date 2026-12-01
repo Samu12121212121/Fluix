@@ -246,3 +246,18 @@ test("el cliente cancela su reserva activa; no la de otro ni una ya cancelada", 
   await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/mia2"), { estado: "confirmada" }));
   await assertFails(updateDoc(doc(cli, "empresas/victima/reservas/mia2"), { ...cancelar, fecha_hora: Timestamp.now() }));
 });
+
+// ── Clientes: datos personales solo para admin/propietario ────────────────────
+
+test("staff NO lee clientes aunque tenga el módulo; el admin sí", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "usuarios/staff1"), {
+      rol: "staff", empresa_id: "victima", activo: true, modulos_permitidos: ["clientes", "reservas"] });
+    await setDoc(doc(db, "empresas/victima/clientes/c1"), { nombre: "Cliente", telefono: "600000000", dni: "1X" });
+  });
+  const staff = usuario("staff1");
+  await assertFails(getDoc(doc(staff, "empresas/victima/clientes/c1")));
+  await assertFails(getDocs(collection(staff, "empresas/victima/clientes")));
+  await assertSucceeds(getDoc(doc(usuario("adminV"), "empresas/victima/clientes/c1")));
+});

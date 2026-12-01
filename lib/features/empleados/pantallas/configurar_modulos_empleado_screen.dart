@@ -139,7 +139,7 @@ class _ConfigurarModulosEmpleadoScreenState
           'estadisticas', 'servicios', 'pedidos', 'whatsapp', 'tareas', 'nominas',
         ];
       case 'staff':
-        return ['reservas', 'citas', 'clientes', 'valoraciones', 'fichaje', 'vacaciones'];
+        return ['reservas', 'citas', 'valoraciones', 'fichaje', 'vacaciones'];
       default:
         return ['reservas', 'citas'];
     }
@@ -255,7 +255,8 @@ class _ConfigurarModulosEmpleadoScreenState
                 const SizedBox(height: 4),
 
                 // ── Lista completa de módulos activos de la empresa ──
-                ..._modulosEmpresa.map((modId) {
+                // El staff no puede tener Clientes (datos personales).
+                ..._modulosEmpresa.where((m) => _rol != 'staff' || m != 'clientes').map((modId) {
                   final info = _modulosInfo[modId];
                   final activo = _modulosSeleccionados.contains(modId);
                   return CheckboxListTile(

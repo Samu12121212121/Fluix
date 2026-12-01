@@ -1008,6 +1008,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
               child: ColoredBox(
                 color: _colorSuperficie,
                 child: _ColTicket(
+                puedeVerClientes: widget.esAdmin || widget.esPropietario,
                 empresaId: widget.empresaId,
                 lineas: _lineasTicket,
                 extra: _extra,
@@ -1316,8 +1317,9 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
       _extra = _extra.copyWith(nombreCliente: cita.clienteNombre);
     });
 
-    // Upsert cliente en background
-    if (cita.clienteNombre.isNotEmpty) {
+    // Upsert cliente en background (solo admin/propietario: el staff no
+    // accede a la ficha de clientes)
+    if (cita.clienteNombre.isNotEmpty && (widget.esAdmin || widget.esPropietario)) {
       _upsertCliente(
         nombre: cita.clienteNombre,
         telefono: cita.clienteTelefono,
@@ -6101,6 +6103,9 @@ class _ColTicket extends StatefulWidget {
   final VoidCallback onLimpiar;
   final VoidCallback? onEnEspera;
   final int descuentoMaxPct;
+  /// false para el rol staff: sin buscador ni ficha de clientes (datos
+  /// personales); el nombre se escribe a mano.
+  final bool puedeVerClientes;
 
   const _ColTicket({
     required this.empresaId,
@@ -6113,6 +6118,7 @@ class _ColTicket extends StatefulWidget {
     required this.onLimpiar,
     this.onEnEspera,
     this.descuentoMaxPct = 100,
+    this.puedeVerClientes = true,
   });
 
   @override
@@ -6166,7 +6172,7 @@ class _ColTicketState extends State<_ColTicket> {
             ),
             const Spacer(),
             // Botón ficha cliente
-            if (widget.extra.clienteId != null) ...[
+            if (widget.extra.clienteId != null && widget.puedeVerClientes) ...[
               GestureDetector(
                 onTap: () => _abrirFichaCliente(context),
                 child: Padding(
@@ -6186,6 +6192,22 @@ class _ColTicketState extends State<_ColTicket> {
               ),
           ]),
           const SizedBox(height: 6),
+          if (!widget.puedeVerClientes)
+            TextField(
+              controller: _clienteCtrl,
+              textCapitalization: TextCapitalization.words,
+              style: TextStyle(fontSize: 13, color: tema.textoPrimario),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Nombre del cliente (opcional)',
+                prefixIcon: Icon(Icons.person_outline, size: 18, color: tema.textoSecundario),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (v) => widget.onExtraChanged(v.trim().isEmpty
+                  ? widget.extra.copyWith(limpiarCliente: true)
+                  : widget.extra.copyWith(nombreCliente: v.trim())),
+            )
+          else
           _ClienteBuscador(
             empresaId: widget.empresaId,
             controller: _clienteCtrl,

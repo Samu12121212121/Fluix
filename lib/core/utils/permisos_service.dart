@@ -80,7 +80,8 @@ class SesionUsuario {
           'operaciones',
         ];
       case RolApp.staff:
-        return ['reservas', 'clientes', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas'];
+        // Sin «clientes»: los datos de clientes son solo para admin/propietario.
+        return ['reservas', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas'];
       case RolApp.clienteFinal:
         return ['explorar'];
       default:
@@ -93,7 +94,8 @@ class SesionUsuario {
       return _modulosPorRol;
     }
     if (modulosPersonalizados != null && modulosPersonalizados!.isNotEmpty) {
-      return modulosPersonalizados!;
+      // Aunque se le hubiera dado, el staff no ve Clientes (lo bloquean las reglas).
+      return modulosPersonalizados!.where((m) => m != 'clientes').toList();
     }
     return _modulosPorRol;
   }

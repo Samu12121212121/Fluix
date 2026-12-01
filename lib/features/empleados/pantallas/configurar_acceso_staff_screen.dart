@@ -149,7 +149,8 @@ class _ConfigurarAccesoStaffScreenState
                   subtitulo: 'Qué secciones aparecen en el menú izquierdo',
                   icono: Icons.menu_rounded,
                   children: _sidebarInfo.entries
-                      .where((e) => _modulosEmpresa.contains(e.key))
+                      // Clientes: solo admin/propietario (datos personales).
+                      .where((e) => _modulosEmpresa.contains(e.key) && e.key != 'clientes')
                       .map((e) => _check(
                             id: e.key,
                             icono: e.value.icono,
