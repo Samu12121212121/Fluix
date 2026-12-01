@@ -6,6 +6,7 @@
  */
 
 import * as admin from "firebase-admin";
+import { esActividad } from "./actividad";
 
 const db      = admin.firestore();
 const messaging = admin.messaging();
@@ -67,6 +68,8 @@ export async function enviarNotificacionEmpresa(
   cuerpo: string,
   data: Record<string, string> = {}
 ): Promise<void> {
+  // Avisos informativos: van a «Actividad reciente», sin push.
+  if (esActividad(data.tipo)) return;
   const tokens = await obtenerTokensEmpresa(empresaId);
 
   if (tokens.length === 0) {
@@ -134,7 +137,7 @@ export async function enviarNotificacionEmpresa(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Módulos por defecto del staff sin `modulos_permitidos` (PermisosService). */
-const MODULOS_STAFF_POR_DEFECTO = ["reservas", "citas", "clientes", "valoraciones"];
+const MODULOS_STAFF_POR_DEFECTO = ["reservas", "citas", "valoraciones"]; // sin «clientes»: datos personales
 
 /** Alias: tener «citas» da acceso a las reservas y viceversa. */
 const ALIAS_MODULO: Record<string, string[]> = {
@@ -165,6 +168,7 @@ export async function enviarNotificacionEquipoModulo(
   cuerpo: string,
   data: Record<string, string> = {}
 ): Promise<void> {
+  if (esActividad(data.tipo)) return;
   const disp = await db.collection("empresas").doc(empresaId)
     .collection("dispositivos").where("activo", "==", true).get();
   if (disp.empty) return;

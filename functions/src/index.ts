@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { ORIGENES_INTERNOS, registrarActividad } from "./utils/actividad";
 import {
   onDocumentCreated,
   onDocumentUpdated,
@@ -47,6 +48,7 @@ export {
   fanNumero1Job,
 } from "./trofeos";
 export { onInvitacionCreada, aceptarInvitacion, verInvitacion } from "./invitaciones";
+export { moverAvisosInformativos } from "./utils/actividad";
 export { sendResetPasswordEmail } from "./resetPassword";
 export { crearEmpleadoConCredenciales } from "./crearEmpleado";
 export { asignarAdminPlataforma } from "./adminClaims";
@@ -876,6 +878,15 @@ export const onNuevoPedido = onDocumentCreated(
     if (origen === "web_nazari" || origen === "tienda_online") return;
 
     const cuerpo   = `${cliente} — €${(total as number).toFixed(2)} (vía ${origen})`;
+
+    // Pedido creado por el propio negocio (app, TPV, caja): solo actividad.
+    if (ORIGENES_INTERNOS.has(String(origen))) {
+      await registrarActividad(empresaId, {
+        tipo: "pedido_interno", titulo: "📦 Pedido registrado", cuerpo,
+        modulo: "pedidos", entidadId: event.params.pedidoId,
+      });
+      return;
+    }
 
     // Guardar en bandeja in-app
     await db.collection("notificaciones").doc(empresaId).collection("items").add({

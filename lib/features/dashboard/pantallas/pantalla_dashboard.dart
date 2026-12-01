@@ -565,8 +565,57 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     );
   }
 
+  // ── Actividad reciente del negocio (empresas/{id}/actividad_negocio) ──────
+  // Lo que ha hecho el propio negocio o es informativo: no notifica, se
+  // muestra aquí. Se excluyen tipos que ya salen por otra consulta.
+  StreamSubscription<QuerySnapshot>? _subActividad;
+  String? _actividadEid;
+  List<({String tipo, String titulo, String? modulo, DateTime fecha})> _actividad = const [];
+  static const _actividadYaListada = {'nuevo_cliente', 'reservaNueva', 'pedido_interno'};
+
+  List<({String tipo, String titulo, String? modulo, DateTime fecha})> _actividadHoy() {
+    final eid = _empresaId;
+    if (eid == null) return const [];
+    if (_actividadEid != eid) {
+      _actividadEid = eid;
+      _subActividad?.cancel();
+      final h = DateTime.now();
+      _subActividad = FirebaseFirestore.instance
+          .collection('empresas').doc(eid).collection('actividad_negocio')
+          .where('fecha', isGreaterThanOrEqualTo: Timestamp.fromDate(DateTime(h.year, h.month, h.day)))
+          .orderBy('fecha', descending: true)
+          .limit(30)
+          .snapshots()
+          .listen((snap) {
+        if (!mounted) return;
+        setState(() => _actividad = snap.docs
+            .map((d) => d.data() as Map<String, dynamic>)
+            .where((d) => !_actividadYaListada.contains(d['tipo']))
+            .map((d) => (
+                  tipo: (d['tipo'] ?? '').toString(),
+                  titulo: (d['titulo'] ?? '').toString(),
+                  modulo: d['modulo'] as String?,
+                  fecha: (d['fecha'] as Timestamp?)?.toDate() ?? DateTime.now(),
+                ))
+            .toList());
+      }, onError: (_) {});
+    }
+    return _actividad;
+  }
+
+  (IconData, Color) _iconoActividad(String tipo) => switch (tipo) {
+        'reservaConfirmada' => (Icons.event_available_rounded, const Color(0xFF10B981)),
+        'reservaCancelada' => (Icons.event_busy_rounded, const Color(0xFFEF4444)),
+        'resena_positiva' || 'resenaPositiva' || 'valoracion_positiva' => (Icons.star_rounded, const Color(0xFFF59E0B)),
+        'venta_directa' || 'ventaDirecta' || 'pago_web' || 'pagoWeb' || 'transferencia' =>
+            (Icons.euro_rounded, const Color(0xFF10B981)),
+        'facturas_recibidas' || 'gastos' => (Icons.receipt_long_rounded, const Color(0xFF3B82F6)),
+        _ => (Icons.history_rounded, const Color(0xFF64748B)),
+      };
+
   @override
   void dispose() {
+    _subActividad?.cancel();
     AppSettings.darkMode.removeListener(_syncDarkMode);
     AppSettings.targetTab.removeListener(_syncTargetTab);
     _tabController?.dispose();
@@ -2239,9 +2288,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 // Reservas de hoy
                 stream: FirebaseFirestore.instance.collection('empresas').doc(eid)
                     .collection('reservas')
-                    .where('creado_en', isGreaterThanOrEqualTo: tsInicio)
-                    .where('creado_en', isLessThan: tsFin)
-                    .orderBy('creado_en', descending: true).limit(4).snapshots(),
+                    .where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
+                    .where('fecha_creacion', isLessThan: tsFin)
+                    .orderBy('fecha_creacion', descending: true).limit(4).snapshots(),
                 builder: (_, rSnap) {
                   // (icono, color, desc, tiempo, ts real)
                   final items = <(IconData, Color, String, String, DateTime)>[];
@@ -2273,7 +2322,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                     final d = doc.data() as Map;
                     final cli  = d['nombre'] as String? ?? d['cliente'] as String? ?? '';
                     final hora = d['hora'] as String? ?? '';
-                    final ts   = (d['creado_en'] as Timestamp?)?.toDate() ?? ahora;
+                    final ts   = (d['fecha_creacion'] as Timestamp?)?.toDate() ?? ahora;
                     items.add((Icons.event_available_outlined, const Color(0xFF8B5CF6),
                         cli.isNotEmpty
                             ? 'Reserva: $cli${hora.isNotEmpty ? ' · $hora' : ''}'
@@ -2290,6 +2339,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                         Text('Sin actividad hoy', style: TextStyle(fontSize: 12, color: sub)),
                       ])),
                     );
+                  }
+                  for (final a in _actividadHoy()) {
+                    final ic = _iconoActividad(a.tipo);
+                    items.add((ic.$1, ic.$2, a.titulo, _tiempoRelativo(a.fecha), a.fecha));
                   }
                   items.sort((a, b) => b.$5.compareTo(a.$5));
                   return Column(
@@ -6094,6 +6147,11 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 // Filtrar por fecha seleccionada
                 final fechaInicio = DateTime(_fechaFiltro.year, _fechaFiltro.month, _fechaFiltro.day);
                 final fechaFin = fechaInicio.add(const Duration(days: 1));
+                for (final a in _actividadHoy()) {
+                  final ic = _iconoActividad(a.tipo);
+                  eventos.add((tipo: a.tipo, desc: a.titulo, modulo: a.modulo ?? 'dashboard',
+                      icon: ic.$1, color: ic.$2, ts: Timestamp.fromDate(a.fecha)));
+                }
                 final filtrados = eventos.where((e) {
                   if (e.ts == null) return false;
                   final dt = e.ts!.toDate();
@@ -7025,9 +7083,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             builder: (_, cSnap) => StreamBuilder<QuerySnapshot>(
               // Reservas de hoy
               stream: db.collection('empresas').doc(eid).collection('reservas')
-                  .where('creado_en', isGreaterThanOrEqualTo: tsInicio)
-                  .where('creado_en', isLessThan: tsFin)
-                  .orderBy('creado_en', descending: true).limit(5).snapshots(),
+                  .where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
+                  .where('fecha_creacion', isLessThan: tsFin)
+                  .orderBy('fecha_creacion', descending: true).limit(5).snapshots(),
               builder: (_, rSnap) {
                 // tipo: (icono, color, descripción, tiempo, orden)
                 final items = <(IconData, Color, String, String, DateTime)>[];
@@ -7078,7 +7136,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                   final d = doc.data() as Map;
                   final cli   = d['nombre'] as String? ?? d['cliente'] as String? ?? '';
                   final hora  = d['hora'] as String? ?? '';
-                  final ts    = (d['creado_en'] as Timestamp?)?.toDate() ?? ahora;
+                  final ts    = (d['fecha_creacion'] as Timestamp?)?.toDate() ?? ahora;
                   items.add((Icons.event_available_outlined, const Color(0xFF8B5CF6),
                       cli.isNotEmpty
                           ? 'Reserva: $cli${hora.isNotEmpty ? ' · $hora' : ''}'
@@ -7101,6 +7159,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 }
 
                 // Ordenar por tiempo real (más reciente primero)
+                for (final a in _actividadHoy()) {
+                  final ic = _iconoActividad(a.tipo);
+                  items.add((ic.$1, ic.$2, a.titulo, _tiempoRelativo(a.fecha), a.fecha));
+                }
                 items.sort((a, b) => b.$5.compareTo(a.$5));
 
                 return ListView.builder(
