@@ -199,6 +199,18 @@ await t('T10 staff NO lee los PIN del kiosco',
 await t('T10 admin (kiosco) SÍ lee empleados_fichaje',
   assertSucceeds(getDocs(collection(as('admA'), 'empresas/A/empleados_fichaje'))));
 
+// ── T12 · fidelización ──────────────────────────────────────────────────────
+await t('T12 cliente NO se pone sellos en su tarjeta',
+  assertFails(setDoc(doc(as('cli1'), 'usuarios/cli1/tarjetas_sellos/n1'), { sellos_actuales: 99 })));
+await t('T12 cliente SÍ lee su tarjeta',
+  assertSucceeds(getDoc(doc(as('cli1'), 'usuarios/cli1/tarjetas_sellos/n1'))));
+await t('T12 cliente NO crea check-ins directamente',
+  assertFails(setDoc(doc(as('cli1'), 'negocios_publicos/n1/checkins/c1'), { cliente_id: 'cli1' })));
+await t('T12 cliente SÍ genera su QR de canje pendiente',
+  assertSucceeds(setDoc(doc(as('cli1'), 'negocios_publicos/n1/qr_canjes/q1'), { cliente_id: 'cli1', estado: 'pendiente' })));
+await t('T12 cliente NO genera QR ya canjeado o de otro',
+  assertFails(setDoc(doc(as('cli1'), 'negocios_publicos/n1/qr_canjes/q2'), { cliente_id: 'otro', estado: 'pendiente' })));
+
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();
 process.exit(bad ? 1 : 0);

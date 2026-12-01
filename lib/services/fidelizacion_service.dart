@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:uuid/uuid.dart';
 import '../models/programa_fidelizacion_model.dart';
 import '../models/tarjeta_sellos_model.dart';
@@ -44,82 +45,24 @@ class FidelizacionService {
           .snapshots().map((s) => s.docs.map((d) => TarjetaSelloModel.fromFirestore(d)).toList());
 
   // CHECK-IN
+  // T12: lo registra la Cloud Function (el cliente ya no escribe su tarjeta).
   static Future<({bool exito, String mensaje, bool recompensaDesbloqueada, RecompensaPrograma? recompensa})>
       hacerCheckin({required String negocioId, required String programaId}) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return (exito: false, mensaje: 'No autenticado', recompensaDesbloqueada: false, recompensa: null);
-
+    if (FirebaseAuth.instance.currentUser == null) {
+      return (exito: false, mensaje: 'No autenticado', recompensaDesbloqueada: false, recompensa: null);
+    }
     try {
-      final programa = await obtenerPrograma(negocioId);
-      if (programa == null || !programa.activo) return (exito: false, mensaje: 'Programa no disponible', recompensaDesbloqueada: false, recompensa: null);
-
-      final negocioSnap = await _db.collection('negocios_publicos').doc(negocioId).get();
-      final negocioData = negocioSnap.data() ?? {};
-      final negocioNombre = negocioData['nombre'] as String? ?? 'Negocio';
-      final negocioFoto = negocioData['foto_url'] as String?;
-
-      final userDoc = await _db.collection('usuarios').doc(user.uid).get();
-      final userData = userDoc.data() ?? {};
-      final clienteNombre = userData['nombre'] as String? ?? user.displayName ?? 'Cliente';
-      final clienteFoto = userData['foto_url'] as String? ?? user.photoURL;
-
-      final tarjetaRef = _db.collection('usuarios').doc(user.uid).collection('tarjetas_sellos').doc(negocioId);
-
-      return await _db.runTransaction((tx) async {
-        final tarjetaSnap = await tx.get(tarjetaRef);
-        TarjetaSelloModel? tarjeta;
-        if (tarjetaSnap.exists) {
-          tarjeta = TarjetaSelloModel.fromFirestore(tarjetaSnap);
-          if (!tarjeta.puedeHacerCheckin) {
-            final min = tarjeta.tiempoHastaProximoCheckin!.inMinutes;
-            return (exito: false, mensaje: 'Espera $min minutos', recompensaDesbloqueada: false, recompensa: null);
-          }
-        }
-
-        final sellosAntes = tarjeta?.sellosActuales ?? 0;
-        final sellosDespues = sellosAntes + 1;
-        final sellosCiclo = sellosDespues % programa.sellosParaRecompensa;
-        final sellosActualesNuevos = sellosCiclo == 0 ? programa.sellosParaRecompensa : sellosCiclo;
-
-        bool desbloqueada = false;
-        RecompensaPrograma? recompensaObj;
-        var recompensas = tarjeta?.recompensasDesbloqueadas ?? <RecompensaDesbloqueada>[];
-
-        if (sellosDespues > 0 && sellosDespues % programa.sellosParaRecompensa == 0) {
-          desbloqueada = true;
-          recompensaObj = programa.obtenerRecompensaPorSellos(programa.sellosParaRecompensa);
-          if (recompensaObj != null) {
-            recompensas = [...recompensas, RecompensaDesbloqueada(
-              recompensaId: recompensaObj.id, titulo: recompensaObj.titulo,
-              estado: 'disponible', desbloqueadaAt: DateTime.now())];
-          }
-        }
-
-        tx.set(tarjetaRef, {
-          'negocio_id': negocioId, 'negocio_nombre': negocioNombre,
-          if (negocioFoto != null) 'negocio_foto': negocioFoto,
-          'programa_id': programaId, 'sellos_actuales': sellosActualesNuevos,
-          'sellos_totales_historico': (tarjeta?.sellosTotalesHistorico ?? 0) + 1,
-          'recompensas_desbloqueadas': recompensas.map((r) => r.toMap()).toList(),
-          'ultimo_checkin': FieldValue.serverTimestamp(),
-          'actualizado_at': FieldValue.serverTimestamp(),
-          if (tarjeta == null) 'creado_at': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-
-        tx.set(_db.collection('negocios_publicos').doc(negocioId).collection('checkins').doc(), {
-          'negocio_id': negocioId, 'cliente_id': user.uid, 'cliente_nombre': clienteNombre,
-          if (clienteFoto != null) 'cliente_foto': clienteFoto,
-          'sellos_antes': sellosAntes, 'sellos_despues': sellosDespues,
-          'recompensa_desbloqueada': desbloqueada,
-          if (recompensaObj != null) 'recompensa_id': recompensaObj.id,
-          if (recompensaObj != null) 'recompensa_titulo': recompensaObj.titulo,
-          'creado_at': FieldValue.serverTimestamp(),
-        });
-
-        final restantes = programa.sellosParaRecompensa - sellosActualesNuevos;
-        final msg = desbloqueada ? '¡Recompensa desbloqueada! 🎉' : '¡+1 sello! Te faltan $restantes';
-        return (exito: true, mensaje: msg, recompensaDesbloqueada: desbloqueada, recompensa: recompensaObj);
-      });
+      final res = await FirebaseFunctions.instanceFor(region: 'europe-west1')
+          .httpsCallable('registrarCheckinFidelizacion')
+          .call({'negocioId': negocioId, 'programaId': programaId});
+      final d = Map<String, dynamic>.from(res.data as Map);
+      final r = d['recompensa'];
+      return (
+        exito: d['exito'] == true,
+        mensaje: d['mensaje'] as String? ?? '',
+        recompensaDesbloqueada: d['recompensaDesbloqueada'] == true,
+        recompensa: r is Map ? RecompensaPrograma.fromMap(Map<String, dynamic>.from(r)) : null,
+      );
     } catch (e) {
       return (exito: false, mensaje: 'Error: $e', recompensaDesbloqueada: false, recompensa: null);
     }
@@ -151,34 +94,16 @@ class FidelizacionService {
       _db.collection('negocios_publicos').doc(negocioId).collection('qr_canjes').doc(qrId)
           .snapshots().map((s) => s.exists ? QrCanjeModel.fromFirestore(s) : null);
 
+  /// T12: lo confirma la Cloud Function (valida QR, caducidad y que la
+  /// recompensa siga disponible; antes fallaba siempre por las reglas).
   static Future<({bool exito, String mensaje})> confirmarCanje({required String negocioId, required String qrId}) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return (exito: false, mensaje: 'No autenticado');
+    if (FirebaseAuth.instance.currentUser == null) return (exito: false, mensaje: 'No autenticado');
     try {
-      return await _db.runTransaction((tx) async {
-        final qrRef = _db.collection('negocios_publicos').doc(negocioId).collection('qr_canjes').doc(qrId);
-        final qrSnap = await tx.get(qrRef);
-        if (!qrSnap.exists) return (exito: false, mensaje: 'QR no encontrado');
-        final qrCanje = QrCanjeModel.fromFirestore(qrSnap);
-        if (qrCanje.estaExpirado) return (exito: false, mensaje: 'QR expirado');
-        if (qrCanje.estaCanjeado) return (exito: false, mensaje: 'Ya canjeado');
-        tx.update(qrRef, {'estado': 'canjeado', 'canjeado_at': FieldValue.serverTimestamp(), 'canjeado_por_uid': user.uid});
-        final tarjetaRef = _db.collection('usuarios').doc(qrCanje.clienteId).collection('tarjetas_sellos').doc(negocioId);
-        final tarjetaSnap = await tx.get(tarjetaRef);
-        if (tarjetaSnap.exists) {
-          final tarjeta = TarjetaSelloModel.fromFirestore(tarjetaSnap);
-          final recompensasActualizadas = tarjeta.recompensasDesbloqueadas.map((r) {
-            if (r.recompensaId == qrCanje.recompensaId && r.estaDisponible) {
-              return r.copyWith(estado: 'canjeada', canjeadaAt: DateTime.now(), qrCanjeId: qrId);
-            }
-            return r;
-          }).toList();
-          tx.update(tarjetaRef, {
-            'recompensas_desbloqueadas': recompensasActualizadas.map((r) => r.toMap()).toList(),
-            'actualizado_at': FieldValue.serverTimestamp()});
-        }
-        return (exito: true, mensaje: '¡Canje confirmado!');
-      });
+      final res = await FirebaseFunctions.instanceFor(region: 'europe-west1')
+          .httpsCallable('confirmarCanjeFidelizacion')
+          .call({'negocioId': negocioId, 'qrId': qrId});
+      final d = Map<String, dynamic>.from(res.data as Map);
+      return (exito: d['exito'] == true, mensaje: d['mensaje'] as String? ?? '');
     } catch (e) {
       return (exito: false, mensaje: 'Error: $e');
     }

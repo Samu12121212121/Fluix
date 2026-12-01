@@ -445,8 +445,11 @@ service cloud.firestore {
     }
 
     // ── TARJETAS SELLOS FIDELIZACIÓN ────────────────────────────────────────
+    // T12: la tarjeta la escribe solo la CF registrarCheckinFidelizacion /
+    // confirmarCanjeFidelizacion (antes el cliente se ponía sus propios sellos).
     match /tarjetas_sellos/{negocioId} {
-      allow read, write: if isAuth() && uid() == userId;
+      allow read: if isAuth() && uid() == userId;
+      allow write: if false;
     }
 
     // ── CONFIGURACIÓN PERSONAL (sonidos, tema, etc.) ────────────────────────
@@ -1888,13 +1891,16 @@ service cloud.firestore {
   // Check-ins
   match /negocios_publicos/{negocioId}/checkins/{checkinId} {
     allow read: if esAdminDelNegocio(negocioId);
-    allow create: if isAuth();
+    allow create: if false; // T12: solo la CF registrarCheckinFidelizacion
   }
 
   // QR de canjes
   match /negocios_publicos/{negocioId}/qr_canjes/{qrId} {
     allow read: if true; // Público para que el negocio pueda escanear
-    allow create: if isAuth();
+    // T12: el cliente solo genera QR suyos y pendientes; los canjea la CF.
+    allow create: if isAuth()
+      && request.resource.data.cliente_id == request.auth.uid
+      && request.resource.data.estado == 'pendiente';
     allow update: if esAdminDelNegocio(negocioId);
     allow delete: if esAdminDelNegocio(negocioId);
   }

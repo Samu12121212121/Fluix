@@ -96,7 +96,7 @@
   verificar en una CF con límite de intentos. `empleados_fichaje` legible solo por admin.
 - [x] **T11 · Vacaciones: solicitudes del empleado.** Regla create: `estado == 'solicitado'`.
   Permitir al empleado borrar su solicitud en `solicitado`.
-- [ ] **T12 · Fidelización y monedas.** Mover check-in y canje a CF (callable) que validen
+- [~] **T12 · Fidelización y monedas.** Mover check-in y canje a CF (callable) que validen
   QR, tiempos y saldo; el cliente solo lee `tarjetas_sellos`. Saldo único en `monedero/main`
   (escritura solo CF); `usuarios.monedas` deja de usarse.
 - [x] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
@@ -152,7 +152,7 @@
   (`ultimo_numero_<serie>` + `anio_ultimo_<serie>`, prefijo `F`), con reinicio anual.
 - [ ] **T34 · Ventas TPV en modelos.** Decidir con el usuario: generar factura simplificada por
   venta (y registro VeriFactu) o resumen diario automático por defecto.
-- [ ] **T35 · Fidelización: `confirmarCanje`.** Leer antes de escribir en la transacción (se
+- [x] **T35 · Fidelización: `confirmarCanje`.** Leer antes de escribir en la transacción (se
   resuelve con T12).
 - [ ] **T36 · Recurrencia de tareas y horas en UTC.** Calcular «hoy» y las 08:00 en
   `Europe/Madrid` en `tareasFunciones.ts` y en `cerrarCaja`.
@@ -245,3 +245,8 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T10 · (este commit) · pin_hash = sha256('fluix-pin:empresa:uid:PIN'); PIN en claro antiguo se migra al
   verificarlo; kiosco bloquea 60 s tras 5 fallos; empleados_fichaje solo admin/jefes. Sin CF (el kiosco es sesión admin).
   Dialogo de PIN: vacío = mantener. fichaje_demo_data sigue sembrando PIN en claro (se migra al usarse).
+- 2026-12-01 · T12 (parcial) + T35 · (este commit) · CFs registrarCheckinFidelizacion y confirmarCanjeFidelizacion
+  (lecturas antes que escrituras; personal del negocio puede confirmar); reglas: tarjetas_sellos y checkins solo CF,
+  qr_canjes del propio cliente y pendientes. PENDIENTE de T12: monedas/trofeos (trofeos_service escribe monedero, que
+  las reglas deniegan → conceder trofeos falla; pasar otorgarTrofeo a CF y unificar saldo en monedero/main).
+  ⚠️ Desplegar funciones ANTES que reglas (si no, el check-in deja de funcionar entre medias).
