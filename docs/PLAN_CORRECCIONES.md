@@ -1,0 +1,178 @@
+# Plan de correcciones — Fluix (análisis de módulos 7.5 → 9)
+
+> **Para el agente que retome esto:** este documento es autosuficiente. Lee primero
+> `CLAUDE.md` y `docs/ARQUITECTURA_FLUIX.md`. Trabaja en la rama
+> `claude/inspiring-noether-sqyyfr`. Marca cada tarea al terminarla (`[x]`) en el mismo commit
+> que el cambio y añade una línea en «Registro» al final. No cambies el orden de las fases
+> sin motivo: la fase 0 cierra agujeros explotables hoy.
+
+## Reglas de trabajo
+
+* Flutter **3.41.x** (con 3.50 no compila `flutter_quill`). En el contenedor de Claude **no hay
+  Flutter**: los cambios Dart no se pueden compilar aquí; sé conservador y explícito.
+* Backend en `functions/` (TypeScript, región `europe-west1`). Compila con
+  `cd functions && npm run build` antes de cada commit que toque funciones.
+* Reglas: `firestore.rules` y `storage.rules`. Hay tests de reglas en la rama
+  `origin/claude/bloqueo-servidor-fase3` (`tests/firestore_rules/`), reutilizables con el
+  emulador (`npx firebase-tools emulators:exec --only firestore …`; hay Java en el contenedor).
+* Cada cambio de reglas debe revisar quién usa esa colección en `lib/` (grep) para no romper
+  pantallas. Si una tarea exige migrar datos o desplegar, **no desplegar**: dejarlo anotado.
+* No se despliega nada desde aquí. El usuario despliega reglas y funciones.
+* Commits pequeños, uno por tarea o grupo coherente.
+
+## Leyenda
+`[ ]` pendiente · `[~]` en curso · `[x]` hecho · `[!]` bloqueado (ver nota)
+
+---
+
+## FASE 0 — Agujeros explotables hoy (prioridad máxima)
+
+- [ ] **T01 · Stripe de la tienda escribible por cualquiera.** `firestore.rules` (match
+  `empresas/{id}/integraciones/{integracionId}`): eliminar
+  `allow write: if !isAuth() && integracionId == 'stripe'`. Las CF usan Admin SDK y no la
+  necesitan. *Aceptación:* sin sesión no se puede escribir `integraciones/stripe`.
+- [ ] **T02 · Cloud Functions sin control de acceso.** Añadir comprobación de sesión y de
+  pertenencia/rol a la empresa (usar los helpers existentes `verificarAuthYEmpresa` /
+  `verificarPropietarioPlataforma` de `functions/src`):
+  - `enviarInformeFichajes` (`index.ts`): admin/propietario de `empresaId`; escapar `asunto`.
+  - `crearEmpleadoConCredenciales` (`crearEmpleado.ts`): admin/propietario de `empresaId`;
+    un admin no puede crear otro admin si no es propietario (decisión: solo propietario crea admin);
+    no devolver la contraseña si el email se envió bien; usar `crypto.randomInt`.
+  - `remitirVerifactu` y `firmarXMLVerifactu`: solo admin/propietario de `empresaId`.
+  - `publicarRespuestaGoogle` (`gmbRespuestas.ts`): admin/propietario de `empresaId`.
+  - `enviarOtpSms` / `verificarOtpSms` (`smsOtp.ts`): exigir sesión y que el que llama sea el
+    propio `empleadoId` o admin de su empresa.
+  - `testEmail` (`index.ts`): eliminar la función (filtra parte de la API key).
+  - `enviarEmailsContactoInteres`: exigir App Check o sesión + límite por IP/correo (mínimo:
+    validar formato y longitud de campos).
+  *Aceptación:* `npm run build` OK; cada función rechaza llamadas sin sesión o de otra empresa.
+- [ ] **T03 · `serverTimestamp()` dentro de arrays (las funciones fallan siempre).** Sustituir
+  por `admin.firestore.Timestamp.now()` en `historial[]` de:
+  `generarFacturasResumenTpv` (`index.ts` ~l.243), `onNuevoPedidoGenerarFactura` (~l.1370),
+  `scheduledGenerarTareasRecurrentes` (`tareasFunciones.ts` ~l.184). Además crear la factura
+  dentro de la misma transacción que incrementa el contador, para no dejar huecos.
+- [ ] **T04 · Reglas de `usuarios` (auto-edición).** `firestore.rules` match `usuarios/{userId}`,
+  regla de auto-update: impedir que el propio usuario cambie
+  `empresa_ids, nivel_jerarquico, departamento_id, rol_empresa_id, datos_nomina, activo, estado,
+  acceso_bloqueado, modulos_permitidos, permisos, monedas, es_solo_ficha, fecha_baja,
+  causa_baja, finiquito_id, claims_actualizados_at`. Regla de admin: no puede modificar ni borrar
+  un documento cuyo `rol` actual sea `propietario`, y `empresa_ids` solo puede contener empresas
+  del propio admin (mínimo: no puede tocar `empresa_ids`; lo hará una CF en fase 1).
+- [ ] **T05 · `configuracion/*` legible por cualquier miembro.** Restringir a admin/propietario
+  los documentos sensibles: `certificado_verifactu`, `whatsapp_bot`, `verifactu`, `fiscal`,
+  `facturacion`, `caja`, `gmb_config`, `staff_config` (lectura staff sí si la usa el sidebar —
+  comprobar con grep). Mantener públicas las ya públicas.
+- [ ] **T06 · Lectura pública de `usuarios`.** La regla
+  `allow read: if isAuth() && activo == true && empresa_id is string` expone DNI, IBAN, nómina…
+  Plan: (1) grep de lecturas B2C de `usuarios` (selección de profesional); (2) que esas
+  pantallas lean `empresas/{id}/empleados` (ya pública) o un doc público mínimo
+  `empresas/{id}/profesionales_publicos/{uid}` mantenido por CF; (3) quitar la regla.
+  *Requiere cambios Dart; hacerlo con cuidado.*
+- [ ] **T07 · Storage de documentos de empleados abierto.** `storage.rules`:
+  `empresas/{id}/empleados/**`, `empresas/{id}/private/documentos_usuarios/**`,
+  `empleados/{empresaId}/{empleadoId}/**`: usar
+  `firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid))` para exigir
+  pertenencia a la empresa (admin) o ser el propio empleado. Añadir regla para
+  `fichajes/{empresaId}/**` (fotos de entrada; hoy deniega y rompe el fichaje con fotos).
+
+## FASE 1 — Seguridad e integridad de datos
+
+- [ ] **T08 · Baja real del empleado.** CF `onUsuarioBaja` (trigger `usuarios/{uid}` cuando
+  `activo` pasa a false o `acceso_bloqueado` a true): `auth.updateUser(uid,{disabled:true})`,
+  `revokeRefreshTokens`, desactivar `empleados_fichaje/{uid}` (`activo:false`). En reglas,
+  `perteneceAEmpresa` debe exigir `activo != false`. `baja_empleado_service.dart`: un solo
+  batch atómico.
+- [ ] **T09 · Fichajes inmutables (RDL 8/2019).** Reglas `fichajes`: en create del empleado
+  `request.resource.data.entrada == request.time`; en update `salida == request.time` y
+  `pausas` solo añade al final. Admin: no puede `update` documentos originales (solo crear
+  correcciones). `audit_log`: permitir `create` al admin con
+  `corregido_por_uid == request.auth.uid` (hoy `corregirFichaje` falla) o moverlo a CF.
+- [ ] **T10 · PIN del kiosco.** Guardar hash (SHA-256 + sal por empresa) en vez del PIN;
+  verificar en una CF con límite de intentos. `empleados_fichaje` legible solo por admin.
+- [ ] **T11 · Vacaciones: solicitudes del empleado.** Regla create: `estado == 'solicitado'`.
+  Permitir al empleado borrar su solicitud en `solicitado`.
+- [ ] **T12 · Fidelización y monedas.** Mover check-in y canje a CF (callable) que validen
+  QR, tiempos y saldo; el cliente solo lee `tarjetas_sellos`. Saldo único en `monedero/main`
+  (escritura solo CF); `usuarios.monedas` deja de usarse.
+- [ ] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
+  `visitas_*` con `hasOnly` de los campos de tracking. `vehiculos_cad`: `hasAny` → `hasOnly`.
+- [ ] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
+  `notificaciones/{empresaId}/items` (visible por todos): usar
+  `usuarios/{uid}/notificaciones`. Leer `notas` además de `motivo_rechazo` en
+  `onVacacionEstadoCambiado`.
+- [ ] **T15 · Tareas.** Regla de creación anónima de leads (empresa fija): limitar campos y
+  tamaño con `hasOnly`. Staff: solo editar/borrar tareas asignadas a él.
+- [ ] **T16 · Facturas inmutables.** `facturas`: `delete` denegado; `update` solo de campos de
+  estado/cobro (`estado`, `fecha_pago`, `metodo_pago`, `verifactu.*`, `pdf_url`…).
+  `cierres_caja`: create solo por CF `cerrarCaja`. Pedidos pagados: staff no puede cambiar
+  `total`, `lineas`, `estado_pago`.
+- [ ] **T17 · WhatsApp webhook.** Verificar `X-Hub-Signature-256` con el app secret de Meta.
+
+## FASE 2 — Errores funcionales (la app hace algo mal)
+
+- [ ] **T20 · Vacaciones (portal empleado se cae).** `vacaciones_screen.dart:~188`: ordenar
+  usando `SolicitudVacaciones.fechaInicio`, no `as String`.
+- [ ] **T21 · Configuración de arrastre.** Las CF leen `configuracion/vacaciones.carryover`; la
+  app escribe `configuracion/vacaciones_carryover`. Unificar: CF lee
+  `vacaciones_carryover` (con fallback al antiguo).
+- [ ] **T22 · Saldo de vacaciones.** `calcularSaldo` no debe escribir `dias_arrastre*`
+  (merge que pisa lo de la CF); no escribir desde el portal del empleado; contar solo días del
+  año en curso en solicitudes que cruzan de año.
+- [ ] **T23 · Datos de nómina se pierden.** `formulario_datos_nomina_form.dart:~384`: guardar con
+  rutas de campo (`datos_nomina.x`) o merge del mapa, para no borrar `fecha_fin_contrato`,
+  `fecha_inicio_contrato`, `sector_empresa`.
+- [ ] **T24 · Nómina: prorrata duplicada.** `nominas_service.dart:~530`: con pagas
+  prorrateadas `salarioBase = anual/numPagas` y `prorrata = anual/12 − anual/numPagas`.
+  Añadir test que compruebe `totalDevengos`.
+- [ ] **T25 · Nómina: base de cotización e IRPF.** Base = salario mensual + prorrata de extras
+  (sin la paga del mes ni horas extra para CC); proyección anual de IRPF sin multiplicar la
+  paga extra. Revisar tipos de cuota de solidaridad 2026 con fuente oficial.
+- [ ] **T26 · Finiquito.** Vacaciones devengadas desde el 1 de enero (o inicio si es posterior);
+  exención IRPF también para objetivo/ERE/fin de contrato hasta el mínimo legal; límite exento
+  con tramo pre-2012 a 45 días.
+- [ ] **T27 · Descuentos por ausencias.** Una sola fórmula (salario/30 × días naturales o
+  salario/días hábiles × días hábiles, pero coherente); tope en el salario del mes.
+- [ ] **T28 · Embargos.** Aplicar `min(maxLEC, topeJudicial)`.
+- [ ] **T29 · SEPA.** Escapar `Ustrd`; truncar antes de escapar; `CtrlSum` como suma de
+  importes redondeados.
+- [ ] **T30 · Servicios.** Editar no debe forzar `activo:true` ni `imagenes:[]`; aceptar coma
+  decimal en precio; CSV con `;`, lotes de 450, compatible web (`bytes` de FilePicker).
+- [ ] **T31 · Fichajes.** Turnos nocturnos (buscar jornada abierta sin filtrar por fecha);
+  varias jornadas por día; horas de jornadas abiertas no cuentan hasta «ahora» en informes;
+  horas extra según `jornada_diaria`; CSV con comillas.
+- [ ] **T32 · IVA en TPV.** `cerrarCaja`, `generarFacturasResumenTpv` y
+  `onNuevoPedidoGenerarFactura`: si `precio_con_iva` (por defecto en TPV) desglosar la base
+  (`precio / (1+iva)`), usar el IVA real de cada línea (no 10 % fijo, no `|| 21`).
+- [ ] **T33 · Numeración única de facturas.** Las CF deben usar el mismo contador que la app
+  (`ultimo_numero_<serie>` + `anio_ultimo_<serie>`, prefijo `F`), con reinicio anual.
+- [ ] **T34 · Ventas TPV en modelos.** Decidir con el usuario: generar factura simplificada por
+  venta (y registro VeriFactu) o resumen diario automático por defecto.
+- [ ] **T35 · Fidelización: `confirmarCanje`.** Leer antes de escribir en la transacción (se
+  resuelve con T12).
+- [ ] **T36 · Recurrencia de tareas y horas en UTC.** Calcular «hoy» y las 08:00 en
+  `Europe/Madrid` en `tareasFunciones.ts` y en `cerrarCaja`.
+
+## FASE 3 — Fiscal y VeriFactu (requiere contrastar con documentación AEAT)
+
+- [ ] **T40 · Huella VeriFactu.** Verificar con la especificación oficial (formato
+  `Campo=valor&…`, mayúsculas) y unificar en **una** implementación; borrar las otras dos.
+- [ ] **T41 · Cadena transaccional.** Obtener huella anterior y guardar el registro en una
+  transacción sobre un doc `configuracion/verifactu_cadena`; incluir anulaciones.
+- [ ] **T42 · Envío AEAT.** Revisar endpoint/operación (`RegFactuSistemaFacturacion`), no
+  anidar `<?xml?>` dentro del SOAP; crear `anularFacturaVerifactu` y
+  `verificarIntegridadCadena` o quitar sus llamadas.
+- [ ] **T43 · 303.** Criterio de caja sin ventana de 120 días; intracomunitarias en sus
+  casillas; quitar `GB`; tipos 0 %/exentas/recargo; cuotas a compensar.
+- [ ] **T44 · 130.** Gastos deducibles completos (nóminas, SS, gastos sin IVA); casilla 05.
+- [ ] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
+  válido; revisar auto-publicación (al menos solo admin).
+
+## Pendiente de análisis (no son tareas aún)
+§10 (66 triggers y 29 programadas), §11–16, `billing_service/`, webs de clientes, `scripts/`,
+CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
+
+---
+
+## Registro
+<!-- Una línea por avance: fecha · tarea · commit · nota -->
+- 2026-12-01 · plan creado.
