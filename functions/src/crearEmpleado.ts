@@ -13,6 +13,8 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { randomInt } from "crypto";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import { enviarBienvenidaEmpleado } from "./resend_service";
 
 const REGION = "europe-west1";
@@ -21,7 +23,7 @@ function generarPasswordTemporal(): string {
   const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
   let pass = "";
   for (let i = 0; i < 10; i++) {
-    pass += chars.charAt(Math.floor(Math.random() * chars.length));
+    pass += chars.charAt(randomInt(chars.length));
   }
   return pass;
 }
@@ -43,6 +45,13 @@ export const crearEmpleadoConCredenciales = onCall(
 
     if (!email || !nombre || !empresaId) {
       throw new HttpsError("invalid-argument", "Faltan datos obligatorios (email, nombre, empresaId).");
+    }
+
+    // T02: solo admin/propietario de esa empresa; crear otro admin requiere ser
+    // propietario o admin de plataforma.
+    const quien = await verificarAdminEmpresa(request, empresaId);
+    if (rol === "admin" && quien.rol !== "propietario" && !quien.esPlataforma) {
+      throw new HttpsError("permission-denied", "Solo el propietario puede crear administradores.");
     }
 
     // Obtener nombre de empresa en servidor para evitar roundtrips del cliente
@@ -90,6 +99,7 @@ export const crearEmpleadoConCredenciales = onCall(
     });
 
     // 3. Enviar email de bienvenida con credenciales
+    let emailEnviado = false;
     try {
       await enviarBienvenidaEmpleado({
         to:           emailNorm,
@@ -97,12 +107,14 @@ export const crearEmpleadoConCredenciales = onCall(
         empresaNombre,
         tempPassword: tempPass,
       });
+      emailEnviado = true;
     } catch (emailErr) {
       console.warn("⚠️ Usuario creado pero fallo al enviar email:", emailErr);
       // No lanzamos error — el usuario ya existe y el admin tiene la contraseña
     }
 
     console.log(`✅ Empleado creado: ${emailNorm} (uid=${uid}, rol=${rolFinal})`);
-    return { exito: true, uid, tempPassword: tempPass };
+    // La contraseña solo se devuelve si no se pudo enviar por correo.
+    return { exito: true, uid, emailEnviado, ...(emailEnviado ? {} : { tempPassword: tempPass }) };
   }
 );

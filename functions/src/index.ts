@@ -19,7 +19,7 @@ import {
 } from "./tareasFunciones";
 import { scheduledAlertaCertificado } from "./alertaCertificado";
 export { onNuevaAlertaDespacho, enviarAlertaPruebaDespacho } from "./despachoEmergencias";
-import { verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
+import { verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma, verificarAdminEmpresa } from "./utils/authGuard";
 import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
 import fetch from "node-fetch";
@@ -709,26 +709,7 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
 );
 
 // ── TEST EMAIL (temporal — quitar tras diagnosticar) ──────────────────────────
-export const testEmail = onRequest(
-  { region: REGION, cors: true },
-  async (req, res) => {
-    if (req.method !== "POST") { res.status(405).send("POST only"); return; }
-    const to = req.body?.to || "sacoor80@gmail.com";
-    try {
-      const apiKey = process.env.RESEND_API_KEY || "";
-      if (!apiKey) { res.json({ ok: false, error: "RESEND_API_KEY not set" }); return; }
-      const result = await enviarPdfGenerico({
-        from: "Editorial Nazarí <noreply@fluixtech.com>",
-        to,
-        subject: "Test email desde Cloud Functions",
-        html: `<p>Email de prueba enviado desde la función. API Key presente: ${apiKey.length > 0 ? 'SÍ ('+apiKey.slice(0,8)+'...)' : 'NO'}</p>`,
-      });
-      res.json({ ok: result.exito, id: result.id, error: result.error });
-    } catch (e: any) {
-      res.json({ ok: false, error: e.message });
-    }
-  }
-);
+// testEmail eliminada (T02): enviaba correos a cualquier dirección y mostraba parte de la API key.
 
 // ── ENVÍO DE CAMPAÑAS DE EMAIL ─────────────────────────────────────────────────
 //
@@ -4425,7 +4406,28 @@ function _bcsvFecha(val: unknown): string {
 export const enviarEmailsContactoInteres = onCall(
   { region: REGION },
   async (request) => {
-    const data = request.data;
+    const data = request.data ?? {};
+
+    // T02: cada envío debe corresponder a un lead real, reciente, con el mismo
+    // correo y que aún no haya enviado los emails (evita usarla como relay).
+    const recortar = (v: unknown, max: number) => String(v ?? "").slice(0, max);
+    for (const k of ["nombre", "correo", "telefono", "nombreEmpresa", "actividad", "numTrabajadores", "fechaSolicitud"]) {
+      data[k] = recortar(data[k], 200);
+    }
+    if (!data.leadId || typeof data.leadId !== "string") {
+      throw new HttpsError("invalid-argument", "leadId requerido");
+    }
+    const leadRef = db.collection("contactos_interesados").doc(data.leadId);
+    await db.runTransaction(async (tx) => {
+      const lead = await tx.get(leadRef);
+      const l = lead.data();
+      const ts = (l?.timestamp as admin.firestore.Timestamp | undefined)?.toMillis() ?? 0;
+      if (!lead.exists || l?.correo !== data.correo || l?.emails_enviados === true ||
+          Date.now() - ts > 15 * 60 * 1000) {
+        throw new HttpsError("permission-denied", "Solicitud de contacto no válida");
+      }
+      tx.update(leadRef, { emails_enviados: true });
+    });
 
     // Importar funciones de Resend
     const {
@@ -6235,6 +6237,16 @@ export const enviarInformeFichajes = onCall(
     if (!empresaId || !email || !pdfBase64) {
       throw new HttpsError("invalid-argument", "Faltan parámetros obligatorios");
     }
+    // T02: solo admin/propietario de la empresa (antes no exigía ni sesión).
+    await verificarAdminEmpresa(request, empresaId);
+    if (typeof email !== "string" || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      throw new HttpsError("invalid-argument", "Email no válido");
+    }
+    if (pdfBase64.length > 10 * 1024 * 1024) {
+      throw new HttpsError("invalid-argument", "PDF demasiado grande");
+    }
+    const escHtml = (t: string) => String(t ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 
     // Obtener nombre de la empresa
     const empSnap = await admin.firestore().collection("empresas").doc(empresaId).get();
@@ -6244,8 +6256,8 @@ export const enviarInformeFichajes = onCall(
 
     const html = `
       <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
-        <h2 style="color:#22C55E;margin-bottom:8px">${asunto}</h2>
-        <p style="color:#374151">Adjunto encontrarás el informe de horas del equipo de <strong>${nombreEmpresa}</strong> 
+        <h2 style="color:#22C55E;margin-bottom:8px">${escHtml(asunto)}</h2>
+        <p style="color:#374151">Adjunto encontrarás el informe de horas del equipo de <strong>${escHtml(nombreEmpresa)}</strong> 
         correspondiente a ${new Date(año, mes - 1).toLocaleString('es-ES', {month:'long', year:'numeric'})}.</p>
         <p style="color:#6B7280;font-size:13px;margin-top:32px">
           Generado automáticamente por <strong>Fluix</strong> — software de gestión para negocios.

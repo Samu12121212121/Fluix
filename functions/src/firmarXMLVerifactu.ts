@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import * as forge from "node-forge";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -30,23 +31,10 @@ export const firmarXMLVerifactu = onCall(
       );
     }
 
-    // 2. Verificar que el usuario pertenece a la empresa
+    // 2. T02: solo admin/propietario de la empresa puede firmar con su certificado
+    //    (antes bastaba con pertenecer a la empresa, incluido staff).
+    await verificarAdminEmpresa(request, empresaId);
     const db = admin.firestore();
-    const userDoc = await db
-      .collection("empresas")
-      .doc(empresaId)
-      .collection("usuarios")
-      .doc(request.auth.uid)
-      .get();
-
-    if (!userDoc.exists) {
-      // Fallback: verificar en colección raíz de usuarios
-      const userRoot = await db.collection("usuarios").doc(request.auth.uid).get();
-      const userEmpresa = userRoot.data()?.empresa_id ?? userRoot.data()?.empresaId;
-      if (userEmpresa !== empresaId) {
-        throw new HttpsError("permission-denied", "Sin permiso para esta empresa");
-      }
-    }
 
     // 3. Leer certificado PKCS12 desde Firestore
     let p12Buffer: Buffer;

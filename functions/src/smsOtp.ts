@@ -62,6 +62,17 @@ export const enviarOtpSms = onCall({ region: "europe-west1" }, async (req) => {
   if (!empleadoId || !docId) {
     throw new HttpsError("invalid-argument", "empleadoId y docId son obligatorios");
   }
+  // T02: solo el propio empleado pide el código para firmar su documento.
+  if (!req.auth || req.auth.uid !== empleadoId) {
+    throw new HttpsError("permission-denied", "Solo el firmante puede solicitar el código");
+  }
+  // Límite: un SMS por documento cada 60 s.
+  const previo = await admin.firestore()
+    .collection("usuarios").doc(empleadoId).collection("otps_firma").doc(docId).get();
+  const creadoPrevio = (previo.data()?.creado_en as admin.firestore.Timestamp | undefined)?.toMillis() ?? 0;
+  if (Date.now() - creadoPrevio < 60 * 1000) {
+    throw new HttpsError("resource-exhausted", "Espera un minuto antes de pedir otro código");
+  }
 
   // Leer teléfono del empleado
   const userSnap = await admin.firestore().collection("usuarios").doc(empleadoId).get();
@@ -114,6 +125,9 @@ export const verificarOtpSms = onCall({ region: "europe-west1" }, async (req) =>
 
   if (!empleadoId || !docId || !codigo) {
     throw new HttpsError("invalid-argument", "Faltan parámetros");
+  }
+  if (!req.auth || req.auth.uid !== empleadoId) {
+    throw new HttpsError("permission-denied", "Solo el firmante puede verificar el código");
   }
 
   const otpRef = admin.firestore()

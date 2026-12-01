@@ -1732,7 +1732,9 @@ service cloud.firestore {
       && request.resource.data.keys().hasAll([
         'nombre', 'correo', 'nombre_empresa', 'actividad', 'timestamp', 'estado'
       ])
-      && request.resource.data.estado == 'nuevo';
+      && request.resource.data.estado == 'nuevo'
+      && !request.resource.data.keys().hasAny(['emails_enviados'])
+      && request.resource.data.size() <= 12;
 
     // Solo admin de plataforma puede leer/modificar
     allow read, update, delete: if esPlataformaAdmin();

@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import * as forge from "node-forge";
 import * as https from "https";
 
@@ -35,6 +36,14 @@ export const remitirVerifactu = onCall(
         "invalid-argument",
         "Parámetros requeridos: xmlFirmado, empresaId, facturaId"
       );
+    }
+
+    // T02: solo admin/propietario de la empresa puede presentar con su certificado.
+    await verificarAdminEmpresa(request, empresaId);
+    const facturaSnap = await admin.firestore()
+      .collection("empresas").doc(empresaId).collection("facturas").doc(facturaId).get();
+    if (!facturaSnap.exists) {
+      throw new HttpsError("not-found", "La factura no existe en esta empresa");
     }
 
     const db = admin.firestore();

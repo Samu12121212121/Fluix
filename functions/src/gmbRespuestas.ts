@@ -5,6 +5,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import fetch from "node-fetch";
 import { getValidGmbAccessToken } from "./gmbTokens";
@@ -130,6 +131,12 @@ export const publicarRespuestaGoogle = onCall(
         "invalid-argument",
         "empresaId, valoracionId y texto son requeridos"
       );
+    }
+
+    // T02: antes no exigía sesión; cualquiera respondía en Google por el negocio.
+    await verificarAdminEmpresa(request, empresaId);
+    if (typeof texto !== "string" || texto.length > 4000) {
+      throw new HttpsError("invalid-argument", "Texto no válido");
     }
 
     const valoracionRef = db
