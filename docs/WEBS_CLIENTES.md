@@ -1,0 +1,312 @@
+# Webs de clientes conectadas a Fluix — Mapa técnico
+
+> **Para qué sirve:** describe cómo están construidas y cómo se conectan a Fluix las cuatro
+> webs de clientes que viven en el repositorio `webs-empresa`, y las compara con lo que
+> decía la documentación (`ARQUITECTURA_FLUIX.md`, §7.15 y §14.2).
+>
+> | Dato | Valor |
+> |---|---|
+> | Fecha del análisis | 2026-12-01 |
+> | Origen | Repo `webs-empresa`, commit `f48ce14` (carpetas `nazari/`, `acentuarte/`, `catapan/`, `taberna_juanita/`) |
+> | Backend contrastado | Repo `fluix`, rama `main`, commit `0a0d3f75` |
+> | Referencia (web «por defecto») | **Nazarí** (`nazari/`) |
+>
+> **Leyenda:** ✅ coincide con la doc · ⚠️ hallazgo (desfase, riesgo o deuda) · *(no verificado)*
+> = deducido sin poder comprobarlo en ejecución (no se ha desplegado ni abierto ninguna web).
+> Todo lo demás se comprobó leyendo el código de las webs y el de Fluix.
+
+---
+
+## 1. Resumen en una pantalla
+
+| | **Nazarí** (referencia) | **Acentuarte** | **Taberna Juanita** (Dama Juana) | **Catapan** |
+|---|---|---|---|---|
+| Sector | Editorial (libros, tienda online, ebooks) | Editorial de servicios (catálogo, sin venta) | Restaurante (carta, reservas) | Panadería (catálogo, pedidos) |
+| Tamaño | 1.477 ficheros: 24 HTML + 347 fichas `libro/*/index.html` | 20 HTML | 10 HTML | 11 HTML |
+| Empresa Fluix (`empresaId`) | `0PoomHY…URF3` | `pU4wGaE…YNO` | `AP6JV9b…vWM2` | **ninguna** (no usa Firestore) |
+| Cómo habla con Fluix | `fluix.js` + Firestore directo + **JS estáticos de Storage** + 3 Cloud Functions | `fluix.js` + Firestore directo | SDK `_sdk_tmp.js` (copia antigua del Fluix Web SDK) + Firestore directo | **Solo Cloud Functions** (`fetch`) |
+| Lectura de contenido | Caché JS (`cache/*.js`) → fallback Firestore | Firestore en vivo (sin caché) | Firestore en vivo (`onSnapshot`) | CF `catapanGetCatalogo` → fallback a catálogo estático |
+| Escritura desde el visitante | Contacto, manuscritos (+Storage), visitas, pedidos (vía CF/Stripe) | Contacto | Reservas, visitas, valoraciones (SDK) | Pedido (vía CF) |
+| Auth del visitante | Ninguna (anónimo sin sesión) | Ninguna | **Anónima** (`signInAnonymously`) | Ninguna |
+| Analítica de visitas | ✅ `tracking.js` → `estadisticas/*` | ❌ | ✅ (SDK) | ❌ |
+| Carrito / pago | ✅ carrito + **Stripe Checkout** (CF) + ebooks | ❌ (enlaza a `editorialacentuarte.es`) | ❌ | Carrito + pedido **sin pago online** |
+| ¿Existe la CF que usa? | ✅ las 3 existen | n/a | n/a | ⚠️ **ninguna de las 3 existe en `fluix`** |
+
+---
+
+## 2. Qué decía la documentación y qué hay realmente
+
+La documentación (`ARQUITECTURA_FLUIX.md` §7.15, §14.2) afirmaba:
+
+| # | Afirmación de la doc | Resultado | Detalle |
+|---|---|---|---|
+| 1 | Los scripts de `web/`, `public_web_visor/` y `wordpress-integration/` leen Firestore con lectura pública | ⚠️ **Parcial** | Las 4 webs reales no usan esos scripts. Nazarí y Acentuarte usan su propio `fluix.js`; Taberna usa una copia del SDK generado desde la app; Catapan no lee Firestore. Ver §3. |
+| 2 | Las webs son «WordPress/Hostinger» | ⚠️ **Falso para las 4** | Son HTML/JS **estático** subido a Hostinger. Nazarí fue WordPress y se migró (`scripts/nazari/master.json`, `migrar_imagenes.js`), pero ya no lo es. |
+| 3 | Las CFs de caché (`nazariCache`, `acentuarteCache`) regeneran JS estáticos en Storage `cache/*.js` | ✅ **Nazarí**, ⚠️ **Acentuarte** | Nazarí consume 5 de los 6 ficheros que genera (§4.3). Acentuarte **no** carga `acentuarte-data.js`: lee Firestore directo. |
+| 4 | Analítica de visitas con la CF `registrarVisita` | ⚠️ **Falso en la práctica** | Ninguna web llama a `registrarVisita`. Nazarí (`tracking.js`) y Taberna (SDK) escriben **directamente** en `estadisticas/*`. |
+| 5 | `generarSitemap`, `ogProxy`, `getBlogEntry`, `getBlogLista` sirven SEO/blog | ⚠️ **Solo `ogProxy`** | Nazarí usa `ogProxy` (compartir entradas del blog). Nadie llama a `generarSitemap`, `getBlogEntry` ni `getBlogLista`: el `sitemap.xml` de Nazarí es un fichero estático. |
+| 6 | Variantes por cliente «Dama Juana, Guadalajara, Fluixtech» | ⚠️ **Incompleto** | Taberna Juanita **es** Dama Juana (contacto `damajuanaguadalajara@…`). **Acentuarte, Catapan y Nazarí no figuraban** como webs en §14.2. Catapan no aparecía en toda la doc. |
+| 7 | Formulario de contacto + mensajes de contacto | ✅ | Nazarí, Acentuarte y (vía SDK) Taberna escriben en `contacto_web`. Catapan **no**: su pedido va a una CF. |
+| 8 | Checkout Stripe de Nazarí (`crearCheckoutNazari`, ebooks) | ✅ | `cart.js` llama a `crearCheckoutNazari`; `descarga.html` a `verificarDescargaEbook`. Ambas existen en `nazariEbooks.ts`. |
+| 9 | Backend con clientes hardcodeados | ✅ y ampliado | Los IDs de empresa también están **hardcodeados en las webs** (§6) y Catapan depende de 3 CFs que no existen. |
+
+---
+
+## 3. Mecanismos de conexión (la «pieza común»)
+
+Hay **tres** formas distintas de conectar una web a Fluix. Cada web usa una:
+
+### 3.1 `fluix.js` — conector propio (Nazarí y Acentuarte)
+* Fichero idéntico en ambas webs salvo el `EID` (y un BOM al inicio). Cabecera: «Conector central
+  Editorial Nazarí ↔ Fluix CRM v1.0». Inicializa Firebase (compat) y expone `window.Fluix`
+  (`cargar`, `cargarUno`, `escuchar`, `guardar`, `normalizar`, `mdToHtml`, `db`, `EID`…).
+* **Atributos HTML** `data-fluix-seccion`, `-limite`, `-orden`, `-dir`, `-filtro`, `-estado`,
+  `-tipo` y el legacy `data-fluix-agenda`. En la práctica **solo `eventos.html` de Nazarí** los usa
+  (7 apariciones); el resto de páginas llaman a Firestore o a la caché por código.
+* **Normalización** de campos entre la app y la web: `imagen`↔`imagen_url`, `nombre`→`titulo`,
+  `campo_autor`→`autor`, `categoria`→`genero` (primer valor), `stripe_link`→`payment_link`,
+  `descripcion`→`descripcionLarga`, tipo de evento en minúsculas → capitalizado.
+* **Filtros fijos por colección:** `libros`/`catalogo_web` → `activo == true`; `blog` →
+  `publicada == true`; `seleccion_nazari` → `activo == true`; todo registro con `eliminado == true`
+  se descarta (soft-delete de la app).
+* ⚠️ **Es una copia por cliente**, con el ID incrustado: añadir una web nueva implica copiar y editar el fichero.
+  Además es un tercer script «genérico» que convive con `web/fluix-embed.js` y `fluix_script_universal.js`.
+
+### 3.2 Fluix Web SDK generado desde la app (Taberna Juanita)
+* `taberna_juanita/_sdk_tmp.js` es el SDK que genera `lib/services/contenido_web_service.dart`
+  (`_fluixWebSdk`, con `__EMPRESA__` sustituido por `AP6JV9b…`). Es lo que la app despliega en
+  Storage como `empresas/{id}/fluix-sdk.js` (método `desplegarScript`, cacheado por hash en
+  `config_web/script_version`).
+* **Detecta atributos HTML** (`detect(...)`): `data-fluix-agenda`, `-agenda-detalle`, `-catalogo`,
+  `-catalogo-detalle`, `-blog`, `-blog-post`, `-carta`, `-menu-semanal`, `-resenas`, `-contacto`,
+  `-autores`, `-seleccion-nazari`, `-libro-del-mes`, `-seccion` (+ `<template data-fluix-plantilla>`),
+  `-push`. Lee `eventos`, `catalogo_web`, `blog`, `carta_web`, `menu_semanal`, `valoraciones`,
+  `autores`, `seleccion_nazari`, `contenido_web/{id}`; escribe `contacto_web`, `suscriptores_web`,
+  `estadisticas/*` y un ping `config_web/sdk_status`.
+* ⚠️ **La copia de Taberna está desfasada.** Comparada con el `_fluixWebSdk` actual hay ~257
+  líneas de diferencia: usa una app Firebase con nombre (`FluixApp`) en vez de la por defecto, y le
+  faltan, entre otras, el soporte de `categorias[]` y de campos tipo lista y (probablemente) la
+  navegación entre eventos. Para actualizarla basta con volver a cargar el `fluix-sdk.js` que ya despliega la app.
+* ⚠️ El fichero se llama `_sdk_tmp.js` (temporal) y es el único que carga `index.html`. Las demás
+  páginas (carta, galería, reservas, menú) **no** usan el SDK: tienen su propio código inline.
+
+### 3.3 Solo Cloud Functions (Catapan)
+* Sin SDK de Firebase. Tres `fetch` a `https://europe-west1-planeaapp-4bea4.cloudfunctions.net/`:
+  * `catapanWebConfig` (GET) → imagen del hero (`{ok, imagen_url}`) — `js/main1.js`.
+  * `catapanGetCatalogo` (GET) → `{ok, productos[]}` — `js/catalogo1.js`; mapea `nombre`,
+    `categoria_web`, `precio_texto`/`precio`, `imagen_url`, `sin_gluten`, `temporada`, `novedad`,
+    `destacado`, `emoji`.
+  * `catapanPedidoWeb` (POST) → envía el pedido — `js/pedido1.js` (`FLUIX_ENABLED = true`).
+* ⚠️ **Ninguna de las 3 existe en `functions/src` de Fluix** (búsqueda en todo el repo: solo
+  aparece «catapan» en dos JSON de datos). La web degrada con elegancia (catálogo estático de 62
+  productos y portada por defecto), pero **el pedido fallaría** («Error al enviar… llámanos»).
+  Hay que confirmar si están desplegadas desde otro sitio o si falta subir su código.
+
+---
+
+## 4. Nazarí (web de referencia) — detalle
+
+### 4.1 Estructura (24 HTML en la raíz)
+| Grupo | Páginas |
+|---|---|
+| Tienda | `index`, `catalogo`, `libro`, `autores`, `autor`, `conocenos` |
+| Agenda | `eventos`, `evento` (dinámica) + 4 `evento-*.html` estáticas |
+| Revista | `blog`, `blog-post`, `entrevistas` (⚠️ **vacío, 0 bytes**) |
+| Cliente | `contacto`, `manuscritos`, `gracias`, `descarga` |
+| Legal | `politica-privacidad`, `terminos-condiciones`, `desistimiento` |
+| Herramientas internas | `importar_eventos`, `importar_entrevistas` (⚠️ publicadas junto a la web, escriben en Firestore) |
+| SEO / IA | `sitemap.xml` (356 URLs, estático), `robots.txt` (permite GPTBot/ClaudeBot…, `ai-train=no`), `llms.txt`, `index.md`, `.well-known/mcp/server-card.json` |
+
+* **347 fichas estáticas** `libro/{slug}/index.html` (≈10 KB, con `Book`/`Offer`/`Organization`
+  en JSON-LD, sin JavaScript) para SEO; coinciden con las 347 entradas de `libros-data.js`.
+  ⚠️ No se encontró el generador en `webs-empresa` ni en `fluix` (se regeneran a mano o con una
+  herramienta externa): si cambian precio o sinopsis en la app, la ficha estática queda obsoleta.
+  La CF `ogProxy` ya construye URLs `/libro/{slug}/` para compartir.
+* `la-muerte-como-pretexto/` — página oculta (`noindex`) con el «final alternativo» exclusivo de un libro.
+* `public_html/blog-post.html` — copia **divergente** de `blog-post.html` (73 líneas de diferencia;
+  los «✓» aparecen como «?» por un problema de codificación). Parece una copia de subida a Hostinger.
+
+### 4.2 Colecciones de Firestore que toca la web
+Lectura: `catalogo_web`, `libros`, `autores`, `blog`, `blog_categorias`, `eventos`,
+`seleccion_nazari`, `configuracion/{pack_seleccion, web_version}`.
+Escritura: `contacto_web` (contacto **y** manuscritos), `estadisticas/{visitas_YYYY-MM-DD, trafico_web, trafico_web/historico_diario/*}`.
+Storage: `manuscritos/{ts}_{nombre}.{ext}` (subida de manuscritos).
+
+### 4.3 Caché estática (el mecanismo clave)
+Las CFs de `nazariCache.ts` (`onCatalogoWebCambio`, `onAutoresCambio`, `onBlogCambio`,
+`onEventosCambio`, `onSeleccionCambio`, `onPagosConfigCambio`, `regenerarCacheNazari`) y, en
+paralelo, la app (`publicarCacheWeb`) suben JS a
+`https://storage.googleapis.com/planeaapp-4bea4.firebasestorage.app/cache/`:
+
+| Fichero | Variable global | ¿Lo carga Nazarí? | Páginas |
+|---|---|---|---|
+| `catalogo-data.js` | `LIBROS` | ✅ | index, catalogo, libro, conocenos |
+| `autores-data.js` | `_NAZ_AUT_CACHE` | ✅ | index, autores, libro, conocenos |
+| `eventos-data.js` | `_NAZ_EVT_CACHE` | ✅ | index, evento |
+| `seleccion-data.js` | `_NAZ_SEL_CACHE` | ✅ | index |
+| `pago-config.js` | `PAGO_CONFIG` | ✅ | gracias (número de Bizum) |
+| `blog-data.js` | — | ⚠️ **no** | El blog lee Firestore en vivo (`blog`, `blog_categorias`) |
+
+* **Orden de carga del catálogo** (`catalogo.html`): (1) `LIBROS` de Storage si trae datos;
+  (2) `localStorage` + comprobación de `configuracion/web_version` (1 lectura) y refresco si cambió
+  o pasaron 30 min; (3) Firestore (`catalogo_web` activos). Las páginas añaden `onerror="void 0"`
+  para no romperse si el JS no existe. `catalogo-data.js?v=20261124` se versiona **a mano** en la URL.
+* **Ficheros locales sin uso:** `libros-data.js` (17.293 líneas), `autores-data.js`, `seleccion-data.js`
+  (cabecera «generado desde Fluix el 2026-09-28; súbelo a Hostinger») son **instantáneas antiguas**.
+  `libros-data.js`, `search.js` (502 l.), `evento-render.js` y `migrar-colecciones.js` no los carga
+  ninguna página. `eventos-data.js` y `autores-data.js` sí se cargan en local en algunas páginas.
+  Riesgo de confundir una instantánea vieja con el dato vivo.
+
+### 4.4 Flujo de compra (Stripe) y ebooks
+1. `cart.js` guarda el carrito en `localStorage` (`nazari_cart`), valida que cada línea tenga
+   `catalogo_id` y pide email, teléfono y zona de envío.
+2. `POST …/crearCheckoutNazari` con `{email, telefono, zona, items[]}` (3 llamadas en `cart.js`:
+   carrito, compra directa, pack). Devuelve la URL de Stripe Checkout; se guarda copia del carrito
+   en `sessionStorage` por si se cancela.
+3. Stripe → `stripeWebhookNazari` → `onPedidoNazariPagado`/`onNuevoPedidoWeb*` (pedidos en
+   `pedidos_web_nazari`, emails, resumen; según §10.4 de `ARQUITECTURA_FLUIX.md`, no re-verificado aquí).
+4. `gracias.html` muestra la confirmación (y el Bizum de `pago-config.js`). Los ebooks se descargan en
+   `descarga.html?token=…` verificando con `verificarDescargaEbook`.
+5. Camino legacy: `ventas.js` abre un `payment_link` de Stripe si el producto lo trae.
+* Envío gratis > 30 €, WhatsApp flotante (+34 620 32 75 27) y buscador global en `script.js`.
+
+### 4.5 Analítica
+`tracking.js` incrementa `estadisticas/visitas_YYYY-MM-DD`, `estadisticas/trafico_web` y
+`…/historico_diario/{fecha}` (con `paginas.{página}`) **sin autenticación** — consistente con las
+reglas actuales (`allow write: if true` en esas rutas). Lo lee la pestaña *Analytics web* de la app.
+No usa la CF `registrarVisita`.
+
+### 4.6 Observaciones sobre Nazarí
+* ⚠️ `firebase-config.js` y `fluix.js` **duplican** la configuración y el `EMPRESA_ID`; el comentario
+  de `firebase-config.js` aún habla de un `SECCION_CATALOGO_ID` vacío (resto de una arquitectura anterior).
+* ⚠️ Mezcla SDK Firebase **9.23.0** (index, libro, eventos, blog…) y **10.12.2** (catalogo, contacto,
+  manuscritos, gracias). Funciona, pero conviene unificar.
+* ⚠️ `entrevistas.html` está vacío y `sitemap.xml` apunta a rutas limpias (`/catalogo/`, `/blog/`,
+  `/entrevistas/`) que no coinciden con los ficheros `.html` publicados *(no verificado cómo reescribe Hostinger)*.
+
+---
+
+## 5. Diferencias entre las webs (respecto a Nazarí)
+
+### 5.1 Acentuarte
+* **Misma base que Nazarí** (`fluix.js` idéntico salvo el ID) pero **sin caché estática**: `catalogo`
+  y `libro` leen `catalogo_web` en vivo (`orderBy('orden')`, hasta 300 libros); los ficheros
+  `acentuarteCache`/`acentuarte-data.js` que genera el backend **no se usan**. → más lecturas por visita.
+* **Sin tienda ni analítica:** no hay carrito, Stripe ni `tracking.js`. Cada libro enlaza a
+  `editorialacentuarte.es` (WooCommerce/WordPress externo, no gestionado desde Fluix).
+* **Contenido propio de Fluix:** libros (`catalogo_web`, con `es_libro_del_mes` y `es_mas_vendido`
+  que pueblan la portada: 3 por sección), autores y su orden (`configuracion/orden_autores`).
+  Contacto → `contacto_web` con `origen: 'web_acentuarte'`.
+* **Páginas de libro duplicadas:** `libro.html` (dinámica) **y** 12 `libro-*.html` estáticas (solo `site.js`, sin Fluix).
+* ⚠️ **Código muerto de una versión anterior (SPA):** `app.js` (con textos de servicios/contacto
+  embebidos), `data.json` (42 KB con libros y autores) y `firebase-catalog.js` **no los carga ningún HTML**.
+  `acentuarte-catalog.js?v=11` es la versión activa (cabecera «v8 2026-11-28»; el sufijo de
+  versión de la URL y el de la cabecera no coinciden).
+* Sin `descarga`/`gracias`/`manuscritos`; menos páginas: `servicios`, `conocenos`, `contacto`,
+  `politica-privacidad` (solo política de privacidad, **sin** cookies/aviso legal propios).
+* Datos de contacto: `info@editorialacentuarte.es` y **el mismo teléfono que Nazarí** (620 32 75 27).
+
+### 5.2 Taberna Juanita (Dama Juana)
+* **Conexión distinta:** SDK generado por la app (`_sdk_tmp.js`) en `index.html`; el resto de páginas
+  inicializan Firebase por su cuenta con `EMPRESA`/`EID` repetido **en cada fichero** (8 apariciones).
+* **Autenticación anónima** en `carta`, `galeria`, `reservas` y `seed`; es la única web que la usa
+  (las reglas actuales aceptan reservas tanto sin auth como con auth anónima).
+* **Reservas web** (`reservas.html`) escriben **directamente** en `empresas/{id}/reservas` con
+  `estado: 'pendiente'`, `origen: 'web'` y muchos alias de campos (`nombre`/`nombre_cliente`,
+  `email`/`correo`/`email_cliente`…) para que la app los lea. **No usa** el flujo B2C de `negocios_publicos`
+  ni `gestionarReservaPublica`/`expirarReservasPublicas`. Lee `configuracion/reservas_web`.
+* **Contenido:** `carta_web` (ordenado por `orden`), `galeria_web`, `valoraciones` (reseñas en portada),
+  `menu_semanal` y `config_web/menu_semanal`, popup configurable en `configuracion/web_avanzada`
+  (`popup_activo`, `popup_tipo = menu_semanal`…).
+* ⚠️ **Herramientas de administración dentro de la web pública:** `seed.html` (carga masiva de
+  carta/galería/valoraciones/menú con login por correo) y `menu-semanal.html` (editor del menú con
+  login; la restricción es una comparación de correo **en el navegador**, `ALLOWED_EMAIL`).
+  `admin_carta.html` está vacío (solo BOM). La seguridad real depende de las reglas de Firestore.
+* ⚠️ Cartas estáticas coexistentes: `carta_desayunos.html` y `carta_taberna.html` no leen Firestore.
+* Sin carrito ni pagos, sin caché estática. Dos teléfonos distintos en la web: 949 38 29 19 (texto/llamada) y WhatsApp 650 06 56 63 en el botón flotante.
+
+### 5.3 Catapan
+* **No es una web «de Fluix» al nivel de las otras:** no incluye Firebase ni tiene `empresaId`.
+  Todo pasa por 3 CFs `catapan*` (§3.3) que **no están en el repositorio de Fluix**.
+* **Catálogo híbrido:** `PRODUCTS` estático de 62 productos (9 categorías: sin gluten 16, bollos 11,
+  tartas 11, temporada 5, pasteles 5, galletas 5, empanadas 3, tortillas 4, desayunos 2) y, si la CF
+  responde, se sustituye por el catálogo de Fluix.
+* **Pedido sin pago:** carrito en `localStorage`, formulario en 3 pasos (datos, entrega, confirmación),
+  payload `{source:'catapan_web', cliente, entrega, productos[], total_estimado}`; recogida o
+  domicilio; confirmación «por WhatsApp o email» (WhatsApp 949 21 96 85). Página especial
+  `exclusivo-navidad.html` y `catering.html`.
+* **Legal más completo:** `aviso-legal`, `condiciones-compra`, `cookies`, `privacidad`, `accesibilidad`.
+* **Marca «Gestionado con Fluix ⚡»** en el pie (otras webs no la muestran).
+* ⚠️ **Ficheros triplicados:** `main/main1/main2.js`, `catalogo*.js`, `carrito*.js`, `pedido*.js` y
+  `main/main1/main2.css`, `sections*.css` son **idénticos** (mismo MD5). Las páginas cargan solo las
+  variantes `*1`; las otras dos copias sobran. También hay un `img/petisus.htm` suelto.
+* Sin analítica de visitas ni contacto en `contacto_web`.
+
+### 5.4 Tabla de diferencias técnicas
+
+| Aspecto | Nazarí | Acentuarte | Taberna | Catapan |
+|---|---|---|---|---|
+| Firebase SDK | 9.23.0 **y** 10.12.2 | 9.23.0 | 9.23.0 (app con nombre `FluixApp`) | — |
+| Módulos extra de Firebase | Auth (catalogo, import), Storage (manuscritos) | — | Auth (anónima) | — |
+| Caché estática en Storage | ✅ 5 ficheros | ❌ | ❌ | ❌ (usa CF) |
+| `data-fluix-*` en HTML | solo `eventos.html` | no | solo `index` (vía SDK) | no |
+| Colección de contacto | `contacto_web` | `contacto_web` | `contacto_web` (SDK) / `reservas` | CF de pedido |
+| Páginas legales propias | privacidad, términos, desistimiento | privacidad | privacidad | 5 páginas |
+| `sitemap.xml` / `robots.txt` / `llms.txt` | ✅ / ✅ / ✅ | ❌ | ❌ | ❌ |
+| JSON-LD / SEO por ficha | ✅ (fichas `libro/`) | básico | básico | básico |
+| Botón WhatsApp | ✅ flotante | ❌ | ✅ flotante | ✅ (enlaces) |
+| Tipo de contenido que gestiona la app | libros, autores, eventos, blog, pack | libros, autores, destacados | carta, galería, reservas, menú, reseñas | catálogo, portada, pedidos |
+| Dónde se aloja | Hostinger | Hostinger *(no verificado)* | Hostinger *(no verificado)* | Hostinger *(no verificado)* |
+
+---
+
+## 6. Hallazgos para corregir (ordenados)
+
+| # | Hallazgo | Dónde | Recomendación |
+|---|---|---|---|
+| 1 | ⚠️ **Catapan depende de 3 CFs que no existen en `fluix`** | `catapan/js/*1.js` | Confirmar si están desplegadas desde otro repo; si no, crear `catapanWebConfig`, `catapanGetCatalogo` y `catapanPedidoWeb` (sin ellas el pedido falla). Mientras tanto, mostrar el teléfono/WhatsApp en el error. |
+| 2 | ⚠️ **Acentuarte no usa su caché** aunque el backend la mantiene | `acentuarteCache.ts` vs `acentuarte-catalog.js` | O se carga `acentuarte-data.js`, o se elimina `acentuarteCache` (cada escritura en `blog`/`catalogo_web` dispara una función inútil). |
+| 3 | ⚠️ **`blog-data.js` se genera pero Nazarí no lo usa** | `nazariCache.ts` | Idem: usarlo o dejar de generarlo. |
+| 4 | ⚠️ **IDs de empresa hardcodeados en cada web** y repetidos por fichero | las 4 webs | Un único fichero de configuración por web (Taberna tiene el ID en 8 sitios). |
+| 5 | ⚠️ **SDK de Taberna desfasado** | `_sdk_tmp.js` | Sustituir por el `fluix-sdk.js` que despliega la app (`empresas/{id}/fluix-sdk.js`). |
+| 6 | ⚠️ **Herramientas de admin publicadas en las webs** | `taberna_juanita/seed.html`, `menu-semanal.html`; `nazari/importar_*.html` | Sacarlas del hosting público; la restricción por correo en cliente no es seguridad. |
+| 7 | ⚠️ **Código/ficheros muertos o duplicados** | Acentuarte `app.js`/`data.json`/`firebase-catalog.js`; Catapan `*2.js`/`*.css`; Nazarí `libros-data.js`, `search.js`, `evento-render.js`, `migrar-colecciones.js`, `public_html/` | Borrar tras comprobar que el servidor no los referencia. |
+| 8 | ⚠️ **Instantáneas de datos antiguas junto al código** | `nazari/seleccion-data.js` (2026-09-28), `libros-data.js` | No versionar datos generados; ya los sirve Storage. |
+| 9 | ⚠️ **Fichas `libro/*/index.html` estáticas sin generador conocido** | Nazarí | Documentar o versionar el script que las genera y encadenarlo al cambio de `catalogo_web`. |
+| 10 | ⚠️ **`entrevistas.html` vacío; sitemap con rutas distintas a los ficheros** | Nazarí | Completar/eliminar la página y alinear el sitemap. |
+| 11 | ⚠️ **Escrituras abiertas por diseño** | reglas: `estadisticas/*` (`write: if true`), `contacto_web` (create público validado) | Aceptable para analítica/contacto, pero permite inflar métricas; valorar limitar a rutas concretas o mover a una CF con límite. |
+| 12 | ⚠️ **Versiones mezcladas del SDK de Firebase** | Nazarí (9.23.0 / 10.12.2) | Unificar. |
+| 13 | ⚠️ **Tres «scripts genéricos» diferentes** (`fluix.js`, SDK de la app, `web/fluix-embed.js`) | — | Converger en el SDK de la app (único mantenido desde Flutter). |
+
+---
+
+## 7. Cómo revalidar este documento
+
+Desde la raíz de `webs-empresa`:
+
+```bash
+# Qué carga cada página (scripts) — comprobar fluix.js / SDK / cache
+for f in nazari/*.html; do echo "$f: $(grep -oE 'src="[^"]+\.js[^"]*"' $f | tr '\n' ' ')"; done
+
+# IDs de empresa usados
+grep -rhoE "0PoomHYDUJf5w8tDFRLhFi9iURF3|pU4wGaElcyoDR5dA0YNO|AP6JV9bxONgibrjaKzvrrk4xvWM2" --include=*.js --include=*.html . | sort | uniq -c
+
+# Cloud Functions que llaman las webs
+grep -rhoE "cloudfunctions.net/[A-Za-z0-9_]+" --include=*.js --include=*.html . | sort | uniq -c
+
+# Colecciones que toca cada web
+grep -rhoE "collection\(['\"][a-z_]+['\"]\)" --include=*.js --include=*.html nazari | sort | uniq -c
+```
+
+Y desde la raíz de `fluix`, comprobar que existen las CFs:
+
+```bash
+for n in crearCheckoutNazari verificarDescargaEbook ogProxy registrarVisita catapanWebConfig catapanGetCatalogo catapanPedidoWeb; do
+  echo "$n: $(grep -rlE "export const $n\b" functions/src | tr '\n' ' ')"; done
+grep -n "cache/" functions/src/nazariCache.ts functions/src/acentuarteCache.ts
+```
+
+> **Nota sobre «HTML2» / `public_html`:** en `webs-empresa` no existe una carpeta con ese nombre.
+> La web de Nazarí es `nazari/` (su raíz equivale a lo que se sube a `public_html` en Hostinger);
+> la subcarpeta `nazari/public_html/` solo contiene una copia divergente de `blog-post.html`.
+> Si la versión «por defecto» es otra, hay que repetir la comparación contra esa.

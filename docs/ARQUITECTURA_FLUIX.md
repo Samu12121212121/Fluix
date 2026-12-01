@@ -44,6 +44,9 @@
 18. [Documentación previa y su fiabilidad](#18-documentación-previa-y-su-fiabilidad)
 19. [Hoja de ruta: acceso de empresas y cobro (tareas por fases)](#19-hoja-de-ruta-acceso-de-empresas-y-cobro-tareas-por-fases)
 
+> Documento complementario: **[`WEBS_CLIENTES.md`](WEBS_CLIENTES.md)** — webs de clientes
+> (Nazarí, Acentuarte, Taberna Juanita, Catapan): conexión con Fluix, diferencias y hallazgos.
+
 ---
 
 ## 1. Qué es Fluix
@@ -568,11 +571,19 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
   publicación, autores, categorías), **galería**, **carta/menú semanal**, **catálogo web**,
   **eventos**, **configuración web**, **SEO**, **popup**, **formulario de contacto** y
   **mensajes de contacto**, **campañas de email**, analítica de visitas (CF `registrarVisita`).
-* **Cómo llega a la web del cliente:** (a) los scripts de `web/`, `public_web_visor/` y
-  `wordpress-integration/` leen Firestore con lectura pública; (b) las CFs de caché
-  (`nazariCache`, `acentuarteCache`) regeneran **JS estáticos** en Storage `cache/*.js` cuando
-  cambia una colección; (c) `cdnPurge` invalida la CDN; (d) `webPush` avisa a suscriptores;
-  (e) `generarSitemap`, `ogProxy`, `getBlogEntry`, `getBlogLista` (HTTP) sirven SEO/blog.
+* **Cómo llega a la web del cliente** (verificado contra las 4 webs reales, ver
+  [`WEBS_CLIENTES.md`](WEBS_CLIENTES.md)): hay **tres** mecanismos y cada web usa uno distinto:
+  (a) `fluix.js` propio con lectura pública de Firestore (Nazarí, Acentuarte); (b) el **Fluix Web
+  SDK** que genera la app (`_fluixWebSdk`, desplegado en Storage `empresas/{id}/fluix-sdk.js`;
+  Taberna Juanita); (c) solo Cloud Functions (`catapan*`, Catapan). Los scripts de `web/`,
+  `public_web_visor/` y `wordpress-integration/` son la versión genérica/manual, **no** lo que usan
+  hoy las webs de clientes.
+  Además: (d) la app (`publicarCacheWeb`) y las CFs de caché (`nazariCache`) regeneran **JS
+  estáticos** en Storage `cache/*.js` (solo **Nazarí** los consume; `acentuarteCache` genera
+  `acentuarte-data.js` que ninguna página carga); (e) `cdnPurge` invalida la CDN; (f) `webPush`
+  avisa a suscriptores; (g) de las funciones HTTP de SEO/blog, las webs solo llaman a `ogProxy`
+  (`generarSitemap`, `getBlogEntry`, `getBlogLista` y `registrarVisita` no las usa ninguna web: la
+  analítica se escribe directamente en `estadisticas/*`).
 * **Programadas:** `publicarBlogsProgramados` (cada 10 min) **y** `publicarPostsProgramados`
   (cada 15 min) ⚠️ dos planificadores para el mismo fin; `desactivarPreventaPasada`.
 * **Plan:** base (`contenido_web`).
@@ -875,6 +886,13 @@ backend común, con IDs de empresa fijos en el código.
   `listarCuentasClientes`, `obtenerFichasNegocio`, `obtenerStatsPlataforma`, `storeGmbToken`,
   `vincularPropietarioAEmpresaExistente`, `calculateFiscalModel`. Pueden usarse desde scripts
   o la consola; no son necesariamente código muerto.
+* ⚠️ **La web de Catapan llama a 3 funciones HTTP que no existen en este repo:**
+  `catapanWebConfig`, `catapanGetCatalogo` y `catapanPedidoWeb` (sin ellas el pedido web falla).
+  Ver [`WEBS_CLIENTES.md`](WEBS_CLIENTES.md) §3.3.
+* **Funciones HTTP de web sin ningún llamador en las webs de clientes** (`webs-empresa`):
+  `catalogoPublico`, `generarSitemap`, `getBlogEntry`, `getBlogLista`, `registrarVisita`,
+  `recomendacionesNazari`, `enviarMensajePedidoWebNazari`, `gestionarReservaPublica` (esta última
+  sí la usan los emails de reservas B2C, no las webs).
 
 ---
 
@@ -985,12 +1003,24 @@ alerta si hay reseñas negativas → respuesta publicada desde Fluix → resumen
   según el repositorio **no está desplegado ni integrado**. Además rompe `flutter analyze`
   de la raíz (sus dependencias no se instalan con el `pub get` principal).
 
-### 14.2 Webs de clientes (`web/`, `public_web_visor/`, `wordpress-integration/`)
-Scripts embebibles que leen contenido público de Firestore/Storage: reservas, carta,
-catálogo, blog, formulario de contacto, popup, analítica. Hay variantes por cliente
-(Dama Juana, Guadalajara, Fluixtech) y un plugin PHP. `web/fluix-embed.js` y
-`fluix_script_universal.js` son los genéricos. **Hosting:** `firebase.json` publica la
-carpeta `web/` tal cual.
+### 14.2 Webs de clientes (`web/`, `public_web_visor/`, `wordpress-integration/` y el repo `webs-empresa`)
+Detalle completo y comparación en **[`WEBS_CLIENTES.md`](WEBS_CLIENTES.md)**. Resumen:
+
+* **Genéricos (en este repo):** `web/fluix-embed.js`, `fluix_script_universal.js`,
+  `fluix-setup-hostinger.js`, `reservas*.js` y `public_web_visor/` (HTML para pegar en Hostinger),
+  más un plugin PHP. Hay variantes de Dama Juana (reservas/carta). **Hosting:** `firebase.json`
+  publica la carpeta `web/` tal cual.
+* **Webs reales (en el repo `webs-empresa`)**, todas **HTML/JS estático en Hostinger** (no WordPress):
+
+| Web | Cliente (`empresaId`) | Conexión con Fluix |
+|---|---|---|
+| **Nazarí** (referencia) | `0PoomHY…URF3` | `fluix.js` + caché JS en Storage + Firestore + CFs Stripe/ebooks/`ogProxy` |
+| Acentuarte | `pU4wGaE…YNO` | `fluix.js` + Firestore en vivo (sin caché) |
+| Taberna Juanita (Dama Juana) | `AP6JV9b…vWM2` | Fluix Web SDK (copia antigua) + auth anónima + reservas en Firestore |
+| Catapan | — (sin Firestore) | Solo CFs `catapan*` ⚠️ inexistentes en este repo |
+
+* ⚠️ Los IDs de empresa están **hardcodeados en el código de cada web**, y hay **tres scripts
+  genéricos distintos** (`fluix.js`, SDK de la app, `fluix-embed.js`) en vez de uno.
 
 ### 14.3 `scripts/`
 Utilidades puntuales: activar admin de plataforma, crear cuenta demo, importar negocios de
@@ -1063,6 +1093,9 @@ reglas tienen una excepción para una cuenta demo concreta.
 * **Arquitectura declarada ≠ real:** `domain/`, `data/`, `get_it` y `go_router` casi no se usan.
 * **Planes duplicados** entre app y backend con discrepancias (sección 5).
 * **Backend con clientes hardcodeados** (Nazarí, Acentuarte, Juanita) y funciones de prueba.
+* **Webs de clientes:** IDs hardcodeados, código muerto y ficheros duplicados, herramientas de admin
+  publicadas en la propia web y dependencia de funciones inexistentes (Catapan). Ver
+  [`WEBS_CLIENTES.md`](WEBS_CLIENTES.md) §6.
 * **Llamadas a funciones inexistentes** (sección 10.6) y 17 callables sin llamador.
 * **Higiene del repo:** `node_modules` trackeado (≈ 19.600 ficheros), 217 ficheros basura, 226 `.md`
   sueltos en la raíz, `docs/` con miles de ficheros de dependencias.
@@ -1093,6 +1126,8 @@ grep -rhoE "httpsCallable\(\s*['\"][A-Za-z0-9_]+['\"]" lib | sort -u
 # Planes y packs (comparar app vs backend)
 grep -n "modulosAdicionales\|modulosIncluidos" lib/core/config/planes_config.dart functions/src/planesConfigV2.ts
 
+# Webs de clientes (repo webs-empresa): ver comandos en WEBS_CLIENTES.md §7
+
 # Reglas: lecturas públicas y escrituras solo-autenticado
 grep -nE "allow (read|write)[^:]*: *if true" firestore.rules storage.rules | wc -l
 grep -n "request.auth != null" storage.rules | wc -l
@@ -1112,6 +1147,9 @@ Compilar y probar: Flutter **3.41.x**; `flutter pub get`, `flutter analyze lib t
   de Dart con la de Flutter.
 * **Raíz del repo** (`AUDITORIA_*`, `ANALISIS_*`, `CAMBIOS_*`, `CHECKLIST_*`…): fotografías
   fechadas de cada momento (abril–mayo de 2026). **No son estado actual.** Útiles solo como histórico.
+* **Webs de clientes:** esta sección 14.2 y [`WEBS_CLIENTES.md`](WEBS_CLIENTES.md) se revisaron el
+  2026-12-01 contra el código real de las 4 webs; versiones anteriores hablaban de «WordPress» y
+  omitían Catapan.
 * **`billing_service/docs/`**: describen un servicio que no está integrado (sección 14.1).
 * **Este documento** debe prevalecer sobre los anteriores; si se detecta una discrepancia con
   el código, **manda el código** y se corrige aquí.
