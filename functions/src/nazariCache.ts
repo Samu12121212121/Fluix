@@ -25,7 +25,7 @@
  *                      + window._NAZ_BLOG_CATEGORIAS (pequeño: lo usa blog-post.html)
  *   blog/<slug>.js     window._NAZ_POSTS[<slug>] = post COMPLETO (con el texto)
  *
- * El blog tiene ~1.300 entradas (~12 MB de texto): por eso el texto completo va
+ * El blog tiene ~1.255 entradas publicadas (~8 MB de texto): por eso el texto completo va
  * en un fichero por entrada y el listado en un índice ligero.
  */
 

@@ -136,6 +136,21 @@ Storage: `manuscritos/{ts}_{nombre}.{ext}` (subida de manuscritos).
 **Objetivo:** la web de Nazarí tiene mucho tráfico y **no debe leer Firestore**. Cada cambio hecho
 en Fluix se refleja al instante para cualquier visitante nuevo, sin coste de lecturas.
 
+> ⚠️ **Hallazgo crítico (2026-12-01).** La web pedía los ficheros a
+> `https://storage.googleapis.com/<bucket>/cache/<f>.js`, que devuelve **403 AccessDenied** a cualquier visitante
+> anónimo (los objetos no son públicos por IAM). Los ficheros **existen y estaban al día**, pero la web no podía
+> descargarlos y caía siempre a Firestore (por eso «la caché» no ahorraba nada). Se piden ahora por la API de
+> Firebase Storage, que responde 200 de forma anónima (las reglas de `storage.rules` permiten `read` en
+> `cache/**`), admite `ETag` (304) y sirve JavaScript:
+> `https://firebasestorage.googleapis.com/v0/b/<bucket>/o/cache%2F<f>.js?alt=media`.
+> Medido desde fuera de la web real; conviene confirmarlo con F12 → Red en editorialnazari.com.
+
+**Datos reales en Fluix (2026-12-01):** 347 libros (`catalogo_web`), 255 autores publicados (de 256), 237 eventos
+publicados (de 255: 18 con `activo=false` y 16 eliminados) y 1.255 entradas de blog publicadas (de 1.343:
+28 eliminadas, 16 borradores, resto no publicadas). `blog_categorias` está **vacía**. La caché de producción
+coincidía exactamente con esas cifras. El `blog-data.js` de producción pesaba **8,1 MB** (texto completo de
+todas las entradas); el índice ligero nuevo pesa 2,1 MB (288 KB gzip).
+
 **Flujo:**
 ```
 Fluix edita un documento → trigger de Firestore (functions/src/nazariCache.ts)
@@ -164,9 +179,9 @@ Visitante → la página descarga cache/*.js (el navegador revalida: 304 si no c
 | `blog-recientes.js` | `_NAZ_BLOG_RECIENTES` (12), `_NAZ_BLOG_CATEGORIAS` | ídem | blog-post |
 | `blog/<slug>.js` | `_NAZ_POSTS[<slug>]` (**entrada completa**) | solo esa entrada | blog-post |
 
-* **El blog tiene unas 1.240 entradas (~12 MB de texto).** Por eso no cabe en un solo fichero: el listado
+* **El blog tiene 1.255 entradas publicadas (~8 MB de texto).** Por eso no cabe en un solo fichero: el listado
   va en un índice ligero (se descarta todo campo > 1.500 caracteres) y el texto en **un fichero por
-  entrada**. Antes `blog.html` leía las 1.240 entradas completas en cada visita.
+  entrada**. Antes `blog.html` leía todas las entradas completas (1.343 documentos) en cada visita.
 * **Formato único.** Antes la función generaba `var AUTORES`/`var EVENTOS` pero las páginas buscaban
   `window._NAZ_AUT_CACHE`/`_NAZ_EVT_CACHE` (formato de la app): **nunca coincidían** y esas páginas caían
   siempre a Firestore. Ahora cada fichero define las dos formas. Los eventos salen ya normalizados como
@@ -193,9 +208,11 @@ por página y sesión), y en `blog-post` el libro/autor enlazado (≤ 2 document
 cargada en esa página.
 
 **Despliegue (orden):**
-1. `firebase deploy --only functions:onCatalogoWebCambio,functions:onAutoresCambio,functions:onOrdenAutoresCambio,functions:onBlogCambio,functions:onBlogCategoriasCambio,functions:onEventosCambio,functions:onSeleccionCambio,functions:onPackSeleccionCambio,functions:onPagosConfigCambio,functions:regenerarCacheNazari` (o la acción manual *deploy-functions*). Nueva: `onBlogCategoriasCambio`.
-2. Generar todos los ficheros una vez: `…/regenerarCacheNazari?key=<CACHE_REGEN_KEY>&posts=1`
-   (`posts=1` crea además los ~1.240 ficheros `blog/<slug>.js`; puede tardar uno o dos minutos; la función admite hasta 540 s).
+0. (Una vez) Nada que hacer en Storage: las reglas ya permiten leer `cache/**`. Ojo: **no** hace falta hacer los
+   objetos públicos; la web usa la API de Firebase Storage.
+1. `firebase deploy --only functions:onAcentuarteCatalogoCambio,functions:onAcentuarteAutoresCambio,functions:onAcentuarteOrdenAutoresCambio,functions:regenerarCacheAcentuarte,functions:onCatalogoWebCambio,functions:onAutoresCambio,functions:onOrdenAutoresCambio,functions:onBlogCambio,functions:onBlogCategoriasCambio,functions:onEventosCambio,functions:onSeleccionCambio,functions:onPackSeleccionCambio,functions:onPagosConfigCambio,functions:regenerarCacheNazari` (o la acción manual *deploy-functions*). Nueva: `onBlogCategoriasCambio`.
+2. Generar todos los ficheros una vez: `…/regenerarCacheNazari?key=<CACHE_REGEN_KEY>&posts=1` y `…/regenerarCacheAcentuarte?key=<CACHE_REGEN_KEY>`
+   (`posts=1` crea además los ~1.255 ficheros `blog/<slug>.js`; puede tardar uno o dos minutos; la función admite hasta 540 s).
 3. Subir la web de Nazarí a Hostinger (hasta entonces sigue funcionando como antes).
 4. Comprobar: cambiar algo en Fluix y recargar la web → debe verse en ~3 s.
 Si se sube la web **antes** que las funciones, no se rompe nada: usa Firestore como antes.
@@ -232,9 +249,10 @@ No usa la CF `registrarVisita`.
 ## 5. Diferencias entre las webs (respecto a Nazarí)
 
 ### 5.1 Acentuarte
-* **Misma base que Nazarí** (`fluix.js` idéntico salvo el ID) pero **sin caché estática**: `catalogo`
-  y `libro` leen `catalogo_web` en vivo (`orderBy('orden')`, hasta 300 libros); los ficheros
-  `acentuarteCache`/`acentuarte-data.js` que genera el backend **no se usan**. → más lecturas por visita.
+* **Misma base que Nazarí** (`fluix.js` idéntico salvo el ID). Datos reales a 2026-12-01: **135 libros y 67
+  autores** en Fluix (`catalogo_web` / `autores`), todos publicados.
+* **Caché estática desde 2026-12-01** (antes leía `catalogo_web` en vivo con `onSnapshot` en cada visita y el
+  `acentuarte-data.js` del backend no lo usaba nadie). Ver §5.1.1.
 * **Sin tienda ni analítica:** no hay carrito, Stripe ni `tracking.js`. Cada libro enlaza a
   `editorialacentuarte.es` (WooCommerce/WordPress externo, no gestionado desde Fluix).
 * **Contenido propio de Fluix:** libros (`catalogo_web`, con `es_libro_del_mes` y `es_mas_vendido`
@@ -248,6 +266,29 @@ No usa la CF `registrarVisita`.
 * Sin `descarga`/`gracias`/`manuscritos`; menos páginas: `servicios`, `conocenos`, `contacto`,
   `politica-privacidad` (solo política de privacidad, **sin** cookies/aviso legal propios).
 * Datos de contacto: `info@editorialacentuarte.es` y **el mismo teléfono que Nazarí** (620 32 75 27).
+
+#### 5.1.1 Caché de Acentuarte y fallos de datos encontrados con los datos reales
+* **Ficheros** (`functions/src/acentuarteCache.ts`, helpers en `cacheComun.ts`), en `cache/<EID>/`:
+  `catalogo-data.js` → `window._AC_CAT_CACHE = {docs, ts}` y `autores-data.js` → `window._AC_AUT_CACHE =
+  {docs, orden, ts}` (`orden` = ids de `configuracion/orden_autores`, para que la web no lea ese documento).
+  Se guardan los documentos **completos** (antes se generaba una versión recortada, `window.__DATA__`, que
+  perdía `isbn13`, `formato`, `autores[]`… y emparejaba autor–libro por nombre exacto).
+  450 KB (65 KB gzip) + 242 KB (39 KB gzip). Triggers: `catalogo_web`, `autores`, `configuracion/orden_autores`;
+  HTTP `regenerarCacheAcentuarte?key=…`. `onAcentuarteBlogCambio` queda como función vacía (la web no tiene blog).
+* **Web:** `acentuarte-utils.js` (`AcCache`, `AcUtil`) lee primero la caché; Firestore solo si no existe. Con la
+  caché: **0 lecturas** en portada, catálogo, libro y autor; sin ella, sigue funcionando como antes.
+* **Causa real de «la info de algunos libros no aparece» (verificada con los 135 libros reales):** el ID del
+  documento de Fluix es un hash (`0Ta6SEf1Rh4c28BRH2xN`) distinto del slug (`9-el-pajaro-y-el-hombre`) en
+  **los 135 libros**, y el catálogo enlazaba con `libro.html?id=<slug>` mientras `libro.html` buscaba por ID de
+  documento → «Libro no encontrado». Ahora se acepta slug o ID (`AcUtil.buscarLibro`): 135/135 fichas.
+* Los libros reales traen `formato: "14 x 21 cm"` (son las **medidas**) y `encuadernacion` aparte, e `isbn`
+  formateado además de `isbn13`; **ninguno trae `paginas`** (esa fila no se muestra). Un libro trae dos autores en
+  un texto («María Teresa Cobo / Ana María Herrera»): se reconocen por separado (67/67 autores con sus libros;
+  antes por nombre exacto podían quedar sin libros).
+* La portada tiene `es_libro_del_mes` (1 libro) pero **no existe** el bloque `#grid-mas-vendidos`: los 3 libros
+  marcados `es_mas_vendido` no se muestran en ningún sitio.
+* ⚠️ **Cambio de comportamiento:** la caché solo incluye `activo !== false` y no eliminados (la web antigua
+  mostraba todos). Hoy los 135 están activos, así que no cambia nada visible.
 
 ### 5.2 Taberna Juanita (Dama Juana)
 * **Conexión distinta:** SDK generado por la app (`_sdk_tmp.js`) en `index.html`; el resto de páginas
