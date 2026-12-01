@@ -19,6 +19,11 @@
   pantallas. Si una tarea exige migrar datos o desplegar, **no desplegar**: dejarlo anotado.
 * No se despliega nada desde aquí. El usuario despliega reglas y funciones.
 * Commits pequeños, uno por tarea o grupo coherente.
+* **Tests de reglas:** `cd tests/firestore_rules && npm install && npm run test:seguridad`
+  (emulador; probado en el contenedor). Añade casos a `seguridad.test.mjs` con cada cambio.
+* `functions/lib` y `functions/node_modules` están versionados: tras compilar, **no** los
+  subas (`git checkout -- functions/lib functions/node_modules/.package-lock.json`). Si
+  `tsc` se queja de `resend`, `npm install --no-save resend@^4.0.0` en `functions/`.
 
 ## Leyenda
 `[ ]` pendiente · `[~]` en curso · `[x]` hecho · `[!]` bloqueado (ver nota)
@@ -27,11 +32,11 @@
 
 ## FASE 0 — Agujeros explotables hoy (prioridad máxima)
 
-- [ ] **T01 · Stripe de la tienda escribible por cualquiera.** `firestore.rules` (match
+- [x] **T01 · Stripe de la tienda escribible por cualquiera.** `firestore.rules` (match
   `empresas/{id}/integraciones/{integracionId}`): eliminar
   `allow write: if !isAuth() && integracionId == 'stripe'`. Las CF usan Admin SDK y no la
   necesitan. *Aceptación:* sin sesión no se puede escribir `integraciones/stripe`.
-- [ ] **T02 · Cloud Functions sin control de acceso.** Añadir comprobación de sesión y de
+- [x] **T02 · Cloud Functions sin control de acceso.** Añadir comprobación de sesión y de
   pertenencia/rol a la empresa (usar los helpers existentes `verificarAuthYEmpresa` /
   `verificarPropietarioPlataforma` de `functions/src`):
   - `enviarInformeFichajes` (`index.ts`): admin/propietario de `empresaId`; escapar `asunto`.
@@ -46,19 +51,19 @@
   - `enviarEmailsContactoInteres`: exigir App Check o sesión + límite por IP/correo (mínimo:
     validar formato y longitud de campos).
   *Aceptación:* `npm run build` OK; cada función rechaza llamadas sin sesión o de otra empresa.
-- [ ] **T03 · `serverTimestamp()` dentro de arrays (las funciones fallan siempre).** Sustituir
+- [x] **T03 · `serverTimestamp()` dentro de arrays (las funciones fallan siempre).** Sustituir
   por `admin.firestore.Timestamp.now()` en `historial[]` de:
   `generarFacturasResumenTpv` (`index.ts` ~l.243), `onNuevoPedidoGenerarFactura` (~l.1370),
   `scheduledGenerarTareasRecurrentes` (`tareasFunciones.ts` ~l.184). Además crear la factura
   dentro de la misma transacción que incrementa el contador, para no dejar huecos.
-- [ ] **T04 · Reglas de `usuarios` (auto-edición).** `firestore.rules` match `usuarios/{userId}`,
+- [x] **T04 · Reglas de `usuarios` (auto-edición).** `firestore.rules` match `usuarios/{userId}`,
   regla de auto-update: impedir que el propio usuario cambie
   `empresa_ids, nivel_jerarquico, departamento_id, rol_empresa_id, datos_nomina, activo, estado,
   acceso_bloqueado, modulos_permitidos, permisos, monedas, es_solo_ficha, fecha_baja,
   causa_baja, finiquito_id, claims_actualizados_at`. Regla de admin: no puede modificar ni borrar
   un documento cuyo `rol` actual sea `propietario`, y `empresa_ids` solo puede contener empresas
   del propio admin (mínimo: no puede tocar `empresa_ids`; lo hará una CF en fase 1).
-- [ ] **T05 · `configuracion/*` legible por cualquier miembro.** Restringir a admin/propietario
+- [x] **T05 · `configuracion/*` legible por cualquier miembro.** Restringir a admin/propietario
   los documentos sensibles: `certificado_verifactu`, `whatsapp_bot`, `verifactu`, `fiscal`,
   `facturacion`, `caja`, `gmb_config`, `staff_config` (lectura staff sí si la usa el sidebar —
   comprobar con grep). Mantener públicas las ya públicas.
@@ -176,3 +181,10 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 ## Registro
 <!-- Una línea por avance: fecha · tarea · commit · nota -->
 - 2026-12-01 · plan creado.
+- 2026-12-01 · T01 · d2acd3cb · regla stripe quitada; tests de reglas creados.
+- 2026-12-01 · T04 · d55a25d2 · campos protegidos en usuarios; monedas solo bajan; admin no toca al propietario.
+- 2026-12-01 · T05 · 1d87aebb · configuracionSensible(): certificado_verifactu, whatsapp_bot, gmb_config, verifactu.
+- 2026-12-01 · T02 · 896956d8 · helper verificarAdminEmpresa en utils/authGuard.ts; testEmail eliminada.
+  Pendiente de T02: nada. Ojo: enviarEmailsContactoInteres exige lead con mismo correo < 15 min.
+- 2026-12-01 · T03 (+T33 parcial) · 46ee9930 · facturas automáticas en transacción, serie F- de la app.
+  Pendiente T33: la app (facturacion_service) ya usaba F-; revisar facturas antiguas FAC- (solo informar).
