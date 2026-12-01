@@ -12,6 +12,7 @@
  */
 
 import * as admin from "firebase-admin";
+import { diaMadrid } from "./utils/fechasMadrid";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { verificarAuthYEmpresa } from "./utils/authGuard";
 
@@ -45,13 +46,9 @@ export const cerrarCaja = onCall(
 
     // ── Calcular rango del día (Madrid / hora servidor) ───────────────────────
     const ahora = new Date();
-    const inicio = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0);
-    const finDelDia = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + 1, 0, 0, 0);
-    const docId = [
-      ahora.getFullYear(),
-      String(ahora.getMonth() + 1).padStart(2, "0"),
-      String(ahora.getDate()).padStart(2, "0"),
-    ].join("-");
+    // T36: día de Madrid, no de UTC.
+    const { inicio, fin: finDelDia, clave: claveDiaMadrid } = diaMadrid(ahora);
+    const docId = claveDiaMadrid;
 
     return await db.runTransaction(async (tx) => {
       // ── 1. Verificar que no existe cierre hoy ───────────────────────────────

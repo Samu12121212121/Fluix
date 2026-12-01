@@ -154,7 +154,7 @@
   venta (y registro VeriFactu) o resumen diario automático por defecto.
 - [x] **T35 · Fidelización: `confirmarCanje`.** Leer antes de escribir en la transacción (se
   resuelve con T12).
-- [ ] **T36 · Recurrencia de tareas y horas en UTC.** Calcular «hoy» y las 08:00 en
+- [~] **T36 · Recurrencia de tareas y horas en UTC.** Calcular «hoy» y las 08:00 en
   `Europe/Madrid` en `tareasFunciones.ts` y en `cerrarCaja`.
 
 ## FASE 3 — Fiscal y VeriFactu (requiere contrastar con documentación AEAT)
@@ -250,3 +250,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   qr_canjes del propio cliente y pendientes. PENDIENTE de T12: monedas/trofeos (trofeos_service escribe monedero, que
   las reglas deniegan → conceder trofeos falla; pasar otorgarTrofeo a CF y unificar saldo en monedero/main).
   ⚠️ Desplegar funciones ANTES que reglas (si no, el check-in deja de funcionar entre medias).
+- 2026-12-01 · T36 (parcial) · (este commit) · utils/fechasMadrid.ts (diaMadrid, horaMadrid; probado con cambios de hora)
+  aplicado a generarFacturasResumenTpv, cerrarCaja y scheduledTareasVencenHoy. PENDIENTE: setHours(8) de
+  calcularProximaFecha (tareas recurrentes) sigue en UTC.

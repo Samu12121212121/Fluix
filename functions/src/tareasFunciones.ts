@@ -10,6 +10,7 @@
 
 import * as admin from "firebase-admin";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { diaMadrid } from "./utils/fechasMadrid";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { enviarContactoSoporte } from "./resend_service";
 
@@ -318,8 +319,9 @@ export const scheduledTareasVencenHoy = onSchedule(
   async () => {
     console.log("📅 [VenceHoy] Verificando tareas que vencen hoy...");
     const ahora = new Date();
-    const inicioHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 0, 0, 0);
-    const finHoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate(), 23, 59, 59);
+    // T36: «hoy» en hora de Madrid.
+    const { inicio: inicioHoy, fin: finDiaMadrid } = diaMadrid(ahora);
+    const finHoy = new Date(finDiaMadrid.getTime() - 1);
     const firestore = admin.firestore();
 
     const empresasSnap = await firestore.collection("empresas").get();

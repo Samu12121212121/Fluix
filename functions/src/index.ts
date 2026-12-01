@@ -20,6 +20,7 @@ import {
 import { scheduledAlertaCertificado } from "./alertaCertificado";
 export { onNuevaAlertaDespacho, enviarAlertaPruebaDespacho } from "./despachoEmergencias";
 import { verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma, verificarAdminEmpresa } from "./utils/authGuard";
+import { diaMadrid } from "./utils/fechasMadrid";
 import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
 import fetch from "node-fetch";
@@ -145,8 +146,10 @@ export const generarFacturasResumenTpv = onSchedule(
   { schedule: "30 23 * * *", timeZone: "Europe/Madrid", region: REGION },
   async (_event) => {
     const hoy = new Date();
-    const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 0, 0, 0);
-    const finHoy    = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 23, 59, 59);
+    // T36: día de Madrid (el servidor está en UTC; antes se perdían las ventas
+    // entre las 23:30 y la 01:00/02:00).
+    const { inicio: inicioHoy, fin: finDiaMadrid } = diaMadrid(hoy);
+    const finHoy = new Date(finDiaMadrid.getTime() - 1);
 
     // Buscar empresas con resumen diario automático activado
     const configSnap = await db
