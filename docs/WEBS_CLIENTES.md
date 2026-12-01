@@ -132,30 +132,73 @@ Lectura: `catalogo_web`, `libros`, `autores`, `blog`, `blog_categorias`, `evento
 Escritura: `contacto_web` (contacto **y** manuscritos), `estadisticas/{visitas_YYYY-MM-DD, trafico_web, trafico_web/historico_diario/*}`.
 Storage: `manuscritos/{ts}_{nombre}.{ext}` (subida de manuscritos).
 
-### 4.3 Caché estática (el mecanismo clave)
-Las CFs de `nazariCache.ts` (`onCatalogoWebCambio`, `onAutoresCambio`, `onBlogCambio`,
-`onEventosCambio`, `onSeleccionCambio`, `onPagosConfigCambio`, `regenerarCacheNazari`) y, en
-paralelo, la app (`publicarCacheWeb`) suben JS a
-`https://storage.googleapis.com/planeaapp-4bea4.firebasestorage.app/cache/`:
+### 4.3 Caché estática (el mecanismo clave) — rediseñada el 2026-12-01
+**Objetivo:** la web de Nazarí tiene mucho tráfico y **no debe leer Firestore**. Cada cambio hecho
+en Fluix se refleja al instante para cualquier visitante nuevo, sin coste de lecturas.
 
-| Fichero | Variable global | ¿Lo carga Nazarí? | Páginas |
+**Flujo:**
+```
+Fluix edita un documento → trigger de Firestore (functions/src/nazariCache.ts)
+  → espera 2,5 s por si hay más cambios (agrupa ráfagas en UNA regeneración)
+  → lee la colección una vez → sube cache/*.js a Storage (gzip, Cache-Control: no-cache)
+Visitante → la página descarga cache/*.js (el navegador revalida: 304 si no cambió) → 0 lecturas
+```
+* **Frescura:** `Cache-Control: public, no-cache, max-age=0, must-revalidate`. Antes era `max-age=86400`
+  (24 h) con URL fija (`?v=20261124` a mano): un cambio podía tardar un día en verse.
+* **Agrupación de cambios (`coalescer`)**: cada trigger anota una «ficha» en
+  `empresas/{id}/cache_estado/{nombre}`, espera `DEBOUNCE_MS = 2500` y solo regenera si nadie anotó una
+  ficha posterior. Si la coordinación falla, regenera directamente (nunca se queda sin actualizar).
+  Ej.: reordenar 300 libros = 300 eventos → 1 regeneración (probado con 50 simultáneos).
+* **Un solo productor:** solo la Cloud Function. La app ya no publica caché
+  (`ContenidoWebService.publicarCacheWeb` desactivada: leía 3 colecciones enteras desde el móvil en cada
+  edición y escribía en otra ruta, `cache/{empresaId}/…`, que ninguna web usaba).
+
+| Fichero (`…/cache/`) | Globales que define | Se regenera al cambiar | Lo cargan |
 |---|---|---|---|
-| `catalogo-data.js` | `LIBROS` | ✅ | index, catalogo, libro, conocenos |
-| `autores-data.js` | `_NAZ_AUT_CACHE` | ✅ | index, autores, libro, conocenos |
-| `eventos-data.js` | `_NAZ_EVT_CACHE` | ✅ | index, evento |
-| `seleccion-data.js` | `_NAZ_SEL_CACHE` | ✅ | index |
-| `pago-config.js` | `PAGO_CONFIG` | ✅ | gracias (número de Bizum) |
-| `blog-data.js` | — | ⚠️ **no** | El blog lee Firestore en vivo (`blog`, `blog_categorias`) |
+| `catalogo-data.js` | `LIBROS`, `_NAZ_CAT_CACHE{docs,ts}` | `catalogo_web` | index, catalogo, libro, conocenos, autores, autor, evento, (carrito/buscador a demanda) |
+| `autores-data.js` | `AUTORES`, `_NAZ_AUT_CACHE{docs,ts}` | `autores`, `configuracion/orden_autores` | index, autores, libro, conocenos, autor, evento |
+| `eventos-data.js` | `EVENTOS`, `_NAZ_EVT_CACHE{docs,ts}` | `eventos` | index, eventos, evento |
+| `seleccion-data.js` | `_NAZ_SEL_CACHE{t,docs,pack}` | `seleccion_nazari`, `configuracion/pack_seleccion` | index, catalogo |
+| `pago-config.js` | `PAGO_CONFIG` | `configuracion/pagos` | gracias |
+| `blog-data.js` | `BLOG_POSTS` (**índice ligero, sin texto**), `BLOG_CATEGORIAS`, `_NAZ_BLOG_CACHE` | `blog`, `blog_categorias` | blog, autor, autores, buscador (a demanda) |
+| `blog-recientes.js` | `_NAZ_BLOG_RECIENTES` (12), `_NAZ_BLOG_CATEGORIAS` | ídem | blog-post |
+| `blog/<slug>.js` | `_NAZ_POSTS[<slug>]` (**entrada completa**) | solo esa entrada | blog-post |
 
-* **Orden de carga del catálogo** (`catalogo.html`): (1) `LIBROS` de Storage si trae datos;
-  (2) `localStorage` + comprobación de `configuracion/web_version` (1 lectura) y refresco si cambió
-  o pasaron 30 min; (3) Firestore (`catalogo_web` activos). Las páginas añaden `onerror="void 0"`
-  para no romperse si el JS no existe. `catalogo-data.js?v=20261124` se versiona **a mano** en la URL.
-* **Ficheros locales sin uso:** `libros-data.js` (17.293 líneas), `autores-data.js`, `seleccion-data.js`
-  (cabecera «generado desde Fluix el 2026-09-28; súbelo a Hostinger») son **instantáneas antiguas**.
-  `libros-data.js`, `search.js` (502 l.), `evento-render.js` y `migrar-colecciones.js` no los carga
-  ninguna página. `eventos-data.js` y `autores-data.js` sí se cargan en local en algunas páginas.
-  Riesgo de confundir una instantánea vieja con el dato vivo.
+* **El blog tiene unas 1.240 entradas (~12 MB de texto).** Por eso no cabe en un solo fichero: el listado
+  va en un índice ligero (se descarta todo campo > 1.500 caracteres) y el texto en **un fichero por
+  entrada**. Antes `blog.html` leía las 1.240 entradas completas en cada visita.
+* **Formato único.** Antes la función generaba `var AUTORES`/`var EVENTOS` pero las páginas buscaban
+  `window._NAZ_AUT_CACHE`/`_NAZ_EVT_CACHE` (formato de la app): **nunca coincidían** y esas páginas caían
+  siempre a Firestore. Ahora cada fichero define las dos formas. Los eventos salen ya normalizados como
+  `Fluix.normalizar` (fecha `YYYY-MM-DD` en hora de Madrid, `tipo` capitalizado, `descripcionLarga`).
+* **Libros sin campo `orden`** entran en la caché (al final, por título).
+
+**En la web (`nazari/`):**
+* `cache.js` (nuevo) es el único punto de acceso: `NazCache.libros()/autores()/eventos()/seleccion()/blog()/
+  recientes()`, `NazCache.post(slug)`, `NazCache.cargar(fichero)`, `blogSnap()`, `catalogoSnap()`.
+* **Regla:** primero la caché; Firestore **solo si la caché no existe** (antes del primer despliegue, o si
+  Storage falla). Probado: con la caché disponible las 10 páginas principales hacen **0 lecturas**; sin ella
+  siguen funcionando leyendo Firestore.
+* `fluix.js` (de Nazarí) es ahora *cache-first*: `cargar('eventos'|'autores'|'libros'|'catalogo_web')` y
+  `cargarUno()` responden desde la caché; si un id no está (p. ej. recién creado, la caché tarda ~3 s) hace
+  1 lectura.
+* Se eliminaron los «refrescos desde Firestore» de `index`, `autores` y `conocenos` (las cifras salen de
+  `LIBROS`/`AUTORES`), la lectura del blog completo en `blog`, `autor` y `autores`, la doble lectura de
+  `eventos`, las 3 colecciones del buscador (`script.js`) y las lecturas de catálogo de `cart.js`/`ventas.js`.
+* `tracking.js`: una visita por página y sesión (antes 3 escrituras por cada carga).
+* El buscador ya no distingue tildes («fenix» encuentra «Fénix»).
+
+**Lecturas que quedan (conscientemente):** `contacto_web`/`manuscritos` (escritura), `estadisticas` (3 escrituras
+por página y sesión), y en `blog-post` el libro/autor enlazado (≤ 2 documentos) si la caché de catálogo no está
+cargada en esa página.
+
+**Despliegue (orden):**
+1. `firebase deploy --only functions:onCatalogoWebCambio,functions:onAutoresCambio,functions:onOrdenAutoresCambio,functions:onBlogCambio,functions:onBlogCategoriasCambio,functions:onEventosCambio,functions:onSeleccionCambio,functions:onPackSeleccionCambio,functions:onPagosConfigCambio,functions:regenerarCacheNazari` (o la acción manual *deploy-functions*). Nueva: `onBlogCategoriasCambio`.
+2. Generar todos los ficheros una vez: `…/regenerarCacheNazari?key=<CACHE_REGEN_KEY>&posts=1`
+   (`posts=1` crea además los ~1.240 ficheros `blog/<slug>.js`; puede tardar uno o dos minutos; la función admite hasta 540 s).
+3. Subir la web de Nazarí a Hostinger (hasta entonces sigue funcionando como antes).
+4. Comprobar: cambiar algo en Fluix y recargar la web → debe verse en ~3 s.
+Si se sube la web **antes** que las funciones, no se rompe nada: usa Firestore como antes.
 
 ### 4.4 Flujo de compra (Stripe) y ebooks
 1. `cart.js` guarda el carrito en `localStorage` (`nazari_cart`), valida que cada línea tenga
@@ -265,8 +308,8 @@ No usa la CF `registrarVisita`.
 | # | Hallazgo | Dónde | Recomendación |
 |---|---|---|---|
 | 1 | ⚠️ **Catapan depende de 3 CFs que no existen en `fluix`** | `catapan/js/*1.js` | Confirmar si están desplegadas desde otro repo; si no, crear `catapanWebConfig`, `catapanGetCatalogo` y `catapanPedidoWeb` (sin ellas el pedido falla). Mientras tanto, mostrar el teléfono/WhatsApp en el error. |
-| 2 | ⚠️ **Acentuarte no usa su caché** aunque el backend la mantiene | `acentuarteCache.ts` vs `acentuarte-catalog.js` | O se carga `acentuarte-data.js`, o se elimina `acentuarteCache` (cada escritura en `blog`/`catalogo_web` dispara una función inútil). |
-| 3 | ⚠️ **`blog-data.js` se genera pero Nazarí no lo usa** | `nazariCache.ts` | Idem: usarlo o dejar de generarlo. |
+| 2 | ⚠️ **Acentuarte no usa su caché** aunque el backend la mantiene (pendiente; Nazarí ya resuelto, ver §4.3) | `acentuarteCache.ts` vs `acentuarte-catalog.js` | O se carga `acentuarte-data.js`, o se elimina `acentuarteCache` (cada escritura en `blog`/`catalogo_web` dispara una función inútil). |
+| 3 | ✅ **`blog-data.js` se generaba y no se usaba** | `nazariCache.ts` | Resuelto 2026-12-01: ahora es un índice ligero que usan blog, autor, autores y el buscador (§4.3). |
 | 4 | ⚠️ **IDs de empresa hardcodeados en cada web** y repetidos por fichero | las 4 webs | Un único fichero de configuración por web (Taberna tiene el ID en 8 sitios). |
 | 5 | ⚠️ **SDK de Taberna desfasado** | `_sdk_tmp.js` | Sustituir por el `fluix-sdk.js` que despliega la app (`empresas/{id}/fluix-sdk.js`). |
 | 6 | ⚠️ **Herramientas de admin publicadas en las webs** | `taberna_juanita/seed.html`, `menu-semanal.html`; `nazari/importar_*.html` | Sacarlas del hosting público; la restricción por correo en cliente no es seguridad. |
