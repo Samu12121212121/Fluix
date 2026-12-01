@@ -39,7 +39,10 @@ jobs:
           DIAS: ${{ inputs.days }}
         run: |
           set -o pipefail
-          echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}]}}' > firebase.preview.json
+          # Sin caché en los ficheros de arranque: cada despliegue se ve al
+          # recargar (Firebase cachea 1 h por defecto y en tablet/móvil no
+          # se puede forzar la recarga).
+          echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}],"headers":[{"source":"**/*.@(html|js|json|wasm|mjs)","headers":[{"key":"Cache-Control","value":"no-cache"}]},{"source":"/","headers":[{"key":"Cache-Control","value":"no-cache"}]}]}}' > firebase.preview.json
           npx -y firebase-tools@latest hosting:channel:deploy "$CANAL" \
             --config firebase.preview.json \
             --project planeaapp-4bea4 \
