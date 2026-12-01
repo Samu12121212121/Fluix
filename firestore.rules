@@ -250,11 +250,13 @@ service cloud.firestore {
       && resource.data.empresa_id == getUserData().empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario');
     allow read: if esPlataformaAdmin();
-    // Lectura pública de usuarios activos para selección de profesional B2C
-    // Cubre tanto get() individual como list() en queries con filtro empresa_id
-    allow read: if isAuth()
-      && resource.data.get('activo', false) == true
-      && resource.data.empresa_id is string;
+    // T06: antes cualquier sesión (anónima incluida) leía usuarios activos de
+    // cualquier empresa, con DNI, IBAN y nómina. Ahora solo los miembros de la
+    // misma empresa (compañeros: TPV, vacaciones, tareas…). La app de clientes
+    // lee empresas/{id}/profesionales_publicos (copia que mantiene una CF).
+    allow read: if resource.data.get('empresa_id', '') is string
+      && resource.data.get('empresa_id', '') != ''
+      && perteneceAEmpresa(resource.data.empresa_id);
     allow list: if (esUsuarioReal() && existeUsuarioDoc()
         && (getRol() == 'admin' || getRol() == 'propietario'))
       || esPlataformaAdmin();
@@ -894,6 +896,13 @@ service cloud.firestore {
 
     // ── ROLES PERSONALIZADOS ──────────────────────────────────────────────────
     // Admin crea/edita; cualquier miembro puede leer (para mostrar en formularios)
+    // T06: ficha pública de profesionales (nombre, foto, cargo) para la app de
+    // clientes. Solo la escribe la CF sincronizarPerfilPublico.
+    match /profesionales_publicos/{uid} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     match /roles_empresa/{rolId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow create, update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();

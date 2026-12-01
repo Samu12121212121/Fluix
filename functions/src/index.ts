@@ -2785,6 +2785,7 @@ export { firmarXMLVerifactu } from "./firmarXMLVerifactu";
 export { remitirVerifactu } from "./remitirVerifactu";
 export { procesarColaVerifactu } from "./procesarColaVerifactu";
 export { actualizarClaimsEmpleado } from "./actualizarClaimsEmpleado";
+export { sincronizarPerfilPublico } from "./perfilPublico";
 
 // ── BLOG: Publicar posts programados (cada 15 min) ────────────────────────────
 export { publicarPostsProgramados, desactivarPreventaPasada } from "./schedulerBlog";

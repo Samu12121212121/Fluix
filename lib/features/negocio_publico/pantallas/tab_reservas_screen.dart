@@ -1621,13 +1621,17 @@ class _PasoProfesional extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Cargar empleados desde la colección usuarios (sistema real de empleados)
+    // T06: la app de clientes ya no puede leer usuarios/{uid} (datos personales).
+    // Lee la ficha pública que mantiene la CF sincronizarPerfilPublico.
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('usuarios')
-          .where('empresa_id', isEqualTo: negocio.empresaIdVinculada)
-          .where('activo', isEqualTo: true)
-          .snapshots(),
+      stream: negocio.empresaIdVinculada.isEmpty
+          ? const Stream<QuerySnapshot>.empty()
+          : FirebaseFirestore.instance
+              .collection('empresas')
+              .doc(negocio.empresaIdVinculada)
+              .collection('profesionales_publicos')
+              .where('activo', isEqualTo: true)
+              .snapshots(),
       builder: (_, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return const Center(

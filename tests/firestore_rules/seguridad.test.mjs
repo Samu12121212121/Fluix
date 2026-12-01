@@ -146,6 +146,20 @@ await t('T13 staff SÍ mueve el vehículo',
 await t('T13 staff NO cambia la matrícula aprovechando lat',
   assertFails(updateDoc(doc(as('stfA'), 'empresas/A/vehiculos_cad/v1'), { lat: 2, matricula: 'X' })));
 
+// ── T06 · lectura de usuarios ───────────────────────────────────────────────
+await t('T06 anónimo NO lee el documento de un empleado',
+  assertFails(getDoc(doc(anonimo(), 'usuarios/stfA'))));
+await t('T06 staff de otra empresa NO lee al empleado',
+  assertFails(getDoc(doc(as('stfB'), 'usuarios/stfA'))));
+await t('T06 anónimo NO lista los empleados de una empresa',
+  assertFails(getDocs(query(collection(anonimo(), 'usuarios'), where('empresa_id', '==', 'A'), where('activo', '==', true)))));
+await t('T06 compañero de la empresa SÍ lista empleados',
+  assertSucceeds(getDocs(query(collection(as('stfA'), 'usuarios'), where('empresa_id', '==', 'A'), where('activo', '==', true)))));
+await t('T06 cualquiera SÍ lee profesionales_publicos',
+  assertSucceeds(getDocs(collection(anonimo(), 'empresas/A/profesionales_publicos'))));
+await t('T06 nadie escribe profesionales_publicos desde la app',
+  assertFails(setDoc(doc(as('admA'), 'empresas/A/profesionales_publicos/stfA'), { nombre: 'x' })));
+
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();
 process.exit(bad ? 1 : 0);

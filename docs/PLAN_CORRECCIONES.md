@@ -67,7 +67,7 @@
   los documentos sensibles: `certificado_verifactu`, `whatsapp_bot`, `verifactu`, `fiscal`,
   `facturacion`, `caja`, `gmb_config`, `staff_config` (lectura staff sí si la usa el sidebar —
   comprobar con grep). Mantener públicas las ya públicas.
-- [ ] **T06 · Lectura pública de `usuarios`.** La regla
+- [x] **T06 · Lectura pública de `usuarios`.** La regla
   `allow read: if isAuth() && activo == true && empresa_id is string` expone DNI, IBAN, nómina…
   Plan: (1) grep de lecturas B2C de `usuarios` (selección de profesional); (2) que esas
   pantallas lean `empresas/{id}/empleados` (ya pública) o un doc público mínimo
@@ -172,6 +172,10 @@
 - [ ] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
   válido; revisar auto-publicación (al menos solo admin).
 
+- [ ] **T06b · Datos sensibles visibles entre compañeros.** Tras T06, los miembros de una
+  empresa siguen leyendo `usuarios/{uid}` de sus compañeros (DNI, IBAN, `datos_nomina`).
+  Mover esos campos a `usuarios/{uid}/privado/rrhh` (lectura: el propio empleado y admin) y
+  adaptar formularios de empleado/nómina, nóminas, finiquitos, SEPA y alertas de contrato.
 - [ ] **T46 · `test/nominas_service_test.dart` no compila (desde el commit inicial).**
   Tiene bloques de líneas mezcladas (p. ej. ~l.508-560 «Grupo de cotización»/«MEI» y
   ~l.768-790 «Prorrata 15 pagas»/«Tramos CLM»). Rehacerlo por grupos; mientras tanto los casos
@@ -209,3 +213,7 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T07 · (este commit) · storage.rules con firestore.get (admin de la empresa o el propio empleado);
   regla nueva fichajes/{empresaId}/**. Tests: `npm run test:storage` (10 OK).
   ⚠️ Al desplegar, Firebase pide autorizar que Storage lea Firestore (aceptar en la consola/CLI).
+- 2026-12-01 · T06 · (este commit) · usuarios legible solo por miembros de la misma empresa; colección
+  pública empresas/{id}/profesionales_publicos (CF sincronizarPerfilPublico) y tab_reservas_screen la usa.
+  ⚠️ ORDEN DE DESPLIEGUE: 1) funciones, 2) `node scripts/backfill_profesionales_publicos.js --escribir`,
+  3) reglas. Si se despliegan antes las reglas, la app de clientes verá solo «Cualquier profesional».
