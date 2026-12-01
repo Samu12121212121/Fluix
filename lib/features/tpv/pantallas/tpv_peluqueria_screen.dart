@@ -2488,7 +2488,7 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
   Widget build(BuildContext context) {
     final tema = _TpvTemaScope.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       color: tema.superficie,
       child: Row(children: [
         // Navegador de fecha
@@ -2562,7 +2562,7 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
             margin: const EdgeInsets.only(right: 10),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Container(
-                width: 52, height: 52,
+                width: 40, height: 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   border: Border.all(
@@ -2642,8 +2642,8 @@ class _AvatarProfesional extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Stack(children: [
             Container(
-              width: 52,
-              height: 52,
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(
@@ -2780,8 +2780,8 @@ class _BtnCrearProfesional extends StatelessWidget {
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Container(
-          width: 52,
-          height: 52,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
@@ -6387,7 +6387,52 @@ class _ColTicketState extends State<_ColTicket> {
                 ),
               ),
               Expanded(
-                child: ListView.separated(
+                child: LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth >= 300) {
+                    return GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 12),
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 220,
+                        mainAxisExtent: 62,
+                        crossAxisSpacing: 6,
+                        mainAxisSpacing: 6,
+                      ),
+                      itemCount: servicios.length,
+                      itemBuilder: (context, idx) {
+                        final s = servicios[idx];
+                        return Material(
+                          color: tema.superficie,
+                          borderRadius: BorderRadius.circular(10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => widget.onServicioAdded(Map<String, dynamic>.from(s)),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: tema.divisor),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(s['nombre'] as String, maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, height: 1.15,
+                                          fontWeight: FontWeight.w600, color: tema.textoPrimario)),
+                                  const SizedBox(height: 2),
+                                  Text(fmt.format(s['precio']),
+                                      style: TextStyle(fontSize: 11.5,
+                                          fontWeight: FontWeight.w700, color: tema.primario)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  }
+                  return ListView.separated(
                   itemCount: servicios.length,
                   separatorBuilder: (_, __) => Divider(
                     height: 1,
@@ -6425,7 +6470,8 @@ class _ColTicketState extends State<_ColTicket> {
                       ),
                     );
                   },
-                ),
+                );
+                }),
               ),
             ]);
           },
