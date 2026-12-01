@@ -110,8 +110,8 @@ Hay **tres** formas distintas de conectar una web a Fluix. Cada web usa una:
 | Grupo | Páginas |
 |---|---|
 | Tienda | `index`, `catalogo`, `libro`, `autores`, `autor`, `conocenos` |
-| Agenda | `eventos`, `evento` (dinámica) + 4 `evento-*.html` estáticas |
-| Revista | `blog`, `blog-post`, `entrevistas` (⚠️ **vacío, 0 bytes**) |
+| Agenda | `eventos`, `evento` (dinámica) + 4 `evento-*.html` ⚠️ **vacías (0 bytes)** |
+| Revista | `blog`, `blog-post`, `entrevistas` (⚠️ **vacío, 0 bytes**; el sitemap anuncia `/entrevistas/`) |
 | Cliente | `contacto`, `manuscritos`, `gracias`, `descarga` |
 | Legal | `politica-privacidad`, `terminos-condiciones`, `desistimiento` |
 | Herramientas internas | `importar_eventos`, `importar_entrevistas` (⚠️ publicadas junto a la web, escriben en Firestore) |
