@@ -126,7 +126,7 @@
 - [x] **T23 · Datos de nómina se pierden.** `formulario_datos_nomina_form.dart:~384`: guardar con
   rutas de campo (`datos_nomina.x`) o merge del mapa, para no borrar `fecha_fin_contrato`,
   `fecha_inicio_contrato`, `sector_empresa`.
-- [ ] **T24 · Nómina: prorrata duplicada.** `nominas_service.dart:~530`: con pagas
+- [x] **T24 · Nómina: prorrata duplicada.** `nominas_service.dart:~530`: con pagas
   prorrateadas `salarioBase = anual/numPagas` y `prorrata = anual/12 − anual/numPagas`.
   Añadir test que compruebe `totalDevengos`.
 - [ ] **T25 · Nómina: base de cotización e IRPF.** Base = salario mensual + prorrata de extras
@@ -172,6 +172,12 @@
 - [ ] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
   válido; revisar auto-publicación (al menos solo admin).
 
+- [ ] **T46 · `test/nominas_service_test.dart` no compila (desde el commit inicial).**
+  Tiene bloques de líneas mezcladas (p. ej. ~l.508-560 «Grupo de cotización»/«MEI» y
+  ~l.768-790 «Prorrata 15 pagas»/«Tramos CLM»). Rehacerlo por grupos; mientras tanto los casos
+  de prorrata viven en `test/nominas_prorrata_test.dart`. Comprobar balanceo con un script
+  (no hay Flutter en el contenedor de Claude).
+
 ## Pendiente de análisis (no son tareas aún)
 §10 (66 triggers y 29 programadas), §11–16, `billing_service/`, webs de clientes, `scripts/`,
 CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
@@ -192,3 +198,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   `lista[0:0]` dan error en reglas → se usan ternarios), audit_log creable por admin. 34 tests OK.
 - 2026-12-01 · T11/T20/T21/T22 + motivo de T14 · 127b3d22 · falta de T14: avisos personales fuera de la bandeja común.
 - 2026-12-01 · T23/T30 · 9f7712df · nómina campo a campo; servicios.
+- 2026-12-01 · T24 · (este commit) · base anual/numPagas + prorrata; test nuevo nominas_prorrata_test.dart;
+  ConvenioFirestoreService._db pasa a getter para poder instanciar NominasService en tests. Sin ejecutar (no hay Flutter).

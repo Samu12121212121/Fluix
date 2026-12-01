@@ -529,11 +529,13 @@ class NominasService {
     final mesesExtra15 = const [6, 9, 12];
 
     if (config.pagasProrrateadas) {
-      salarioBase = brutoAnualAjustado / 12;
+      // T24: base = anual/numPagas y prorrata = anual/12 − anual/numPagas, de
+      // modo que base + prorrata = anual/12. Antes la base ya era anual/12 y se
+      // sumaba además la prorrata (≈ +14 % con 14 pagas).
+      final pagas = config.numPagas > 12 ? config.numPagas : 12;
+      salarioBase = brutoAnualAjustado / pagas;
       pagaExtra   = 0;
-      prorrata    = config.numPagas > 12
-          ? (brutoAnualAjustado / 12) - (brutoAnualAjustado / config.numPagas)
-          : 0;
+      prorrata    = (brutoAnualAjustado / 12) - (brutoAnualAjustado / pagas);
     } else if (config.numPagas == 14) {
       salarioBase = brutoAnualAjustado / 14;
       pagaExtra   = esMesPagaExtra ? brutoAnualAjustado / 14 : 0;
