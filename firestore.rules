@@ -31,7 +31,10 @@ service cloud.firestore {
     return esUsuarioReal()
       && existeUsuarioDoc()
       && (data.empresa_id == empresaId
-          || data.get('empresa_ids', []).hasAny([empresaId]));
+          || data.get('empresa_ids', []).hasAny([empresaId]))
+      // T08: un empleado dado de baja deja de tener acceso.
+      && data.get('activo', true) != false
+      && data.get('acceso_bloqueado', false) != true;
   }
 
   // ── Fichajes (T09) ──────────────────────────────────────────────────────

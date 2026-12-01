@@ -28,6 +28,7 @@ async function sembrar() {
       datos_nomina: { salario_bruto_anual: 20000 },
     });
     await setDoc(doc(d, 'usuarios/stfB'), { empresa_id: 'B', rol: 'staff', activo: true });
+    await setDoc(doc(d, 'usuarios/stfBaja'), { empresa_id: 'A', rol: 'staff', activo: false, acceso_bloqueado: true });
     await setDoc(doc(d, 'usuarios/admMulti'), { empresa_id: 'A', empresa_ids: ['C'], rol: 'admin', activo: true });
     await setDoc(doc(d, 'usuarios/cli1'), { empresa_id: '', rol: 'clienteFinal', activo: true, monedas: 100 });
     await setDoc(doc(d, 'empresas/A/integraciones/stripe'), { secret_key: 'sk_real' });
@@ -159,6 +160,14 @@ await t('T06 cualquiera SÍ lee profesionales_publicos',
   assertSucceeds(getDocs(collection(anonimo(), 'empresas/A/profesionales_publicos'))));
 await t('T06 nadie escribe profesionales_publicos desde la app',
   assertFails(setDoc(doc(as('admA'), 'empresas/A/profesionales_publicos/stfA'), { nombre: 'x' })));
+
+// ── T08 · baja ──────────────────────────────────────────────────────────────
+await t('T08 empleado de baja NO lee datos de la empresa',
+  assertFails(getDoc(doc(as('stfBaja'), 'empresas/A/configuracion/tpv'))));
+await t('T08 empleado de baja NO ficha',
+  assertFails(setDoc(doc(as('stfBaja'), 'empresas/A/fichajes/fb'), { ...jornada(), empleado_id: 'stfBaja' })));
+await t('T08 empleado activo SÍ lee datos de la empresa',
+  assertSucceeds(getDoc(doc(as('stfA'), 'empresas/A/configuracion/tpv'))));
 
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();

@@ -86,7 +86,6 @@ class BajaEmpleadoService {
       }
 
       // ── 4. Tareas: reasignar al propietario ────────────────────────────────
-      final tareasBatch = _db.batch();
       final tareasSnap = await _db
           .collection('empresas')
           .doc(empresaId)
@@ -96,7 +95,7 @@ class BajaEmpleadoService {
           .get();
 
       for (final doc in tareasSnap.docs) {
-        tareasBatch.update(doc.reference, {
+        solicitudesBatch.update(doc.reference, {
           'usuario_asignado_id': propietarioId,
           'reasignada_por_baja': true,
           'notas_reasignacion':
@@ -116,9 +115,8 @@ class BajaEmpleadoService {
 
       // ── 5. Empleado: marcar como baja + bloquear acceso ────────────────────
       final empleadoRef = _db.collection('usuarios').doc(empleadoId);
-      final empleadoBatch = _db.batch();
 
-      empleadoBatch.update(empleadoRef, {
+      solicitudesBatch.update(empleadoRef, {
         'activo': false,
         'estado': 'baja',
         'fecha_baja': Timestamp.fromDate(fechaBaja),
@@ -132,7 +130,7 @@ class BajaEmpleadoService {
       });
 
       // ── 6. Marcar finiquito con baja aplicada ──────────────────────────────
-      empleadoBatch.update(
+      solicitudesBatch.update(
         _db
             .collection('empresas')
             .doc(empresaId)
@@ -149,7 +147,7 @@ class BajaEmpleadoService {
       final nombreEmpleado =
           empDoc.data()?['nombre'] as String? ?? 'Empleado';
 
-      empleadoBatch.set(
+      solicitudesBatch.set(
         _db
             .collection('notificaciones')
             .doc(empresaId)
@@ -169,11 +167,9 @@ class BajaEmpleadoService {
       );
 
       // ── Ejecutar todos los batches ─────────────────────────────────────────
-      await Future.wait([
-        solicitudesBatch.commit(),
-        tareasBatch.commit(),
-        empleadoBatch.commit(),
-      ]);
+      // T08: un solo batch atómico (antes tres en paralelo: podían quedar a medias).
+      // La CF aplicarBajaEmpleado desactiva la cuenta de Auth y el PIN del kiosco.
+      await solicitudesBatch.commit();
 
       debugPrint(
           '✅ Baja procesada: $nombreEmpleado — $tareasReasignadas tareas, '

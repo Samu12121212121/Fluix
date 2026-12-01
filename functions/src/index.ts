@@ -2786,6 +2786,7 @@ export { remitirVerifactu } from "./remitirVerifactu";
 export { procesarColaVerifactu } from "./procesarColaVerifactu";
 export { actualizarClaimsEmpleado } from "./actualizarClaimsEmpleado";
 export { sincronizarPerfilPublico } from "./perfilPublico";
+export { aplicarBajaEmpleado } from "./bajaEmpleado";
 
 // ── BLOG: Publicar posts programados (cada 15 min) ────────────────────────────
 export { publicarPostsProgramados, desactivarPreventaPasada } from "./schedulerBlog";

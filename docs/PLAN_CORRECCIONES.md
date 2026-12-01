@@ -82,7 +82,7 @@
 
 ## FASE 1 — Seguridad e integridad de datos
 
-- [ ] **T08 · Baja real del empleado.** CF `onUsuarioBaja` (trigger `usuarios/{uid}` cuando
+- [x] **T08 · Baja real del empleado.** CF `onUsuarioBaja` (trigger `usuarios/{uid}` cuando
   `activo` pasa a false o `acceso_bloqueado` a true): `auth.updateUser(uid,{disabled:true})`,
   `revokeRefreshTokens`, desactivar `empleados_fichaje/{uid}` (`activo:false`). En reglas,
   `perteneceAEmpresa` debe exigir `activo != false`. `baja_empleado_service.dart`: un solo
@@ -217,3 +217,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   pública empresas/{id}/profesionales_publicos (CF sincronizarPerfilPublico) y tab_reservas_screen la usa.
   ⚠️ ORDEN DE DESPLIEGUE: 1) funciones, 2) `node scripts/backfill_profesionales_publicos.js --escribir`,
   3) reglas. Si se despliegan antes las reglas, la app de clientes verá solo «Cualquier profesional».
+- 2026-12-01 · T08 · (este commit) · CF aplicarBajaEmpleado (Auth disabled + revokeRefreshTokens + PIN inactivo,
+  y al revés si se revierte); perteneceAEmpresa exige activo != false y acceso_bloqueado != true; baja en un batch.
