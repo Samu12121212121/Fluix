@@ -113,6 +113,8 @@ class ReservasService {
     int? personas,
     double? precio,
     String? notas,
+    String? zona,
+    String? alergenos,
   }) async {
     final r = await _fn.httpsCallable('crearReserva').call({
       'empresaId': empresaId,
@@ -126,8 +128,46 @@ class ReservasService {
       if (personas != null) 'personas': personas,
       if (precio != null) 'precio': precio,
       if (notas != null && notas.isNotEmpty) 'notas': notas,
+      if (zona != null && zona.isNotEmpty) 'zona': zona,
+      if (alergenos != null && alergenos.isNotEmpty) 'alergenos': alergenos,
     });
     return (r.data as Map)['reservaId'] as String;
+  }
+
+  /// Edición desde el negocio. Escribe el formato único y los nombres
+  /// antiguos que aún leen otras pantallas. Los avisos los hace el backend.
+  Future<void> actualizar(
+    DocumentReference<Map<String, dynamic>> ref, {
+    required String nombre,
+    required DateTime fechaHora,
+    required String estado,
+    String telefono = '',
+    String email = '',
+    String servicio = '',
+    int? personas,
+    double? precio,
+    String notas = '',
+    String zona = '',
+    String alergenos = '',
+  }) {
+    return ref.update({
+      'nombre_cliente': nombre,
+      'cliente': nombre,
+      'telefono_cliente': telefono,
+      'telefono': telefono,
+      'email_cliente': email,
+      'servicio': servicio,
+      'numero_personas': personas,
+      'precio': precio,
+      'notas': notas,
+      'zona': zona,
+      'alergenos': alergenos.isNotEmpty,
+      'detalle_alergenos': alergenos,
+      'estado': EstadoReserva.normalizar(estado),
+      'fecha_hora': Timestamp.fromDate(fechaHora),
+      'fecha_modificacion': FieldValue.serverTimestamp(),
+      'gestionado_por': 'app',
+    });
   }
 
   // ── Cliente (app Explorar) ──────────────────────────────────────────────────

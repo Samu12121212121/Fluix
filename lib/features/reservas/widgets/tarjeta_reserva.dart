@@ -6,6 +6,7 @@ import '../modelo/reserva_vista.dart';
 import '../pantallas/detalle_reserva_screen.dart';
 import '../servicios/reservas_service.dart';
 import 'paleta_reservas.dart';
+import 'presentacion_reservas.dart';
 
 /// Tarjeta de una reserva (cualquier canal). Si está pendiente muestra
 /// «Aceptar» / «Rechazar» sin tener que abrir el detalle.
@@ -29,20 +30,27 @@ class TarjetaReserva extends StatelessWidget {
     final canalColor = CanalReserva.color(r.canal);
     final p = PaletaReservas.actual;
 
+    final seleccionada = SeleccionReservaScope.maybeOf(context)?.seleccionada == r.ref.id;
+
     return Card(
-      color: p.superficie,
+      color: seleccionada ? PaletaReservas.primario.withValues(alpha: 0.08) : p.superficie,
       surfaceTintColor: Colors.transparent,
       margin: const EdgeInsets.only(bottom: 8),
       elevation: compact ? 0.5 : 1.5,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: color.withValues(alpha: 0.25)),
+        side: BorderSide(color: seleccionada ? PaletaReservas.primario : color.withValues(alpha: 0.25),
+            width: seleccionada ? 1.5 : 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => DetalleReservaScreen(doc: r.doc!, empresaId: empresaId),
-        )),
+        onTap: () {
+          final sel = SeleccionReservaScope.maybeOf(context);
+          if (sel != null) return sel.onSeleccionar(r.ref.id);
+          Navigator.push(context, MaterialPageRoute(
+            builder: (_) => DetalleReservaScreen.deReserva(r, empresaId: empresaId),
+          ));
+        },
         child: Padding(
           padding: EdgeInsets.all(compact ? 10 : 14),
           child: Column(children: [

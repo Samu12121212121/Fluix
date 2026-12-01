@@ -9,9 +9,11 @@ import '../../../core/widgets/fluix_app_bar.dart';
 import '../../../core/widgets/flux_toast.dart';
 import '../modelo/reserva_vista.dart';
 import '../servicios/reservas_service.dart';
-import '../widgets/form_nueva_reserva.dart';
+import '../widgets/detalle_reserva_panel.dart';
+import '../widgets/form_reserva.dart';
 import '../widgets/paleta_reservas.dart';
 import '../widgets/panel_reservas.dart';
+import '../widgets/presentacion_reservas.dart';
 import '../widgets/vistas_reservas.dart';
 import 'configuracion_reservas_screen.dart';
 
@@ -35,7 +37,6 @@ class ModuloReservasScreen extends StatefulWidget {
 }
 
 class _ModuloReservasScreenState extends State<ModuloReservasScreen> with SingleTickerProviderStateMixin {
-  static const _anchoEscritorio = 900.0;
 
   late final TabController _tc = TabController(length: 3, vsync: this)
     ..addListener(() { if (mounted) setState(() {}); });
@@ -45,6 +46,8 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
   );
   late FiltroReservas _filtro = FiltroReservas(canal: widget.canalInicial);
   bool _accionesEnCabecera = false;
+  /// Reserva abierta en el panel derecho (solo ordenador).
+  String? _seleccionada;
 
   /// Dentro del panel del dashboard (escritorio/tablet) el módulo no es una
   /// ruta propia: usa la cabecera y el menú lateral del dashboard.
@@ -73,7 +76,7 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
     super.dispose();
   }
 
-  void _nueva() => FormNuevaReserva.mostrar(context, empresaId: widget.empresaId);
+  void _nueva() => FormReserva.nueva(context, empresaId: widget.empresaId);
 
   void _configurar() => Navigator.push(context, MaterialPageRoute(
         builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
@@ -84,7 +87,7 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
     return ValueListenableBuilder<bool>(
       valueListenable: AppSettings.darkMode,
       builder: (context, oscuro, _) => LayoutBuilder(builder: (context, c) {
-        final escritorio = c.maxWidth >= _anchoEscritorio;
+        final escritorio = c.maxWidth >= kAnchoEscritorioReservas;
         final p = PaletaReservas.actual;
         return Scaffold(
           backgroundColor: p.fondo,
@@ -132,6 +135,11 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
 
   // ── Escritorio: menú lateral de filtros + cifras + vista ──────────────────
   Widget _escritorio(List<ReservaVista> todas, List<ReservaVista> filtradas, PaletaReservas p) {
+    // Se busca en la lista en vivo: si cambia (p. ej. la cancela el cliente),
+    // el panel se actualiza solo.
+    final abierta = _seleccionada == null
+        ? null
+        : todas.where((r) => r.ref.id == _seleccionada).firstOrNull;
     return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       PanelLateralReservas(
         todas: todas,
@@ -175,13 +183,29 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
                     ]),
                   ),
                   Divider(height: 1, color: p.borde),
-                  Expanded(child: _vistas(filtradas)),
+                  Expanded(child: SeleccionReservaScope(
+                    seleccionada: _seleccionada,
+                    onSeleccionar: (id) => setState(() => _seleccionada = _seleccionada == id ? null : id),
+                    child: _vistas(filtradas),
+                  )),
                 ]),
               ),
             ),
           ]),
         ),
       ),
+      if (abierta != null)
+        Container(
+          width: 380,
+          decoration: BoxDecoration(color: p.superficie, border: Border(left: BorderSide(color: p.borde))),
+          child: DetalleReservaPanel(
+            key: ValueKey(abierta.ref.id),
+            reserva: abierta,
+            empresaId: widget.empresaId,
+            enPanel: true,
+            onCerrar: () => setState(() => _seleccionada = null),
+          ),
+        ),
     ]);
   }
 

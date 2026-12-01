@@ -11,6 +11,17 @@ import 'package:planeag_flutter/features/reservas/pantallas/modulo_reservas_scre
 
 /// Pinta el módulo Reservas en tamaño ordenador, tablet y móvil con datos de
 /// ejemplo y comprueba que no hay desbordes. Con CAPTURAS=dir guarda PNG.
+Future<void> captura(WidgetTester tester, GlobalKey clave, String nombre) async {
+  final dir = Platform.environment['CAPTURAS'];
+  if (dir == null) return;
+  final boundary = clave.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final img = await boundary.toImage();
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    File('$dir/reservas_$nombre.png').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
 void main() {
   setUpAll(() => initializeDateFormatting('es'));
 
@@ -26,13 +37,13 @@ void main() {
       {'nombre_cliente': 'Pedro Sánchez', 'estado': 'pendiente', 'canal': 'whatsapp', 'fecha_hora': h(1, 20), 'numero_personas': 3},
       {'nombre_cliente': 'Lucía Fernández', 'estado': 'cancelada', 'canal': 'manual', 'fecha_hora': h(2, 13), 'profesional': 'Ana'},
     ];
-    return [
-      for (var i = 0; i < datos.length; i++)
-        ReservaVista.desdeMapa(col.doc('r$i'), {
-          ...datos[i],
-          'fecha_hora': (datos[i]['fecha_hora'] as DateTime).toIso8601String(),
-        }),
-    ];
+    final lista = <ReservaVista>[];
+    for (var i = 0; i < datos.length; i++) {
+      final d = {...datos[i], 'fecha_hora': (datos[i]['fecha_hora'] as DateTime).toIso8601String()};
+      col.doc('r$i').set(d);
+      lista.add(ReservaVista.desdeMapa(col.doc('r$i'), d));
+    }
+    return lista;
   }
 
   for (final (nombre, tam, embebido) in [
@@ -61,16 +72,23 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(find.textContaining('Laura'), findsWidgets);
+      await captura(tester, clave, nombre);
 
-      final dir = Platform.environment['CAPTURAS'];
-      if (dir != null) {
-        final boundary = clave.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final img = await boundary.toImage();
-          final png = await img.toByteData(format: ui.ImageByteFormat.png);
-          File('$dir/reservas_$nombre.png').writeAsBytesSync(png!.buffer.asUint8List());
-        });
+      // Detalle: panel derecho en ordenador, pantalla propia en móvil/tablet
+      await tester.tap(find.textContaining('Laura').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Aceptar'), findsWidgets);
+      await captura(tester, clave, '${nombre}_detalle');
+      if (nombre != 'escritorio') {
+        tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+        await tester.pumpAndSettle();
       }
+
+      // Formulario de nueva reserva
+      await tester.tap(find.text('Nueva reserva').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Guardar reserva'), findsOneWidget);
+      await captura(tester, clave, '${nombre}_form');
     });
   }
 }
