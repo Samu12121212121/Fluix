@@ -108,3 +108,8 @@ test("partesMadrid da día y hora de España (invierno y verano)", () => {
   // 15 jul 22:30 UTC → 00:30 del día siguiente en Madrid (UTC+2)
   assert.deepEqual(partesMadrid(new Date("2026-07-15T22:30:00Z")), { fecha: "2026-07-16", hora: "00:30" });
 });
+
+test("el estado «noPresento» del TPV cuenta como no asistió", () => {
+  assert.equal(normalizarEstado("noPresento"), "no_asistio");
+  assert.equal(normalizarEstado("enCurso"), "en_curso");
+});

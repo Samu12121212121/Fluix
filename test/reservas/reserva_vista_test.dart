@@ -13,6 +13,7 @@ void main() {
     expect(EstadoReserva.normalizar('enCurso'), EstadoReserva.enCurso);
     expect(EstadoReserva.normalizar(null), EstadoReserva.pendiente);
     expect(EstadoReserva.normalizar('PENDIENTE'), EstadoReserva.pendiente);
+    expect(EstadoReserva.normalizar('noPresento'), EstadoReserva.noAsistio);
   });
 
   test('deduce el canal de los orígenes antiguos', () {

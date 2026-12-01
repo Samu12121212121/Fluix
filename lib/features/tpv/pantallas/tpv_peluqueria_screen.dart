@@ -30,6 +30,7 @@ import '../../../services/tpv_facturacion_service.dart';
 import '../../../services/tpv/impresora_service.dart';
 import '../../../services/cierre_caja_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
+import '../../reservas/modelo/reserva_vista.dart' show EstadoReserva;
 import '../../../services/verifactu/qr_service.dart';
 import '../../../services/tpv/tpv_document_renderer.dart';
 import '../../../domain/modelos/pedido.dart';
@@ -246,8 +247,26 @@ class Profesional {
 // MODELO: CITA
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Estado de una reserva (de cualquier canal) en el vocabulario del TPV.
+/// Las confirmadas desde la web/Explorar/app quedan «por atender» (pendiente).
+String _estadoTpv(Object? raw) => switch (EstadoReserva.normalizar(raw)) {
+      EstadoReserva.enCurso => 'enCurso',
+      EstadoReserva.noAsistio => 'noPresento',
+      EstadoReserva.confirmada => 'pendiente',
+      final e => e,
+    };
+
+/// fecha_hora a partir del día («yyyy-MM-dd») y la hora («HH:mm») de la agenda,
+/// para que el módulo Reservas y los recordatorios vean la misma hora.
+Timestamp? _fechaHoraTpv(String? fecha, String hora) {
+  final d = DateTime.tryParse('${fecha ?? ''}T${hora.padLeft(5, '0')}:00');
+  return d == null ? null : Timestamp.fromDate(d);
+}
+
 class Cita {
   final String id;
+  /// Día de la cita («yyyy-MM-dd»), si el documento lo tiene.
+  final String? fecha;
   final String profesionalId;
   final String clienteNombre;
   final String? clienteTelefono;
@@ -262,6 +281,7 @@ class Cita {
 
   const Cita({
     required this.id,
+    this.fecha,
     required this.profesionalId,
     required this.clienteNombre,
     this.clienteTelefono,
@@ -352,7 +372,8 @@ class Cita {
       nota: (data['notas'] as String?)?.isNotEmpty == true
           ? data['notas'] as String
           : data['nota'] as String?, // CORREGIDO: acepta ambas claves
-      estado: data['estado'] ?? 'pendiente',
+      estado: _estadoTpv(data['estado']),
+      fecha: data['fecha'] is String ? data['fecha'] as String : null,
       servicios: serviciosList,
       importe: importeTotal,
       reservaId: data['reserva_id'], // puede ser null en doc unificado
@@ -3451,7 +3472,11 @@ class _TodosTimelineState extends State<_TodosTimeline> {
 
     try {
       final Map<String, dynamic> updates = {};
-      if (cambioHora) updates['hora_inicio'] = nuevaHora;
+      if (cambioHora) {
+        updates['hora_inicio'] = nuevaHora;
+        final ts = _fechaHoraTpv(cita.fecha, nuevaHora);
+        if (ts != null) updates['fecha_hora'] = ts;
+      }
       if (cambioProf) {
         updates['prof_id'] = nuevoProfId;
         updates['profesional_id'] = nuevoProfId;
@@ -3627,18 +3652,30 @@ class _TodosTimelineState extends State<_TodosTimeline> {
     final horaActual = DateTime.now().hour;
     final tema = _TpvTemaScope.of(context);
 
-    // Agrupar citas por profesional
+    // Agrupar citas por profesional. Las que no tienen profesional (web,
+    // Explorar «sin preferencia», negocios sin equipo) van a la columna ''.
+    final idsConocidos = widget.profesionales.isNotEmpty
+        ? widget.profesionales.map((p) => p.id).toSet()
+        : widget.citas.map((c) => c.profesionalId).where((id) => id.isNotEmpty).toSet();
     final Map<String, List<Cita>> citasPorProf = {};
     for (final c in widget.citas) {
-      citasPorProf.putIfAbsent(c.profesionalId, () => []).add(c);
+      final clave = idsConocidos.contains(c.profesionalId) ? c.profesionalId : '';
+      citasPorProf.putIfAbsent(clave, () => []).add(c);
     }
+    Profesional columna(String id, String nombre) => Profesional(id: id, nombre: nombre,
+        email: null, telefono: null, especialidad: null, colorIdx: 0, activo: true,
+        horaEntrada: '08:00', horaSalida: '20:00');
 
-    // Si no hay profesionales definidos, usar los que aparecen en las citas
-    final profsAMostrar = widget.profesionales.isNotEmpty
-        ? widget.profesionales
-        : widget.citas.map((c) => c.profesionalId).toSet()
-            .map((id) => Profesional(id: id, nombre: _nombreProf(id), email: null, telefono: null, especialidad: null, colorIdx: 0, activo: true, horaEntrada: '08:00', horaSalida: '20:00'))
-            .toList();
+    final profsAMostrar = <Profesional>[
+      if (widget.profesionales.isNotEmpty)
+        ...widget.profesionales
+      else
+        ...idsConocidos.map((id) => columna(id, _nombreProf(id))),
+      // Agenda general: siempre si no hay equipo; si lo hay, solo cuando hay
+      // citas sin asignar (se pueden arrastrar a un profesional).
+      if (idsConocidos.isEmpty || (citasPorProf[''] ?? []).isNotEmpty)
+        columna('', idsConocidos.isEmpty ? 'Agenda' : 'Sin asignar'),
+    ];
 
     return Column(children: [
       // ── Cabecera resumen ─────────────────────────────────────────────
@@ -4386,7 +4423,11 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
           .doc(widget.empresaId)
           .collection('reservas')
           .doc(cita.id)
-          .update({'hora_inicio': nuevaHora});
+          .update({
+        'hora_inicio': nuevaHora,
+        if (_fechaHoraTpv(cita.fecha, nuevaHora) != null)
+          'fecha_hora': _fechaHoraTpv(cita.fecha, nuevaHora),
+      });
     } catch (_) {}
   }
 
@@ -4638,6 +4679,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
   bool _buscandoClientes = false;
   Timer? _debounceClientes;
   String? _profId;
+  bool get _profSinAsignar => _profId == null || _profId == '' || _profId == '__todos__';
   String _horaInicio = _horaInicioSugerida();
   int _duracion = 30;
   final List<Map<String, dynamic>> _servicios = [];
@@ -4969,7 +5011,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'No hay profesionales activos. Añade profesionales desde la configuración.',
+                        'Sin profesionales: la cita va a la agenda general.',
                         style: TextStyle(fontSize: 12),
                       ),
                     ),
@@ -4978,12 +5020,13 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
               )
             else
               DropdownButtonFormField<String>(
-                value: _profesionales.any((p) => p.id == _profId) ? _profId : null,
-                decoration: const InputDecoration(labelText: 'Profesional *'),
-                items: _profesionales
-                    .map((p) => DropdownMenuItem(
-                        value: p.id, child: Text(p.nombre)))
-                    .toList(),
+                value: _profesionales.any((p) => p.id == _profId) ? _profId : '',
+                decoration: const InputDecoration(labelText: 'Profesional (opcional)'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Sin asignar')),
+                  ..._profesionales.map((p) => DropdownMenuItem(
+                      value: p.id, child: Text(p.nombre))),
+                ],
                 onChanged: (v) => setState(() => _profId = v),
               ),
             const SizedBox(height: 12),
@@ -5196,8 +5239,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
                       (_clienteNuevo
                           ? _clienteCtrl.text.trim().isEmpty
                           : _clienteExistenteNombre == null) ||
-                      _profId == null ||
-                      _profId == '__todos__')
+                      false)
                       ? null
                       : _guardar,
                   style: FilledButton.styleFrom(
@@ -5247,16 +5289,22 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
             ? null : _emailCtrl.text.trim(),
         'fecha': widget.fecha, // yyyy-MM-dd
         'hora_inicio': _horaInicio, // HH:mm String
+        'fecha_hora': _fechaHoraTpv(widget.fecha, _horaInicio),
         'duracion_minutos': _duracion,
-        'estado': 'pendiente',
+        // La crea el propio negocio: confirmada (sin acuse al cliente)
+        'estado': EstadoReserva.confirmada,
+        'canal': 'tpv',
         'origen': 'tpv_peluqueria',
+        'nombre_cliente': _clienteNuevo
+            ? _clienteCtrl.text.trim()
+            : _clienteExistenteNombre,
         'precio': precioTotal,
         'notas': _notaCtrl.text.trim().isEmpty ? null : _notaCtrl.text.trim(),
         'fecha_creacion': FieldValue.serverTimestamp(),
 
         // ── Campos unificados (prof_id y profesional_id para compatibilidad) ──
-        'prof_id': _profId,
-        'profesional_id': _profId,
+        'prof_id': _profSinAsignar ? null : _profId,
+        'profesional_id': _profSinAsignar ? null : _profId,
 
         // ── Servicios y nombre_servicio ────────────────────────────────────
         'servicios': _servicios,
@@ -5274,7 +5322,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
         
         // Devolver el profId y su índice para cambiar la vista
         Navigator.pop(context, {
-          'profId': _profId,
+          'profId': _profSinAsignar ? '__todos__' : _profId,
           'profIdx': profIdx >= 0 ? profIdx : 0,
         });
       }

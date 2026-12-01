@@ -88,6 +88,8 @@ export function normalizarEstado(raw: unknown): EstadoReserva {
     case "no_asistio":
     case "noasistio":
     case "no_show":
+    case "nopresento":
+    case "no_presento":
       return "no_asistio";
     default:
       return "pendiente";

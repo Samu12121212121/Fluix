@@ -39,6 +39,8 @@ abstract class EstadoReserva {
       case 'no_asistio':
       case 'noasistio':
       case 'no_show':
+      case 'nopresento':
+      case 'no_presento':
         return noAsistio;
       default:
         return pendiente;
