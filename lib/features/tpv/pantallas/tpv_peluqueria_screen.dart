@@ -894,32 +894,35 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
               )),
             ]),
           ),
-        // ── Mini-dashboard ─────────────────────────────────────────────────
-        _MiniDashboard(empresaId: widget.empresaId),
-        // ── Estadísticas de turno (solo admin/propietario) ──────────────────
-        if (widget.esAdmin || widget.esPropietario)
-          _EstadisticasTurnoColapsable(empresaId: widget.empresaId),
-        _FilaProfesionales(
-          empresaId: widget.empresaId,
-          esAdmin: widget.esAdmin || widget.esPropietario,
-          fecha: _fecha,
-          fechaStr: _fechaStr,
-          profIdSeleccionado: _profIdSeleccionado,
-          currentUserUid: _uid,
-          onFechaChanged: (d) => setState(() => _fecha = d),
-          onProfSeleccionado: (id, idx) =>
-              setState(() {
-                _profIdSeleccionado = id;
-                _profColorIdx = idx;
-              }),
-          onNuevaCita: _mostrarDialogoNuevaCita,
-        ),
-        const Divider(height: 1),
         Expanded(
           child: Row(children: [
             Expanded(
               flex: 65,
-              child: ColoredBox(
+              // La cabecera (cifras, fecha y profesionales) solo ocupa la
+              // agenda; el panel de cobro llega hasta arriba.
+              child: Column(children: [
+                // ── Mini-dashboard ─────────────────────────────────────────────────
+                _MiniDashboard(empresaId: widget.empresaId),
+                // ── Estadísticas de turno (solo admin/propietario) ──────────────────
+                if (widget.esAdmin || widget.esPropietario)
+                  _EstadisticasTurnoColapsable(empresaId: widget.empresaId),
+                _FilaProfesionales(
+                  empresaId: widget.empresaId,
+                  esAdmin: widget.esAdmin || widget.esPropietario,
+                  fecha: _fecha,
+                  fechaStr: _fechaStr,
+                  profIdSeleccionado: _profIdSeleccionado,
+                  currentUserUid: _uid,
+                  onFechaChanged: (d) => setState(() => _fecha = d),
+                  onProfSeleccionado: (id, idx) =>
+                      setState(() {
+                        _profIdSeleccionado = id;
+                        _profColorIdx = idx;
+                      }),
+                  onNuevaCita: _mostrarDialogoNuevaCita,
+                ),
+                const Divider(height: 1),
+                Expanded(child: ColoredBox(
                 color: _colorFondo,
                 child: _profIdSeleccionado == null ||
                     _profIdSeleccionado == '__todos__'
@@ -939,7 +942,8 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
                   onNuevaCita: _mostrarDialogoNuevaCita,
                   onCitaCompletada: _cargarCitaEnTicket,
                 ),
-              ),
+              )),
+              ]),
             ),
             VerticalDivider(width: 1, color: tema.divisor),
             Expanded(
@@ -2493,10 +2497,11 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
       child: Row(children: [
         // Navegador de fecha
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 0),
           decoration: BoxDecoration(
-            color: tema.primario.withValues(alpha: 0.15),
+            color: tema.superficie,
             borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tema.divisor),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(
@@ -2536,10 +2541,12 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
         FilledButton.icon(
           onPressed: widget.onNuevaCita,
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Nueva cita', style: TextStyle(fontSize: 13)),
+          label: const Text('Nueva cita', style: TextStyle(fontSize: 12.5)),
           style: FilledButton.styleFrom(
             backgroundColor: tema.primario,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           ),
         ),
       ]),
@@ -8330,14 +8337,12 @@ class _MiniDashboard extends StatelessWidget {
     final tema = _TpvTemaScope.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      color: tema.primario.withValues(alpha: 0.07),
-      child: Row(children: [
-        Expanded(child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.citasHoy)),
-        const SizedBox(width: 6),
-        Expanded(flex: 2, child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.cobradoHoy)),
-        const SizedBox(width: 6),
-        Expanded(child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.pendientes)),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+      color: tema.superficie,
+      child: Wrap(spacing: 6, runSpacing: 4, children: [
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.citasHoy),
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.cobradoHoy),
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.pendientes),
       ]),
     );
   }
@@ -8383,13 +8388,12 @@ class _DashChip extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 12, color: tema.primario),
             const SizedBox(width: 4),
-            Flexible(child: Text(label,
+            Text(label,
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 11,
                     color: tema.textoPrimario,
-                    fontWeight: FontWeight.w500))),
+                    fontWeight: FontWeight.w600)),
           ]),
         );
       },
