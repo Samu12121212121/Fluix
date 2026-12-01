@@ -518,6 +518,8 @@ bajas posteriores **no** llegan al negocio público.
   reporte de tiempo) y convertir sugerencias en tareas.
 * **Backend:** `onTareaAsignada` (push), `scheduledGenerarTareasRecurrentes` (06:00),
   `scheduledRecordatoriosTareas` (cada hora), `scheduledTareasVencenHoy` (09:00).
+* ⚠️ `scheduledGenerarTareasRecurrentes` mete `serverTimestamp()` dentro del array
+  `historial`, que Firestore rechaza: la instancia recurrente no llega a crearse.
 * **Plan:** add-on Tareas (precio por definir).
 
 ### 7.11 Pedidos, catálogo y WhatsApp (`pedidos`) — 19 / 11.175
@@ -529,7 +531,10 @@ bajas posteriores **no** llegan al negocio público.
   lo confirma; configuración en `configuracion/whatsapp_bot` (`phone_number_id`, `access_token`,
   `verify_token`). CFs `cambiarEstadoChatBot`, `enviarMensajeAdminWhatsApp`,
   `enviarPlantillaWhatsApp`.
-* **Facturación:** `onNuevoPedidoGenerarFactura` crea la factura del pedido.
+* **Facturación:** `onNuevoPedidoGenerarFactura` intenta crear la factura del pedido con su
+  propio contador (`ultimo_numero_factura`, formato `FAC-<año>-NNNN`, sin reinicio anual),
+  distinto del de la app (`ultimo_numero_fac`, `F-…`). ⚠️ Mete `serverTimestamp()` en el array
+  `historial`: la escritura falla después de haber consumido el número (huecos en la serie).
 * **Docs:** PDF/factura, mensaje wa.me. **Plan:** pack Tienda (`pedidos`) y add-on WhatsApp.
 
 ### 7.12 TPV (`tpv`, `modulos/tpv_bar`, `widgets/tpv`) — 31 / 42.344 (48.117 con widgets)
@@ -551,7 +556,8 @@ bajas posteriores **no** llegan al negocio público.
   `porVenta` | `resumenDiario` | `manual`; `TipoDocumentoTpv` = ticket | factura
   simplificada | factura completa. La CF `generarFacturasResumenTpv` (**23:30 Madrid**) crea
   una factura resumen diaria por empresa con modo `resumenDiario` a partir de los pedidos
-  pagados sin facturar.
+  pagados sin facturar. ⚠️ Aplica IVA 10 % fijo a todas las líneas y tiene el mismo fallo de
+  `serverTimestamp()` dentro de `historial`, así que la factura no se crea.
 * **Impresión:** PDF/`printing` (`impresora_service`), **ESC/POS por Bluetooth** en móvil
   (`impresora_bluetooth_service`, `blue_thermal_printer`) y **COM/TCP (puerto 9100)** en
   Windows (`impresora_windows_service`). Render del documento en `tpv_document_renderer`.
@@ -658,7 +664,8 @@ Bandeja interna en `notificaciones/{empresaId}/items`; `badge_service` cuenta pe
   `pro`→`P`, `tpv`→`TPV`, `alb`→`A` (ej. `F-2026-0001`). El contador es **transaccional**
   (`runTransaction`) y vive en `empresas/{id}/configuracion/facturacion`, con los campos
   `ultimo_numero_<serie>` y `anio_ultimo_<serie>` (reinicia cada año). Lo genera
-  `FacturacionService._generarNumeroFacturaSerie`.
+  `FacturacionService._generarNumeroFacturaSerie`. ⚠️ Las facturas automáticas de pedidos
+  (CF) usan otro contador y otro prefijo (ver 7.11) y no pasan por VeriFactu.
 * **Rectificativas** con motivos normalizados (art. 15 RD 1619/2012: error en datos del
   destinatario, devolución total/parcial, descuento posterior, error de importes, art. 80
   LIVA, otros). Conversión proforma→factura y albarán→factura, duplicar, **facturas
@@ -670,8 +677,11 @@ Bandeja interna en `notificaciones/{empresaId}/items`; `badge_service` cuenta pe
 
 ```
  Factura emitida (app)
-   │  xml_payload_verifactu_builder + modelos_verifactu  → XML sin firmar
-   │  hash_chain_service  → huella encadenada (registros_verifactu)
+   │  services/verifactu_service.dart (registrarFactura + generarHash)
+   │      → huella guardada en facturas/{id}.verifactu  (es la que se usa)
+   │  xml_payload_verifactu_builder → XML sin firmar
+   │  (hash_chain_service / modelos_verifactu → registros_verifactu: otra cadena,
+   │   con otra fórmula de huella que no incluye la huella anterior)
    │  qr_generator_service → QR de cotejo AEAT en el PDF
    ▼
  VerifactuFlowService.enviarFactura()
