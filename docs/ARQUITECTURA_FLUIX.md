@@ -445,7 +445,10 @@ genera o consume. «Plan» = qué pack lo desbloquea.
   `onReservaCreatedCRM`, `onNuevaReservaEmail`), conviene vigilar emails duplicados.
 
 ### 7.5 Servicios (`servicios`) — 1 / 903
-Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio público.
+Catálogo de servicios del negocio; importación CSV. La copia al negocio público
+(`sincronizacion_servicios_service`) solo se lanza al vincular la empresa desde
+`gestion_negocios_screen`; `setupAutoSync` no tiene llamador, así que las altas, cambios y
+bajas posteriores **no** llegan al negocio público.
 
 ### 7.6 Empleados (`empleados`) — 19 / 13.138
 * Alta/gestión (`modulo_empleados_screen`), **portal del empleado**
@@ -455,8 +458,11 @@ Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio 
 * **Servicios relacionados:** `antiguedad_calculator`, `it_service` (bajas laborales),
   `embargo_calculator`, `salario_service`, `alertas_contrato_service` (renovaciones),
   `documentos_empleado_service`, `certificado_firma_service`.
-* **Backend:** CF `crearEmpleadoConCredenciales` (no tiene llamador en el cliente),
-  `actualizarClaimsEmpleado`.
+* **Backend:** CF `crearEmpleadoConCredenciales` (no tiene llamador en el cliente y
+  **no comprueba que quien llama sea admin de `empresaId`**), `actualizarClaimsEmpleado`
+  (copia `nivel_jerarquico` del doc `usuarios`, que el propio empleado puede editar).
+* ⚠️ La baja (`baja_empleado_service`) solo marca `activo:false`/`acceso_bloqueado`;
+  ningún código ni regla lee `acceso_bloqueado` y la cuenta de Auth sigue activa.
 * **Docs:** PDF y CSV de listados. **Plan:** base.
 
 ### 7.7 Fichajes (`fichaje`, `fichajes`) — 2 / 1.069 · 17 / 8.133
@@ -464,7 +470,9 @@ Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio 
   gestión y corrección por el admin (`gestion_fichajes_screen`), **resumen mensual** por
   empleado, historial y `audit_log` de cambios.
 * **Docs:** **PDF** del registro de jornada (3 puntos de generación); CF
-  `enviarInformeFichajes` lo envía por correo.
+  `enviarInformeFichajes` lo envía por correo (⚠️ la CF no exige autenticación).
+* ⚠️ `audit_log` tiene `create: if false` en las reglas, pero `corregirFichaje` lo escribe
+  desde el cliente: la corrección se guarda y luego la llamada falla.
 * **Datos:** `fichajes` (+`historial`, `audit_log`), `empleados_fichaje`.
 * **Conexión:** alimenta nóminas y `alertas_despacho` (módulo Operaciones).
 * ⚠️ Hay dos carpetas casi homónimas (`fichaje` y `fichajes`). **Plan:** Gestión.
@@ -477,6 +485,8 @@ Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio 
   en nómina (`ausencias_nomina_service`).
 * **Programadas:** `scheduledAlertaCobertura` (07:00), `scheduledExpiracionCarryover`
   (08:00), `scheduledCierreAnualVacaciones` (31/12 23:59). Trigger `onVacacionEstadoCambiado`.
+* ⚠️ La app guarda el arrastre en `configuracion/vacaciones_carryover`; las CF lo leen de
+  `configuracion/vacaciones.carryover` (usan siempre los valores por defecto).
 * **Plan:** Gestión.
 
 ### 7.9 Nóminas, finiquitos y SEPA (`nominas`, `finiquitos`) — 10 / 4.622 · 5 / 2.650
