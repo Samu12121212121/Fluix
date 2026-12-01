@@ -30,7 +30,23 @@ jobs:
         run: flutter pub get
 
       - name: Build web
-        run: flutter build web --release --no-wasm-dry-run --dart-define=FLUIX_BUILD=${GITHUB_SHA::7}
+        run: flutter build web --release --no-wasm-dry-run --pwa-strategy=none --dart-define=FLUIX_BUILD=${GITHUB_SHA::7}
+
+      # Las vistas previas anteriores instalaron un service worker que sirve
+      # la app guardada (aunque haya versión nueva). Este lo sustituye: borra
+      # esa copia, se da de baja y recarga la página con la versión actual.
+      - name: Retirar el service worker antiguo
+        run: |
+          cat > build/web/flutter_service_worker.js <<'JS'
+          self.addEventListener('install', () => self.skipWaiting());
+          self.addEventListener('activate', (event) => {
+            event.waitUntil((async () => {
+              for (const clave of await caches.keys()) await caches.delete(clave);
+              await self.registration.unregister();
+              for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url);
+            })());
+          });
+          JS
 
       - name: Deploy to preview channel
         env:
