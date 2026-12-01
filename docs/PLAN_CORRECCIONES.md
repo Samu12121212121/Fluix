@@ -135,7 +135,7 @@
 - [x] **T26 · Finiquito.** Vacaciones devengadas desde el 1 de enero (o inicio si es posterior);
   exención IRPF también para objetivo/ERE/fin de contrato hasta el mínimo legal; límite exento
   con tramo pre-2012 a 45 días.
-- [ ] **T27 · Descuentos por ausencias.** Una sola fórmula (salario/30 × días naturales o
+- [x] **T27 · Descuentos por ausencias.** Una sola fórmula (salario/30 × días naturales o
   salario/días hábiles × días hábiles, pero coherente); tope en el salario del mes.
 - [x] **T28 · Embargos.** Aplicar `min(maxLEC, topeJudicial)`.
 - [x] **T29 · SEPA.** Escapar `Ustrd`; truncar antes de escapar; `CtrlSum` como suma de
@@ -234,3 +234,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T26 · (este commit) · vacaciones del finiquito desde el 1/1 del año de baja; indemnización
   obligatoria (improcedente, objetivo, ERE, fin de contrato) exenta hasta 180.000 €. Tests de finiquito
   actualizados (antes fijaban el comportamiento erróneo). Sin ejecutar (no hay Flutter).
+- 2026-12-01 · T27 · (este commit) · ausencias: salario/30 × días naturales con tope en el salario; festivos_service
+  itera por día de calendario (antes el cambio de hora hacía perder los festivos). Quedan otras dos fórmulas
+  (VacacionesService.calcularDescuentoMes y nueva_solicitud_form) que ya usaban días naturales/30.

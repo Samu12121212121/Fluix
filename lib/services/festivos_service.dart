@@ -104,13 +104,18 @@ class FestivosService {
     DateTime inicio,
     DateTime fin,
   ) async {
+    // T27: iterar con DateTime(y, m, d + 1) y no con add(Duration(days: 1)):
+    // en los cambios de hora (marzo/octubre) sumar 24 h desplazaba la hora y
+    // los festivos posteriores dejaban de reconocerse.
     final a = DateTime(inicio.year, inicio.month, inicio.day);
     final b = DateTime(fin.year, fin.month, fin.day);
 
-    // Reunir festivos de todos los años involucrados
-    final Set<DateTime> festivos = {};
+    // Reunir festivos de todos los años involucrados (normalizados a día)
+    final Set<String> festivos = {};
     for (int anio = a.year; anio <= b.year; anio++) {
-      festivos.addAll(await obtenerFechasFestivos(empresaId, anio));
+      for (final f in await obtenerFechasFestivos(empresaId, anio)) {
+        festivos.add('${f.year}-${f.month}-${f.day}');
+      }
     }
 
     int count = 0;
@@ -118,11 +123,12 @@ class FestivosService {
     while (!current.isAfter(b)) {
       final esFinde = current.weekday == DateTime.saturday ||
           current.weekday == DateTime.sunday;
-      final esFest = festivos.contains(current);
+      final esFest =
+          festivos.contains('${current.year}-${current.month}-${current.day}');
       if (!esFinde && !esFest) {
         count++;
       }
-      current = current.add(const Duration(days: 1));
+      current = DateTime(current.year, current.month, current.day + 1);
     }
     return count;
   }
@@ -137,9 +143,12 @@ class FestivosService {
     final a = DateTime(inicio.year, inicio.month, inicio.day);
     final b = DateTime(fin.year, fin.month, fin.day);
 
-    final Set<DateTime> festivos = {};
+    // T27: misma corrección del cambio de hora que en calcularDiasHabiles.
+    final Set<String> festivos = {};
     for (int anio = a.year; anio <= b.year; anio++) {
-      festivos.addAll(await obtenerFechasFestivos(empresaId, anio));
+      for (final f in await obtenerFechasFestivos(empresaId, anio)) {
+        festivos.add('${f.year}-${f.month}-${f.day}');
+      }
     }
 
     int count = 0;
@@ -147,11 +156,12 @@ class FestivosService {
     while (!current.isAfter(b)) {
       final esFinde = current.weekday == DateTime.saturday ||
           current.weekday == DateTime.sunday;
-      final esFest = festivos.contains(current);
+      final esFest =
+          festivos.contains('${current.year}-${current.month}-${current.day}');
       if (!esFinde && esFest) {
         count++; // Es festivo en día laborable
       }
-      current = current.add(const Duration(days: 1));
+      current = DateTime(current.year, current.month, current.day + 1);
     }
     return count;
   }

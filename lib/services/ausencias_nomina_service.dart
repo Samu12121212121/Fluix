@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/vacacion_model.dart';
 import 'vacaciones_service.dart';
-import 'festivos_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SERVICIO DE AUSENCIAS-NÓMINA
@@ -96,7 +95,6 @@ class AusenciasNominaService {
 
   FirebaseFirestore get _db => FirebaseFirestore.instance;
   final VacacionesService _vacSvc = VacacionesService();
-  final FestivosService _festSvc = FestivosService();
 
   /// Configuración por defecto de retribución por tipo de ausencia.
   static const List<ConfigAusenciaNomina> _configPorDefecto = [
@@ -180,13 +178,11 @@ class AusenciasNominaService {
       empleadoId: empleadoId,
     );
 
-    // Días hábiles del mes (para cálculo del salario diario)
-    final inicioMes = DateTime(anio, mes, 1);
-    final finMes = DateTime(anio, mes + 1, 0);
-    final diasHabilesMes =
-        await _festSvc.calcularDiasHabiles(empresaId, inicioMes, finMes);
-    final salarioDiario =
-        diasHabilesMes > 0 ? salarioBrutoMensual / diasHabilesMes : 0.0;
+    // T27: salario diario = mensual / 30 (mes comercial), coherente con que
+    // diasEnMesDeSolicitud cuenta días NATURALES. Antes se dividía entre días
+    // hábiles (~21) y se multiplicaba por naturales: un mes entero de ausencia
+    // descontaba ~143 % del sueldo.
+    final salarioDiario = salarioBrutoMensual / 30;
 
     final descuentos = <DescuentoAusencia>[];
     final lineasInfo = <Map<String, dynamic>>[];
@@ -236,6 +232,9 @@ class AusenciasNominaService {
     if (pendientes > 0) {
       hayPendientes = true;
     }
+
+    // Nunca más que el salario del mes.
+    if (totalDescuento > salarioBrutoMensual) totalDescuento = salarioBrutoMensual;
 
     return ResumenAusenciasMes(
       empleadoId: empleadoId,
