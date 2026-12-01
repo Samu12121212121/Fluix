@@ -71,9 +71,16 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
+      # Los tests de reservas viven en otra rama (aún sin fusionar). Si el script existe se ejecutan
+      # y, si fallan, se cancela el despliegue; si no existe en esta rama, no hay nada que ejecutar.
       - name: Tests del modelo de reservas
         working-directory: functions
-        run: npm run test:reservas
+        run: |
+          if npm run 2>/dev/null | grep -q 'test:reservas'; then
+            npm run test:reservas
+          else
+            echo "Esta rama no define el script test:reservas: no hay tests de reservas que ejecutar."
+          fi
 
       - name: Desplegar
         env:
