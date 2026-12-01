@@ -8092,13 +8092,16 @@ class _PelChip extends StatelessWidget {
     required this.onTap,
   });
 
+  // Va dentro de un Wrap: ancho fijo (un Expanded aquí rompe el diálogo de
+  // cobro y en web se ve como un recuadro gris).
   @override
-  Widget build(BuildContext context) => Expanded(
+  Widget build(BuildContext context) => SizedBox(
+    width: 92,
     child: GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         decoration: BoxDecoration(
           color: selected
               ? kPelPrimarioLight
@@ -8115,6 +8118,9 @@ class _PelChip extends StatelessWidget {
               color: selected ? _TpvTemaScope.primarioOf(context) : Colors.grey),
           const SizedBox(height: 4),
           Text(label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
