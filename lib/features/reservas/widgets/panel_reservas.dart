@@ -145,6 +145,8 @@ class PanelLateralReservas extends StatelessWidget {
   final VoidCallback onNueva;
   final VoidCallback onConfigurar;
   final VoidCallback onBorrarPasadas;
+  /// La configuración está abierta en el centro (se marca su fila).
+  final bool configActiva;
   /// Solo propietario de la plataforma: datos de prueba.
   final VoidCallback? onPrueba;
 
@@ -156,6 +158,7 @@ class PanelLateralReservas extends StatelessWidget {
     required this.onNueva,
     required this.onConfigurar,
     required this.onBorrarPasadas,
+    this.configActiva = false,
     this.onPrueba,
   });
 
@@ -185,7 +188,7 @@ class PanelLateralReservas extends StatelessWidget {
           ),
           _titulo('CANALES', p),
           _fila(p, Icons.all_inbox_rounded, 'Todas', todas.length, PaletaReservas.primario,
-              filtro.canal == null, () => onFiltro(filtro.conCanal(null))),
+              filtro.canal == null && !configActiva, () => onFiltro(filtro.conCanal(null))),
           for (final c in CanalReserva.todos)
             if ((porCanal[c] ?? 0) > 0 || filtro.canal == c)
               _fila(p, CanalReserva.icono(c), CanalReserva.etiqueta(c), porCanal[c] ?? 0,
@@ -201,7 +204,7 @@ class PanelLateralReservas extends StatelessWidget {
                   () => onFiltro(filtro.conProfesional(filtro.profesional == pr ? null : pr))),
           ],
           _titulo('AJUSTES', p),
-          _fila(p, Icons.tune_rounded, 'Configuración', null, p.secundario, false, onConfigurar),
+          _fila(p, Icons.tune_rounded, 'Configuración', null, p.secundario, configActiva, onConfigurar),
           _fila(p, Icons.delete_sweep_outlined, 'Borrar pasadas', null, p.secundario, false, onBorrarPasadas),
           if (onPrueba != null)
             _fila(p, Icons.science_outlined, 'Datos de prueba', null, p.secundario, false, onPrueba!),

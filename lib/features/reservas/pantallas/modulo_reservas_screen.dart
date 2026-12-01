@@ -83,6 +83,11 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
 
   void _nueva() => FormReserva.nueva(context, empresaId: widget.empresaId);
 
+  Widget _vistaConfig() => ConfiguracionReservasScreen(
+        empresaId: widget.empresaId,
+        onCerrar: () => setState(() => _configAbierta = false),
+      );
+
   bool get _esPropietario =>
       (widget.sesion ?? PermisosService().sesion)?.esPropietarioPlatforma == true;
 
@@ -142,11 +147,10 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
 
   @override
   Widget build(BuildContext context) {
-    if (_configAbierta) {
-      return ConfiguracionReservasScreen(
-        empresaId: widget.empresaId,
-        onCerrar: () => setState(() => _configAbierta = false),
-      );
+    // Tablet estrecha: la configuración ocupa la zona del módulo.
+    // Ordenador: va en el centro, con el menú de Reservas a la izquierda.
+    if (_configAbierta && MediaQuery.sizeOf(context).width < kAnchoEscritorioReservas) {
+      return _vistaConfig();
     }
     return ValueListenableBuilder<bool>(
       valueListenable: AppSettings.darkMode,
@@ -210,12 +214,17 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
       PanelLateralReservas(
         todas: todas,
         filtro: _filtro,
-        onFiltro: (f) => setState(() => _filtro = f),
+        onFiltro: (f) => setState(() {
+          _filtro = f;
+          _configAbierta = false;
+        }),
         onNueva: _nueva,
         onConfigurar: _configurar,
+        configActiva: _configAbierta,
         onBorrarPasadas: _confirmarBorrarPasadas,
         onPrueba: _esPropietario ? _menuPrueba : null,
       ),
+      if (_configAbierta) Expanded(child: _vistaConfig()) else
       Expanded(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
@@ -261,7 +270,7 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
           ]),
         ),
       ),
-      if (abierta != null)
+      if (abierta != null && !_configAbierta)
         Container(
           width: 380,
           decoration: BoxDecoration(color: p.superficie, border: Border(left: BorderSide(color: p.borde))),
