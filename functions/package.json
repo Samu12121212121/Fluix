@@ -14,7 +14,7 @@
     "migrate:reservas": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_reservas.ts",
     "migrate:secretos": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_secretos.ts",
     "migrate:profesionales": "ts-node --project scripts/tsconfig.scripts.json scripts/generar_profesionales_publicos.ts",
-    "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts"
+    "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts test/disponibilidad.test.ts"
   },
   "engines": {
     "node": "22"

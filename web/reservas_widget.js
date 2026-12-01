@@ -56,6 +56,40 @@
     if (!fechaEl.value) fechaEl.value = hoy;
   }
 
+  // ── Horas libres reales (horario, cierres, antelación y aforo) ──────────
+  // Si el campo de hora es un <select>, se rellena con los huecos libres del
+  // día elegido. Si es un campo de texto, el servidor valida al enviar.
+  var FN_HUECOS = cfg.endpointHuecos ||
+    'https://europe-west1-planeaapp-4bea4.cloudfunctions.net/huecosReservaWeb';
+  var horaEl = document.getElementById('hora') || document.getElementById('franja') ||
+    document.getElementById('franja_horaria') || document.getElementById('time_slot');
+  function cargarHuecos() {
+    if (!fechaEl || !fechaEl.value || !horaEl || horaEl.tagName !== 'SELECT') return;
+    var url = FN_HUECOS + '?empresa=' + encodeURIComponent(EMPRESA_ID) +
+      '&fecha=' + encodeURIComponent(fechaEl.value);
+    var servEl = document.getElementById('servicio_id');
+    if (servEl && servEl.value) url += '&servicio=' + encodeURIComponent(servEl.value);
+    horaEl.disabled = true;
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      while (horaEl.firstChild) horaEl.removeChild(horaEl.firstChild);
+      var huecos = (d && d.huecos) || [];
+      var primera = document.createElement('option');
+      primera.value = '';
+      primera.textContent = huecos.length ? 'Elige una hora'
+        : ((d && d.motivo) || 'No quedan horas libres este día');
+      horaEl.appendChild(primera);
+      huecos.forEach(function (h) {
+        var o = document.createElement('option');
+        o.value = h.hora;
+        o.textContent = h.hora;
+        horaEl.appendChild(o);
+      });
+      horaEl.disabled = !huecos.length;
+    }).catch(function () { horaEl.disabled = false; });
+  }
+  if (fechaEl) fechaEl.addEventListener('change', cargarHuecos);
+  cargarHuecos();
+
   // ── Lee un campo buscando por varios IDs posibles ────────────
   function valFlexible(ids) {
     for (var i = 0; i < ids.length; i++) {

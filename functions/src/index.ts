@@ -56,6 +56,7 @@ export { asignarAdminPlataforma } from "./adminClaims";
 export { confirmarReserva, rechazarReserva } from "./notificacionesReservas";
 export { crearReserva, crearReservaWeb, vincularMisReservas } from "./reservas/crearReserva";
 export { notificarReserva } from "./reservas/notificarReserva";
+export { disponibilidadReservas, huecosReservaWeb } from "./reservas/huecos";
 export { recordatoriosReservas } from "./reservas/recordatorios";
 // ── SECRETOS: certificado VeriFactu y WhatsApp en Secret Manager ──
 export { guardarCertificadoVerifactu, eliminarCertificadoVerifactu } from "./certificadoVerifactu";

@@ -20,6 +20,9 @@ import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
 import { CanalReserva, EstadoReserva, partesMadrid } from "./modelo";
+import {
+  leerConfigDisponibilidad, motivoCierre, dentroDeHorario, ocupacionDelDia, solapadas,
+} from "./disponibilidad";
 
 const REGION = "europe-west1";
 
@@ -95,25 +98,6 @@ export function validarEntrada(e: EntradaReserva, canal: CanalReserva, ahora = D
   return null;
 }
 
-async function configConfirmacion(empresaId: string): Promise<{
-  requiereConfirmacion: boolean; capacidad: number | null; antelacionMinHoras: number; webActiva: boolean;
-}> {
-  const db = admin.firestore();
-  const [cfg, web] = await Promise.all([
-    db.collection("empresas").doc(empresaId).collection("config_reservas").doc("config").get(),
-    db.collection("empresas").doc(empresaId).collection("configuracion").doc("reservas").get(),
-  ]);
-  const c = cfg.data() ?? {};
-  const w = web.data() ?? {};
-  const capacidad = Number(c.capacidad_maxima ?? w.aforo_maximo_por_franja);
-  return {
-    requiereConfirmacion: c.requiere_confirmacion === true,
-    capacidad: Number.isFinite(capacidad) && capacidad > 0 ? capacidad : null,
-    antelacionMinHoras: Number.isFinite(Number(c.antelacion_min_horas)) ? Number(c.antelacion_min_horas) : 0,
-    webActiva: w.activo !== false,
-  };
-}
-
 export async function crearReservaInterna(
   empresaId: string,
   entrada: EntradaReserva,
@@ -126,28 +110,50 @@ export async function crearReservaInterna(
   const empresa = await db.collection("empresas").doc(empresaId).get();
   if (!empresa.exists) throw new HttpsError("not-found", "Negocio no encontrado");
 
-  const cfg = await configConfirmacion(empresaId);
+  const cfg = await leerConfigDisponibilidad(empresaId);
   const externa = ctx.canal !== "manual" && ctx.canal !== "tpv";
   if (ctx.canal === "web" && !cfg.webActiva) {
     throw new HttpsError("failed-precondition", "Este negocio no acepta reservas online ahora mismo");
   }
 
   const fecha = new Date(entrada.fechaHora as any);
-  if (externa && fecha.getTime() < Date.now() + cfg.antelacionMinHoras * 3600_000) {
-    throw new HttpsError("failed-precondition",
-      `Reserva con al menos ${cfg.antelacionMinHoras} h de antelación`);
-  }
-
   const fechaTs = admin.firestore.Timestamp.fromDate(fecha);
   const col = db.collection("empresas").doc(empresaId).collection("reservas");
+  const enMadrid = partesMadrid(fecha);
 
-  // Aforo por franja (reservas no canceladas a la misma hora)
-  if (externa && cfg.capacidad) {
-    const mismas = await col.where("fecha_hora", "==", fechaTs).get();
-    const ocupadas = mismas.docs.filter((d) =>
-      !["cancelada", "rechazada", "no_asistio"].includes(String(d.data().estado ?? "").toLowerCase())).length;
-    if (ocupadas >= cfg.capacidad) {
-      throw new HttpsError("resource-exhausted", "No quedan plazas para esa hora");
+  // Duración: la del servicio si se conoce; si no, la del hueco configurado.
+  const servicioId = limpiar(entrada.servicioId, 120);
+  let duracion = cfg.slotMin;
+  if (servicioId) {
+    const serv = (await db.collection("empresas").doc(empresaId)
+      .collection("servicios").doc(servicioId).get()).data();
+    const d = Number(serv?.duracion_minutos ?? serv?.duracion);
+    if (Number.isFinite(d) && d > 0 && d <= 600) duracion = d;
+  }
+
+  // Reglas del negocio para reservas que llegan de fuera (web, Explorar,
+  // WhatsApp). El propio negocio (manual/TPV) puede saltárselas.
+  if (externa) {
+    const cierre = motivoCierre(cfg, enMadrid.fecha);
+    if (cierre) throw new HttpsError("failed-precondition", cierre);
+    const minuto = Number(enMadrid.hora.slice(0, 2)) * 60 + Number(enMadrid.hora.slice(3));
+    if (!dentroDeHorario(cfg, enMadrid.fecha, minuto)) {
+      throw new HttpsError("failed-precondition", "Esa hora está fuera del horario del negocio");
+    }
+    if (fecha.getTime() < Date.now() + cfg.antelacionMinHoras * 3600_000) {
+      throw new HttpsError("failed-precondition",
+        `Hay que reservar con al menos ${cfg.antelacionMinHoras} h de antelación`);
+    }
+    if (cfg.antelacionMaxDias !== null && fecha.getTime() > Date.now() + cfg.antelacionMaxDias * 86_400_000) {
+      throw new HttpsError("failed-precondition",
+        `Solo se puede reservar con ${cfg.antelacionMaxDias} días de antelación como máximo`);
+    }
+    // Aforo: reservas que coinciden en algún momento con esta (por duración)
+    if (cfg.aforo) {
+      const ocupadas = await ocupacionDelDia(empresaId, enMadrid.fecha, cfg.slotMin);
+      if (solapadas(ocupadas, minuto, minuto + duracion) >= cfg.aforo) {
+        throw new HttpsError("resource-exhausted", "No quedan plazas para esa hora");
+      }
     }
   }
 
@@ -169,18 +175,8 @@ export async function crearReservaInterna(
   const negocioNombre = (negocio?.data().nombre as string) ||
     (empresa.data()?.nombre as string) || null;
 
-  // Campos que usa la agenda del TPV (peluquería/estética): día y hora en
-  // texto, profesional y duración (del servicio si se conoce).
-  const enMadrid = partesMadrid(fecha);
+  // Campos que usa la agenda del TPV (peluquería/estética).
   const profesionalId = limpiar(entrada.profesionalId, 120);
-  const servicioId = limpiar(entrada.servicioId, 120);
-  let duracion = 30;
-  if (servicioId) {
-    const serv = (await db.collection("empresas").doc(empresaId)
-      .collection("servicios").doc(servicioId).get()).data();
-    const d = Number(serv?.duracion_minutos ?? serv?.duracion);
-    if (Number.isFinite(d) && d > 0 && d <= 600) duracion = d;
-  }
 
   const ref = col.doc();
   await ref.set({

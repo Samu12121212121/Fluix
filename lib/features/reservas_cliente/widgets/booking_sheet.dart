@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../domain/modelos/config_reservas.dart';
 import '../../../models/negocio_publico_model.dart' show NegocioPublico;
@@ -93,11 +94,55 @@ class _BookingSheetState extends State<_BookingSheet> {
 
   final Map<String, TextEditingController> _camposExtraCtrl = {};
 
+  // ── Disponibilidad real calculada en el servidor (disponibilidadReservas):
+  // horario, cierres, vacaciones, antelación y aforo del negocio.
+  // Si falla, se usa la configuración local como antes.
+  final _fn = FirebaseFunctions.instanceFor(region: 'europe-west1');
+  final Map<String, Set<String>> _diasAbiertosPorMes = {};
+  final Map<String, List<String>> _huecosPorDia = {};
+  bool _cargandoHuecos = false;
+
+  static String _ymd(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  static String _ym(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+  Future<void> _cargarMes(DateTime mes) async {
+    final empresaId = widget.negocio.empresaIdVinculada;
+    final clave = _ym(mes);
+    if (empresaId.isEmpty || _diasAbiertosPorMes.containsKey(clave)) return;
+    try {
+      final r = await _fn.httpsCallable('disponibilidadReservas')
+          .call({'empresaId': empresaId, 'mes': clave});
+      final dias = ((r.data as Map)['diasAbiertos'] as List? ?? []).map((e) => e.toString()).toSet();
+      if (mounted) setState(() => _diasAbiertosPorMes[clave] = dias);
+    } catch (_) {/* sin servidor: calendario local */}
+  }
+
+  Future<void> _cargarHuecos(DateTime dia) async {
+    final empresaId = widget.negocio.empresaIdVinculada;
+    final clave = _ymd(dia);
+    if (empresaId.isEmpty) return;
+    setState(() => _cargandoHuecos = true);
+    try {
+      final r = await _fn.httpsCallable('disponibilidadReservas').call({
+        'empresaId': empresaId,
+        'fecha': clave,
+        if (widget.servicioId != null) 'servicioId': widget.servicioId,
+      });
+      final huecos = ((r.data as Map)['huecos'] as List? ?? [])
+          .map((h) => (h as Map)['hora'].toString())
+          .toList();
+      if (mounted) setState(() => _huecosPorDia[clave] = huecos);
+    } catch (_) {/* sin servidor: horas locales */}
+    if (mounted) setState(() => _cargandoHuecos = false);
+  }
+
   @override
   void initState() {
     super.initState();
     final hoy = DateTime.now();
     _mesVista = DateTime(hoy.year, hoy.month);
+    _cargarMes(_mesVista);
     _cargarConfig();
     _rellenarUsuario();
   }
@@ -293,14 +338,20 @@ class _BookingSheetState extends State<_BookingSheet> {
       // ── Cabecera mes ──────────────────────────────────────────────
       Row(children: [
         _navBtn(Icons.chevron_left_rounded, puedeRetroceder
-            ? () => setState(() => _mesVista = DateTime(_mesVista.year, _mesVista.month - 1))
+            ? () {
+                setState(() => _mesVista = DateTime(_mesVista.year, _mesVista.month - 1));
+                _cargarMes(_mesVista);
+              }
             : null),
         Expanded(child: Center(child: Text(
           '${meses[_mesVista.month - 1]} ${_mesVista.year}',
           style: const TextStyle(color: _kTexto, fontSize: 14, fontWeight: FontWeight.w700),
         ))),
         _navBtn(Icons.chevron_right_rounded, puedeAvanzar
-            ? () => setState(() => _mesVista = DateTime(_mesVista.year, _mesVista.month + 1))
+            ? () {
+                setState(() => _mesVista = DateTime(_mesVista.year, _mesVista.month + 1));
+                _cargarMes(_mesVista);
+              }
             : null),
       ]),
       const SizedBox(height: 8),
@@ -334,10 +385,12 @@ class _BookingSheetState extends State<_BookingSheet> {
             final esHoy   = dia.year == hoy.year && dia.month == hoy.month && dia.day == hoy.day;
             final esSelec = _fecha != null && _fecha!.year == dia.year &&
                             _fecha!.month == dia.month && _fecha!.day == dia.day;
-            final disponible =
-                !dia.isBefore(DateTime(minFecha.year, minFecha.month, minFecha.day)) &&
-                !dia.isAfter(maxFecha) &&
-                diasDisp.contains(dia.weekday);
+            final abiertosServidor = _diasAbiertosPorMes[_ym(_mesVista)];
+            final disponible = abiertosServidor != null
+                ? abiertosServidor.contains(_ymd(dia))
+                : !dia.isBefore(DateTime(minFecha.year, minFecha.month, minFecha.day)) &&
+                  !dia.isAfter(maxFecha) &&
+                  diasDisp.contains(dia.weekday);
 
             Color bg; Color txt;
             if (esSelec)         { bg = _kAccent; txt = Colors.white; }
@@ -346,7 +399,10 @@ class _BookingSheetState extends State<_BookingSheet> {
             else                 { bg = Colors.transparent; txt = _kTexto; }
 
             cells.add(GestureDetector(
-              onTap: disponible ? () => setState(() { _fecha = dia; _hora = null; }) : null,
+              onTap: disponible ? () {
+                setState(() { _fecha = dia; _hora = null; });
+                _cargarHuecos(dia);
+              } : null,
               child: SizedBox(height: cellH,
                 child: Center(child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
@@ -408,7 +464,11 @@ class _BookingSheetState extends State<_BookingSheet> {
 
   // ── PASO 1: Hora ──────────────────────────────────────────────────
   Widget _buildPasoHora() {
-    final horas = _config?.horasDisponibles(_fecha!) ?? [];
+    if (_cargandoHuecos) {
+      return const Center(child: Padding(padding: EdgeInsets.all(32),
+          child: CircularProgressIndicator(strokeWidth: 2)));
+    }
+    final horas = _huecosPorDia[_ymd(_fecha!)] ?? _config?.horasDisponibles(_fecha!) ?? [];
     if (horas.isEmpty) {
       return const Center(child: Padding(padding: EdgeInsets.all(32),
           child: Text('No hay horas disponibles este día', style: TextStyle(color: _kMuted))));
