@@ -103,8 +103,27 @@ class FichajeService {
         .limit(1)
         .get();
 
+    if (snap.docs.isNotEmpty) return Fichaje.fromFirestore(snap.docs.first);
+    // T31: turno nocturno — si no hay jornada hoy, la de ayer sigue abierta.
+    return _jornadaAbiertaDeAyer(empresaId, empleadoId);
+  }
+
+  String get _ayer => DateFormat('yyyy-MM-dd')
+      .format(DateTime.now().subtract(const Duration(days: 1)));
+
+  /// Jornada original de ayer sin salida (turno que cruza la medianoche).
+  Future<Fichaje?> _jornadaAbiertaDeAyer(
+      String empresaId, String empleadoId) async {
+    final snap = await _col(empresaId)
+        .where('empleado_id', isEqualTo: empleadoId)
+        .where('fecha', isEqualTo: _ayer)
+        .where('es_correccion', isEqualTo: false)
+        .orderBy('creado_at', descending: true)
+        .limit(1)
+        .get();
     if (snap.docs.isEmpty) return null;
-    return Fichaje.fromFirestore(snap.docs.first);
+    final f = Fichaje.fromFirestore(snap.docs.first);
+    return f.estado == EstadoFichaje.cerrado ? null : f;
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -123,8 +142,9 @@ class FichajeService {
   }) async {
     final existente = await obtenerFichajeHoy(empresaId, empleadoId);
     if (existente != null) {
-      throw Exception('Ya existe un fichaje activo para hoy. '
-          'Ficha la salida primero.');
+      throw Exception(existente.estado == EstadoFichaje.cerrado
+          ? 'La jornada de hoy ya está registrada y cerrada.'
+          : 'Ya tienes una jornada abierta. Ficha la salida primero.');
     }
 
     final entradaMs = DateTime.now().millisecondsSinceEpoch;
@@ -408,6 +428,13 @@ class FichajeService {
     }
   }
 
+  /// Campo CSV entre comillas; neutraliza fórmulas (=, +, -, @) al abrir en Excel.
+  static String _campoCsv(String v) {
+    var t = v.replaceAll('"', '""');
+    if (t.isNotEmpty && '=+-@'.contains(t[0])) t = "'$t";
+    return '"$t"';
+  }
+
   /// Formatea "yyyy-MM-dd" como "d de MMMM" (ej: "3 de octubre")
   static String _formatearFechaFichaje(String fechaStr) {
     try {
@@ -439,6 +466,8 @@ class FichajeService {
   }
 
   /// Stream del fichaje activo de un empleado hoy (para pantalla de empleado).
+  /// T31: si hoy no hay jornada, devuelve la de ayer si sigue abierta (turno
+  /// nocturno) para que se pueda fichar la salida después de medianoche.
   Stream<Fichaje?> fichajeHoyStream(String empresaId, String empleadoId) {
     return _col(empresaId)
         .where('empleado_id', isEqualTo: empleadoId)
@@ -447,8 +476,9 @@ class FichajeService {
         .orderBy('creado_at', descending: true)
         .limit(1)
         .snapshots()
-        .map((snap) =>
-    snap.docs.isEmpty ? null : Fichaje.fromFirestore(snap.docs.first));
+        .asyncMap((snap) async => snap.docs.isNotEmpty
+            ? Fichaje.fromFirestore(snap.docs.first)
+            : await _jornadaAbiertaDeAyer(empresaId, empleadoId));
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -682,20 +712,22 @@ class FichajeService {
       final corregido = f.esCorreccion ? 'Si' : 'No';
       final motivo = f.motivoCorreccion ?? '';
 
-      buf.writeln(
-          '${f.empleadoNombre},'
-              '${fmtFecha.format(fecha)},'
-              '$diaSemana,'
-              '$entradaStr,'
-              '$salidaStr,'
-              '${res.horasBrutas.toStringAsFixed(2)},'
-              '${res.minutosPausa},'
-              '${res.horasNetas.toStringAsFixed(2)},'
-              '${res.horasExtra.toStringAsFixed(2)},'
-              '${f.tipoHoras.name},'
-              '${f.dispositivoId},'
-              '$corregido,'
-              '$motivo');
+      // T31: campos entre comillas (un nombre o motivo con comas rompía columnas).
+      buf.writeln([
+        f.empleadoNombre,
+        fmtFecha.format(fecha),
+        diaSemana,
+        entradaStr,
+        salidaStr,
+        res.horasBrutas.toStringAsFixed(2),
+        '${res.minutosPausa}',
+        res.horasNetas.toStringAsFixed(2),
+        res.horasExtra.toStringAsFixed(2),
+        f.tipoHoras.name,
+        f.dispositivoId,
+        corregido,
+        motivo,
+      ].map(_campoCsv).join(','));
     }
 
     return buf.toString();

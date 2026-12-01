@@ -142,7 +142,7 @@
   importes redondeados.
 - [x] **T30 · Servicios.** Editar no debe forzar `activo:true` ni `imagenes:[]`; aceptar coma
   decimal en precio; CSV con `;`, lotes de 450, compatible web (`bytes` de FilePicker).
-- [ ] **T31 · Fichajes.** Turnos nocturnos (buscar jornada abierta sin filtrar por fecha);
+- [~] **T31 · Fichajes.** Turnos nocturnos (buscar jornada abierta sin filtrar por fecha);
   varias jornadas por día; horas de jornadas abiertas no cuentan hasta «ahora» en informes;
   horas extra según `jornada_diaria`; CSV con comillas.
 - [x] **T32 · IVA en TPV.** `cerrarCaja`, `generarFacturasResumenTpv` y
@@ -237,3 +237,7 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T27 · (este commit) · ausencias: salario/30 × días naturales con tope en el salario; festivos_service
   itera por día de calendario (antes el cambio de hora hacía perder los festivos). Quedan otras dos fórmulas
   (VacacionesService.calcularDescuentoMes y nueva_solicitud_form) que ya usaban días naturales/30.
+- 2026-12-01 · T31 (parcial) · (este commit) · turno nocturno (si hoy no hay jornada se usa la de ayer abierta, en
+  obtenerFichajeHoy y fichajeHoyStream); jornada sin salida > 16 h no suma horas; CSV con comillas y anti-fórmulas.
+  PENDIENTE: varias jornadas por día (los informes agrupan por fecha); horas extra según jornada_diaria;
+  portal_empleado_screen lee fichajes sin distinguir originales/correcciones.

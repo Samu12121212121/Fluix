@@ -139,10 +139,16 @@ class Fichaje {
       .fold(0, (sum, p) => sum + p.duracion!.inMinutes);
 
   /// Horas brutas (entrada → salida o ahora si sigue abierto)
+  /// T31: una jornada sin salida cuenta hasta «ahora» solo durante 16 h; si se
+  /// olvidó fichar la salida no suma horas (antes acumulaba días enteros en
+  /// informes, CSV y nómina). Queda marcada como pendiente para corregirla.
+  static const Duration maxJornadaAbierta = Duration(hours: 16);
+
   Duration? get tiempoBruto {
     if (entrada == null) return null;
-    final fin = salida?.toDate() ?? DateTime.now();
-    return fin.difference(entrada!.toDate());
+    if (salida != null) return salida!.toDate().difference(entrada!.toDate());
+    final abierta = DateTime.now().difference(entrada!.toDate());
+    return abierta > maxJornadaAbierta ? Duration.zero : abierta;
   }
 
   /// Horas netas (brutas − pausas cerradas)
