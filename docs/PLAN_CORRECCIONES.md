@@ -87,21 +87,21 @@
   `revokeRefreshTokens`, desactivar `empleados_fichaje/{uid}` (`activo:false`). En reglas,
   `perteneceAEmpresa` debe exigir `activo != false`. `baja_empleado_service.dart`: un solo
   batch atómico.
-- [ ] **T09 · Fichajes inmutables (RDL 8/2019).** Reglas `fichajes`: en create del empleado
+- [x] **T09 · Fichajes inmutables (RDL 8/2019).** Reglas `fichajes`: en create del empleado
   `request.resource.data.entrada == request.time`; en update `salida == request.time` y
   `pausas` solo añade al final. Admin: no puede `update` documentos originales (solo crear
   correcciones). `audit_log`: permitir `create` al admin con
   `corregido_por_uid == request.auth.uid` (hoy `corregirFichaje` falla) o moverlo a CF.
 - [ ] **T10 · PIN del kiosco.** Guardar hash (SHA-256 + sal por empresa) en vez del PIN;
   verificar en una CF con límite de intentos. `empleados_fichaje` legible solo por admin.
-- [ ] **T11 · Vacaciones: solicitudes del empleado.** Regla create: `estado == 'solicitado'`.
+- [x] **T11 · Vacaciones: solicitudes del empleado.** Regla create: `estado == 'solicitado'`.
   Permitir al empleado borrar su solicitud en `solicitado`.
 - [ ] **T12 · Fidelización y monedas.** Mover check-in y canje a CF (callable) que validen
   QR, tiempos y saldo; el cliente solo lee `tarjetas_sellos`. Saldo único en `monedero/main`
   (escritura solo CF); `usuarios.monedas` deja de usarse.
 - [ ] **T13 · Estadísticas y CAD.** `estadisticas/*`: escritura anónima solo a docs
   `visitas_*` con `hasOnly` de los campos de tracking. `vehiculos_cad`: `hasAny` → `hasOnly`.
-- [ ] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
+- [~] **T14 · Notificaciones de vacaciones/bandeja.** No publicar avisos personales en
   `notificaciones/{empresaId}/items` (visible por todos): usar
   `usuarios/{uid}/notificaciones`. Leer `notas` además de `motivo_rechazo` en
   `onVacacionEstadoCambiado`.
@@ -115,15 +115,15 @@
 
 ## FASE 2 — Errores funcionales (la app hace algo mal)
 
-- [ ] **T20 · Vacaciones (portal empleado se cae).** `vacaciones_screen.dart:~188`: ordenar
+- [x] **T20 · Vacaciones (portal empleado se cae).** `vacaciones_screen.dart:~188`: ordenar
   usando `SolicitudVacaciones.fechaInicio`, no `as String`.
-- [ ] **T21 · Configuración de arrastre.** Las CF leen `configuracion/vacaciones.carryover`; la
+- [x] **T21 · Configuración de arrastre.** Las CF leen `configuracion/vacaciones.carryover`; la
   app escribe `configuracion/vacaciones_carryover`. Unificar: CF lee
   `vacaciones_carryover` (con fallback al antiguo).
-- [ ] **T22 · Saldo de vacaciones.** `calcularSaldo` no debe escribir `dias_arrastre*`
+- [x] **T22 · Saldo de vacaciones.** `calcularSaldo` no debe escribir `dias_arrastre*`
   (merge que pisa lo de la CF); no escribir desde el portal del empleado; contar solo días del
   año en curso en solicitudes que cruzan de año.
-- [ ] **T23 · Datos de nómina se pierden.** `formulario_datos_nomina_form.dart:~384`: guardar con
+- [x] **T23 · Datos de nómina se pierden.** `formulario_datos_nomina_form.dart:~384`: guardar con
   rutas de campo (`datos_nomina.x`) o merge del mapa, para no borrar `fecha_fin_contrato`,
   `fecha_inicio_contrato`, `sector_empresa`.
 - [ ] **T24 · Nómina: prorrata duplicada.** `nominas_service.dart:~530`: con pagas
@@ -140,7 +140,7 @@
 - [ ] **T28 · Embargos.** Aplicar `min(maxLEC, topeJudicial)`.
 - [ ] **T29 · SEPA.** Escapar `Ustrd`; truncar antes de escapar; `CtrlSum` como suma de
   importes redondeados.
-- [ ] **T30 · Servicios.** Editar no debe forzar `activo:true` ni `imagenes:[]`; aceptar coma
+- [x] **T30 · Servicios.** Editar no debe forzar `activo:true` ni `imagenes:[]`; aceptar coma
   decimal en precio; CSV con `;`, lotes de 450, compatible web (`bytes` de FilePicker).
 - [ ] **T31 · Fichajes.** Turnos nocturnos (buscar jornada abierta sin filtrar por fecha);
   varias jornadas por día; horas de jornadas abiertas no cuentan hasta «ahora» en informes;
@@ -188,3 +188,7 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   Pendiente de T02: nada. Ojo: enviarEmailsContactoInteres exige lead con mismo correo < 15 min.
 - 2026-12-01 · T03 (+T33 parcial) · 46ee9930 · facturas automáticas en transacción, serie F- de la app.
   Pendiente T33: la app (facturacion_service) ya usaba F-; revisar facturas antiguas FAC- (solo informar).
+- 2026-12-01 · T09 · 21b9db6e · fichajes: request.time en entrada/salida, pausas ±2 min (ojo: slices vacíos
+  `lista[0:0]` dan error en reglas → se usan ternarios), audit_log creable por admin. 34 tests OK.
+- 2026-12-01 · T11/T20/T21/T22 + motivo de T14 · 127b3d22 · falta de T14: avisos personales fuera de la bandeja común.
+- 2026-12-01 · T23/T30 · 9f7712df · nómina campo a campo; servicios.
