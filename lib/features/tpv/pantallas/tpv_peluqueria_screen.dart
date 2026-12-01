@@ -901,12 +901,10 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
               // La cabecera (cifras, fecha y profesionales) solo ocupa la
               // agenda; el panel de cobro llega hasta arriba.
               child: Column(children: [
-                // ── Mini-dashboard ─────────────────────────────────────────────────
-                _MiniDashboard(empresaId: widget.empresaId),
-                // ── Estadísticas de turno (solo admin/propietario) ──────────────────
-                if (widget.esAdmin || widget.esPropietario)
-                  _EstadisticasTurnoColapsable(empresaId: widget.empresaId),
+                // Barra única: fecha · profesionales · cifras del día · nueva cita.
+                // Las estadísticas del turno están en el menú «…».
                 _FilaProfesionales(
+                  resumen: _MiniDashboard(empresaId: widget.empresaId),
                   empresaId: widget.empresaId,
                   esAdmin: widget.esAdmin || widget.esPropietario,
                   fecha: _fecha,
@@ -2354,8 +2352,11 @@ class _FilaProfesionales extends StatefulWidget {
   final ValueChanged<DateTime> onFechaChanged;
   final Function(String id, int colorIdx) onProfSeleccionado;
   final VoidCallback onNuevaCita;
+  /// Cifras del día, a la derecha de la barra.
+  final Widget? resumen;
 
   const _FilaProfesionales({
+    this.resumen,
     required this.empresaId,
     required this.esAdmin,
     required this.fecha,
@@ -2492,7 +2493,8 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
   Widget build(BuildContext context) {
     final tema = _TpvTemaScope.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       color: tema.superficie,
       child: Row(children: [
         // Navegador de fecha
@@ -2537,7 +2539,11 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
                   child: CircularProgressIndicator(strokeWidth: 2))
               : _buildListaProfesionales(_profesionales),
         ),
-        const SizedBox(width: 12),
+        if (widget.resumen != null) ...[
+          const SizedBox(width: 8),
+          widget.resumen!,
+        ],
+        const SizedBox(width: 10),
         FilledButton.icon(
           onPressed: widget.onNuevaCita,
           icon: const Icon(Icons.add, size: 18),
@@ -2563,40 +2569,30 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
       scrollDirection: Axis.horizontal,
       child: Row(children: [
         // ── CHIP "Todos" ──────────────────────────────────────────
-        GestureDetector(
-          onTap: () => widget.onProfSeleccionado('__todos__', -1),
-          child: Container(
-            margin: const EdgeInsets.only(right: 10),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: 40, height: 40,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null
-                        ? tema.primario
-                        : tema.divisor,
-                    width: widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null ? 3 : 1.5,
-                  ),
-                  color: tema.primario.withValues(alpha: 0.12),
-                ),
-                child: Center(
-                  child: Icon(Icons.people, color: tema.primario, size: 22),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text('Todos',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: (widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null)
-                      ? FontWeight.w700 : FontWeight.w500,
-                  color: (widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null)
-                      ? tema.primario : tema.textoSecundario,
+        Builder(builder: (context) {
+          final sel = widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Material(
+              color: sel ? tema.primario.withValues(alpha: 0.14) : Colors.transparent,
+              shape: StadiumBorder(side: BorderSide(color: sel ? tema.primario : tema.divisor)),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () => widget.onProfSeleccionado('__todos__', -1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.groups_rounded, size: 17, color: tema.primario),
+                    const SizedBox(width: 6),
+                    Text('Todos', style: TextStyle(fontSize: 12.5,
+                        fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                        color: sel ? tema.primario : tema.textoPrimario)),
+                  ]),
                 ),
               ),
-            ]),
-          ),
-        ),
+            ),
+          );
+        }),
         // ── Lista de empleados ────────────────────────────────────
         ...profs.asMap().entries.map((e) {
           final idx = e.key;
@@ -2641,82 +2637,60 @@ class _AvatarProfesional extends StatelessWidget {
     // Color fijo por ID del profesional, no por posición en lista
     final color = profColorPorId(prof.id);
     final tema = _TpvTemaScope.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: esAdmin ? () => _menuProfesional(context) : null,
-      child: Container(
-        margin: const EdgeInsets.only(right: 10),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Stack(children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: seleccionado ? color : tema.divisor,
-                  width: seleccionado ? 3 : 1.5,
+    final fechaStr = this.fechaStr;
+    // Pastilla compacta: inicial + nombre; punto verde/rojo = libre/ocupado.
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Material(
+        color: seleccionado ? color.withValues(alpha: 0.14) : Colors.transparent,
+        shape: StadiumBorder(side: BorderSide(color: seleccionado ? color : tema.divisor)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          onLongPress: esAdmin ? () => _menuProfesional(context) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Stack(clipBehavior: Clip.none, children: [
+                CircleAvatar(
+                  radius: 13,
+                  backgroundColor: color.withValues(alpha: 0.18),
+                  child: Text(prof.initials,
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: color)),
                 ),
-                color: color.withValues(alpha: seleccionado ? 0.18 : 0.12),
-              ),
-              child: Center(
-                child: Text(
-                  prof.initials,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: color,
+                Positioned(
+                  right: -1, bottom: -1,
+                  child: StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('empresas')
+                        .doc(empresaId)
+                        .collection('reservas')
+                        .where('prof_id', isEqualTo: prof.id)
+                        .where('fecha', isEqualTo: fechaStr)
+                        .where('estado', isEqualTo: 'enCurso')
+                        .snapshots(),
+                    builder: (_, snap) {
+                      final ocupado = snap.hasData && snap.data!.docs.isNotEmpty;
+                      return Container(
+                        width: 9, height: 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: ocupado ? Colors.red : Colors.green,
+                          border: Border.all(color: tema.superficie, width: 1.5),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              bottom: 0,
-              right: 0,
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('empresas')
-                    .doc(empresaId)
-                    .collection('reservas')
-                    .where('prof_id', isEqualTo: prof.id)
-                    .where('fecha', isEqualTo: fechaStr)
-                    .where('estado', isEqualTo: 'enCurso')
-                    .snapshots(),
-                builder: (_, snap) {
-                  final ocupado =
-                      snap.hasData && snap.data!.docs.isNotEmpty;
-                  return Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: ocupado ? Colors.red : Colors.green,
-                      border:
-                      Border.all(color: Colors.white, width: 2),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ]),
-          const SizedBox(height: 4),
-          SizedBox(
-            width: 64,
-            child: Text(
-              prof.nombre.split(' ').first,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: seleccionado
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                color: seleccionado ? color : tema.textoSecundario,
-              ),
-            ),
+              ]),
+              const SizedBox(width: 6),
+              Text(prof.nombre.split(' ').first,
+                  style: TextStyle(fontSize: 12.5,
+                      fontWeight: seleccionado ? FontWeight.w700 : FontWeight.w500,
+                      color: seleccionado ? color : tema.textoPrimario)),
+            ]),
           ),
-        ]),
+        ),
       ),
     );
   }
@@ -3419,7 +3393,7 @@ class _TodosTimeline extends StatefulWidget {
 
   static const int inicioHora = 8;
   static const int finHora = 21;
-  static const double alturaHora = 100.0;
+  static const double alturaHora = 72.0;
 
   const _TodosTimeline({
     required this.empresaId,
@@ -4109,7 +4083,7 @@ class _AgendaTimeline extends StatefulWidget {
   static const int finHora = 21;
 
   /// Píxeles por hora — ajusta la densidad visual del calendario
-  static const double alturaHora = 100.0;
+  static const double alturaHora = 72.0;
 
   const _AgendaTimeline({
     required this.empresaId,
@@ -8335,16 +8309,13 @@ class _MiniDashboard extends StatelessWidget {
     final inicio = Timestamp.fromDate(DateTime(ahora.year, ahora.month, ahora.day));
     final fin = Timestamp.fromDate(DateTime(ahora.year, ahora.month, ahora.day + 1));
     final tema = _TpvTemaScope.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
-      color: tema.superficie,
-      child: Wrap(spacing: 6, runSpacing: 4, children: [
+    return Row(mainAxisSize: MainAxisSize.min, children: [
         _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.citasHoy),
+        const SizedBox(width: 6),
         _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.cobradoHoy),
+        const SizedBox(width: 6),
         _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.pendientes),
-      ]),
-    );
+    ]);
   }
 }
 
