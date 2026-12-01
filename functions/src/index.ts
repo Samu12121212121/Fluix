@@ -191,19 +191,6 @@ export const generarFacturasResumenTpv = onSchedule(
         const anioActual = hoy.getFullYear();
         let numeroFactura = "";
 
-        await db.runTransaction(async (tx) => {
-          const snap = await tx.get(contadorRef);
-          const data = snap.exists ? (snap.data() ?? {}) : {};
-          const anioGuardado = (data["anio_ultimo_tpv"] as number) ?? 0;
-          let contador = anioGuardado === anioActual
-            ? ((data["ultimo_numero_tpv"] as number) ?? 0) + 1
-            : 1;
-          tx.set(contadorRef, {
-            ultimo_numero_tpv: contador,
-            anio_ultimo_tpv: anioActual,
-          }, { merge: true });
-          numeroFactura = `TPV-${anioActual}-${String(contador).padStart(4,"0")}`;
-        });
 
         // Crear documento de factura
         const facturaRef = db.collection(`empresas/${empresaId}/facturas`).doc();
@@ -222,9 +209,10 @@ export const generarFacturasResumenTpv = onSchedule(
         const subtotal = lineas.reduce((s, l) => s + l.precio_unitario * l.cantidad, 0);
         const totalIva  = lineas.reduce((s, l) => s + (l.precio_unitario * l.cantidad * l.porcentaje_iva / 100), 0);
 
-        await facturaRef.set({
+        // T03: la factura se crea en la misma transacción que reserva el número
+        // (antes el contador avanzaba aunque la escritura fallase → huecos).
+        const facturaData = {
           empresa_id: empresaId,
-          numero_factura: numeroFactura,
           serie: "tpv",
           tipo: "venta_directa",
           estado: "pagada",
@@ -245,13 +233,29 @@ export const generarFacturasResumenTpv = onSchedule(
             usuario_nombre: "TPV Auto",
             accion: "creada",
             descripcion: "Factura resumen diario TPV generada automáticamente",
-            fecha: admin.firestore.FieldValue.serverTimestamp(),
+            // T03: serverTimestamp() no se admite dentro de arrays.
+            fecha: admin.firestore.Timestamp.now(),
           }],
           fecha_emision: admin.firestore.FieldValue.serverTimestamp(),
           fecha_vencimiento: admin.firestore.Timestamp.fromDate(
             new Date(hoy.getTime() + diasVencimiento * 86400000)
           ),
           pedidos_incluidos: pedidosSnap.docs.map(d => d.id),
+        };
+
+        await db.runTransaction(async (tx) => {
+          const snap = await tx.get(contadorRef);
+          const data = snap.exists ? (snap.data() ?? {}) : {};
+          const anioGuardado = (data["anio_ultimo_tpv"] as number) ?? 0;
+          const contador = anioGuardado === anioActual
+            ? ((data["ultimo_numero_tpv"] as number) ?? 0) + 1
+            : 1;
+          numeroFactura = `TPV-${anioActual}-${String(contador).padStart(4,"0")}`;
+          tx.set(contadorRef, {
+            ultimo_numero_tpv: contador,
+            anio_ultimo_tpv: anioActual,
+          }, { merge: true });
+          tx.set(facturaRef, { ...facturaData, numero_factura: numeroFactura });
         });
 
         // Marcar pedidos como facturados
@@ -1271,17 +1275,9 @@ export const onNuevoPedidoGenerarFactura = onDocumentCreated(
         .collection("configuracion")
         .doc("facturacion");
 
+      // Reintento del trigger o pedido ya facturado: no duplicar.
+      if (pedido.factura_id) return;
       let numeroFactura = "";
-      await db.runTransaction(async (tx) => {
-        const configSnap = await tx.get(configRef);
-        let contador = 1;
-        if (configSnap.exists) {
-          contador = ((configSnap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
-        }
-        tx.set(configRef, { ultimo_numero_factura: contador }, { merge: true });
-        const anio = new Date().getFullYear();
-        numeroFactura = `FAC-${anio}-${String(contador).padStart(4, "0")}`;
-      });
 
       const lineasPedido = (pedido.lineas as Array<Record<string, unknown>>) || [];
       const lineasFactura = lineasPedido.map((l) => ({
@@ -1322,7 +1318,6 @@ export const onNuevoPedidoGenerarFactura = onDocumentCreated(
 
       const facturaData = {
         empresa_id: empresaId,
-        numero_factura: numeroFactura,
         serie: "fac",
         tipo: "pedido",
         estado: estadoFactura,
@@ -1354,7 +1349,8 @@ export const onNuevoPedidoGenerarFactura = onDocumentCreated(
             usuario_nombre: "Sistema",
             accion: "creada",
             descripcion: `Factura generada automáticamente desde pedido ${pedidoId.substring(0, 8).toUpperCase()}`,
-            fecha: admin.firestore.FieldValue.serverTimestamp(),
+            // T03: serverTimestamp() no se admite dentro de arrays.
+            fecha: admin.firestore.Timestamp.now(),
           },
         ],
         fecha_emision: admin.firestore.FieldValue.serverTimestamp(),
@@ -1364,13 +1360,25 @@ export const onNuevoPedidoGenerarFactura = onDocumentCreated(
         fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
       };
 
-      const facturaRef = await db
-        .collection("empresas")
-        .doc(empresaId)
-        .collection("facturas")
-        .add(facturaData);
-
-      await snap.ref.update({ factura_id: facturaRef.id });
+      // T03 + T33: misma serie y contador que la app (F-<año>-NNNN, reinicio
+      // anual en ultimo_numero_fac / anio_ultimo_fac) y la factura se crea en la
+      // misma transacción que reserva el número, junto con el enlace al pedido.
+      const facturaRef = db.collection("empresas").doc(empresaId).collection("facturas").doc();
+      await db.runTransaction(async (tx) => {
+        const pedidoSnap = await tx.get(snap.ref);
+        if (pedidoSnap.data()?.factura_id) return;
+        const configSnap = await tx.get(configRef);
+        const cfg = configSnap.data() ?? {};
+        const anio = new Date().getFullYear();
+        const contador = (cfg.anio_ultimo_fac as number | undefined) === anio
+          ? ((cfg.ultimo_numero_fac as number | undefined) ?? 0) + 1
+          : 1;
+        numeroFactura = `F-${anio}-${String(contador).padStart(4, "0")}`;
+        tx.set(configRef, { ultimo_numero_fac: contador, anio_ultimo_fac: anio }, { merge: true });
+        tx.set(facturaRef, { ...facturaData, numero_factura: numeroFactura });
+        tx.update(snap.ref, { factura_id: facturaRef.id });
+      });
+      if (!numeroFactura) return;
 
       console.log(
         `✅ Factura ${numeroFactura} generada automáticamente para pedido ${pedidoId} (empresa ${empresaId})`
@@ -2436,9 +2444,12 @@ async function _procesarCheckoutCompletado(
       // NOTA: onNuevoPedidoGenerarFactura incrementará este contador más tarde.
       // Aquí solo leemos el valor ACTUAL + 1 para que el numero_factura_proveedor
       // coincida con la factura que se generará automáticamente.
-      const contador = ((snap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
+      // T33: misma serie que onNuevoPedidoGenerarFactura (F-<año>-NNNN).
+      // Sigue siendo una previsión: si se crean dos pedidos a la vez puede no coincidir.
       const anio = new Date().getFullYear();
-      numeroFactura = `FAC-${anio}-${String(contador).padStart(4, "0")}`;
+      const cfg = snap.data() ?? {};
+      const contador = (cfg.anio_ultimo_fac === anio ? ((cfg.ultimo_numero_fac as number) ?? 0) : 0) + 1;
+      numeroFactura = `F-${anio}-${String(contador).padStart(4, "0")}`;
     });
 
     const gastoData = {

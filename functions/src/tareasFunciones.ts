@@ -186,21 +186,24 @@ export const scheduledGenerarTareasRecurrentes = onSchedule(
                 usuario_id: "sistema",
                 accion: "creacion_recurrente",
                 descripcion: "Instancia generada automáticamente por el sistema",
-                fecha: db.FieldValue.serverTimestamp(),
+                // T03: serverTimestamp() no se admite dentro de arrays.
+                fecha: db.Timestamp.now(),
               },
             ],
           };
 
-          await nuevaRef.set(instancia);
-
-          // Actualizar plantilla: ultima_generacion y proxima_fecha_recurrencia
+          // Instancia y avance de la plantilla en un mismo batch: si una falla,
+          // no se crea la otra (evita duplicados al día siguiente).
           const siguienteFecha = calcularProximaFecha(config, proxima);
-          await doc.ref.update({
+          const batch = firestore.batch();
+          batch.set(nuevaRef, instancia);
+          batch.update(doc.ref, {
             "configuracion_recurrencia.ultima_generacion": db.FieldValue.serverTimestamp(),
             proxima_fecha_recurrencia: siguienteFecha
               ? db.Timestamp.fromDate(siguienteFecha)
               : null,
           });
+          await batch.commit();
 
           totalGeneradas++;
           console.log(`✅ Instancia generada: ${plantilla.titulo} (empresa: ${empresaId})`);
