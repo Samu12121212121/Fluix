@@ -213,6 +213,7 @@ class VacacionesService {
     await _solicitudes(empresaId).doc(solicitudId).update({
       'estado': EstadoSolicitud.rechazado.name,
       if (motivo != null) 'notas': motivo,
+      if (motivo != null) 'motivo_rechazo': motivo,
     });
   }
 
@@ -332,9 +333,12 @@ class VacacionesService {
     double disfrutados = 0;
     for (final doc in snap.docs) {
       final s = SolicitudVacaciones.fromMap({...doc.data(), 'id': doc.id});
-      // Solo contar los días que caen en el año solicitado
+      // Solo contar los días que caen en el año solicitado (T22: antes una
+      // solicitud del 28/12 al 3/1 sumaba todos sus días en los dos años).
       if (s.fechaInicio.year == anio || s.fechaFin.year == anio) {
-        disfrutados += s.diasNaturales;
+        final ini = s.fechaInicio.year < anio ? DateTime(anio, 1, 1) : s.fechaInicio;
+        final fin = s.fechaFin.year > anio ? DateTime(anio, 12, 31) : s.fechaFin;
+        disfrutados += calcularDiasNaturales(ini, fin);
       }
     }
 
@@ -389,8 +393,19 @@ class VacacionesService {
   }
 
   Future<void> _guardarSaldo(String empresaId, SaldoVacaciones saldo) async {
-    await _saldoDoc(empresaId, '${saldo.empleadoId}_${saldo.anio}')
-        .set(saldo.toMap(), SetOptions(merge: true));
+    // T22: no pisar el arrastre que calcula la Cloud Function de cierre anual.
+    final datos = saldo.toMap()
+      ..remove('dias_arrastre')
+      ..remove('dias_arrastre_consumidos')
+      ..remove('fecha_expiracion_arrastre');
+    try {
+      await _saldoDoc(empresaId, '${saldo.empleadoId}_${saldo.anio}')
+          .set(datos, SetOptions(merge: true));
+    } on FirebaseException catch (e) {
+      // El empleado no puede escribir saldos (solo admin): el cálculo sigue
+      // siendo válido para mostrarlo.
+      if (e.code != 'permission-denied') rethrow;
+    }
   }
 
   Future<void> _actualizarSaldoDisfrutado(

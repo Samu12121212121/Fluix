@@ -184,17 +184,15 @@ class _VacacionesScreenState extends State<VacacionesScreen>
             return const Center(child: CircularProgressIndicator());
           }
           final docs = snap.data?.docs ?? [];
-          docs.sort((a, b) {
-            final fa = (a.data() as Map)['fecha_inicio'] as String? ?? '';
-            final fb = (b.data() as Map)['fecha_inicio'] as String? ?? '';
-            return fb.compareTo(fa);
-          });
+          // T20: fecha_inicio es un Timestamp; ordenar sobre el modelo ya parseado
+          // (antes `as String?` lanzaba TypeError con 2+ solicitudes).
           final solicitudes = docs
               .map((d) => SolicitudVacaciones.fromMap({
                     ...d.data() as Map<String, dynamic>,
                     'id': d.id,
                   }))
-              .toList();
+              .toList()
+            ..sort((a, b) => b.fechaInicio.compareTo(a.fechaInicio));
 
           if (solicitudes.isEmpty) {
             return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [

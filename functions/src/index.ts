@@ -3362,7 +3362,8 @@ export const onVacacionEstadoCambiado = onDocumentUpdated(
     } else {
       titulo = "❌ Vacaciones rechazadas";
       cuerpo = `Tu solicitud de vacaciones del ${fechaInicio} al ${fechaFin} ha sido rechazada`;
-      const motivo = despues.motivo_rechazo as string | undefined;
+      // La app guarda el motivo en `notas` (versiones nuevas también en motivo_rechazo).
+      const motivo = (despues.motivo_rechazo ?? despues.notas) as string | undefined;
       if (motivo) {
         cuerpo += `\nMotivo: ${motivo}`;
       }
@@ -3436,6 +3437,19 @@ export const onVacacionEstadoCambiado = onDocumentUpdated(
 );
 
 /**
+ * T21: la app guarda la configuración de arrastre en
+ * configuracion/vacaciones_carryover (campos en la raíz). Versiones antiguas la
+ * guardaban como mapa `carryover` dentro de configuracion/vacaciones.
+ */
+async function leerConfigCarryover(empresaId: string): Promise<Record<string, any>> {
+  const cfgRef = db.collection("empresas").doc(empresaId).collection("configuracion");
+  const nuevo = await cfgRef.doc("vacaciones_carryover").get();
+  if (nuevo.exists) return nuevo.data() ?? {};
+  const antiguo = await cfgRef.doc("vacaciones").get();
+  return (antiguo.data()?.carryover as Record<string, any>) ?? {};
+}
+
+/**
  * Cierre anual de vacaciones: 31 de diciembre a las 23:59 UTC.
  * Calcula días sobrantes y crea arrastre para el año nuevo.
  */
@@ -3451,15 +3465,8 @@ export const scheduledCierreAnualVacaciones = onSchedule(
     for (const empresaDoc of empresasSnap.docs) {
       const empresaId = empresaDoc.id;
 
-      // Leer configuración de carryover
-      const configDoc = await db
-        .collection("empresas")
-        .doc(empresaId)
-        .collection("configuracion")
-        .doc("vacaciones")
-        .get();
-
-      const carryover = configDoc.data()?.carryover || {};
+      // Leer configuración de carryover (T21: la app la guarda en vacaciones_carryover)
+      const carryover = await leerConfigCarryover(empresaId);
       const diasMaximos = carryover.dias_maximos_traspasar ?? 5;
       const mesExp = carryover.mes_expiracion ?? 3;
       const diaExp = carryover.dia_expiracion ?? 31;
@@ -3534,15 +3541,8 @@ export const scheduledExpiracionCarryover = onSchedule(
       const empresaId = empresaDoc.id;
       const anio = hoy.getFullYear();
 
-      // Leer configuración
-      const configDoc = await db
-        .collection("empresas")
-        .doc(empresaId)
-        .collection("configuracion")
-        .doc("vacaciones")
-        .get();
-
-      const carryover = configDoc.data()?.carryover || {};
+      // Leer configuración (T21)
+      const carryover = await leerConfigCarryover(empresaId);
       const mesExp = carryover.mes_expiracion ?? 3;
       const diaExp = carryover.dia_expiracion ?? 31;
       const notificar7dias = carryover.notificar_antes_expirar !== false;

@@ -119,6 +119,15 @@ await t('T09 admin SÍ deja constancia en audit_log',
 await t('T09 staff NO escribe audit_log',
   assertFails(addDoc(collection(as('stfA'), 'empresas/A/fichajes/f1/audit_log'), { corregido_por_uid: 'stfA', timestamp: serverTimestamp() })));
 
+// ── T11 · solicitudes de vacaciones ─────────────────────────────────────────
+const sol = (estado) => ({ empleado_id: 'stfA', estado, tipo: 'vacaciones' });
+await t('T11 empleado SÍ crea solicitud pendiente',
+  assertSucceeds(setDoc(doc(as('stfA'), 'vacaciones/A/solicitudes/s1'), sol('solicitado'))));
+await t('T11 empleado NO crea solicitud ya aprobada',
+  assertFails(setDoc(doc(as('stfA'), 'vacaciones/A/solicitudes/s2'), sol('aprobado'))));
+await t('T11 empleado SÍ retira su solicitud pendiente',
+  assertSucceeds(deleteDoc(doc(as('stfA'), 'vacaciones/A/solicitudes/s1'))));
+
 console.log(`\n${ok} OK · ${bad} FAIL`);
 await env.cleanup();
 process.exit(bad ? 1 : 0);
