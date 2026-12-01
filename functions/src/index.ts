@@ -2804,6 +2804,7 @@ export {
   onAutoresCambio,
   onOrdenAutoresCambio,
   onBlogCambio,
+  onBlogCategoriasCambio,
   onEventosCambio,
   onSeleccionCambio,
   onPackSeleccionCambio,
