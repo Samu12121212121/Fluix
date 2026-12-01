@@ -30,7 +30,7 @@ jobs:
         run: flutter pub get
 
       - name: Build web
-        run: flutter build web --release --no-wasm-dry-run
+        run: flutter build web --release --no-wasm-dry-run --dart-define=FLUIX_BUILD=${GITHUB_SHA::7}
 
       - name: Deploy to preview channel
         env:

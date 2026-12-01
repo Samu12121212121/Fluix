@@ -296,7 +296,10 @@ class _FluixCrmAppState extends State<FluixCrmApp>
         },
         onPanDown: (_) => SesionService().registrarActividad(),
         child: MaterialApp(
-          title: 'Fluix CRM',
+          // En las vistas previas, la versión aparece en el título de la pestaña.
+          title: const String.fromEnvironment('FLUIX_BUILD').isEmpty
+              ? 'Fluix CRM'
+              : 'Fluix CRM · ${const String.fromEnvironment('FLUIX_BUILD')}',
           debugShowCheckedModeBanner: false,
           navigatorKey: AppNavigator.key,
           theme: config.temaClaro,
