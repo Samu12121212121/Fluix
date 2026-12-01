@@ -169,7 +169,7 @@
 - [~] **T43 · 303.** Criterio de caja sin ventana de 120 días; intracomunitarias en sus
   casillas; quitar `GB`; tipos 0 %/exentas/recargo; cuotas a compensar.
 - [ ] **T44 · 130.** Gastos deducibles completos (nóminas, SS, gastos sin IVA); casilla 05.
-- [ ] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
+- [x] **T45 · processInvoice.** Duplicados por NIF+número+fecha; cantidades decimales; estado
   válido; revisar auto-publicación (al menos solo admin).
 
 - [ ] **T06b · Datos sensibles visibles entre compañeros.** Tras T06, los miembros de una
@@ -261,3 +261,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T43 (parcial) · (este commit) · 303 con criterio de caja busca por fecha_pago; 'GB' fuera de la lista UE
   (303, facturación y 349). PENDIENTE: casillas de intracomunitarias, 0 %/exentas/recargo, cuotas a compensar,
   devengo forzoso del criterio de caja a 31/12 del año siguiente.
+- 2026-12-01 · T45 · (este commit) · processInvoice: posible duplicado o subida de no-admin → needs_review;
+  cantidades decimales; estado 'pendiente' (no 'emitida'); acepta empresa_ids y rechaza bajas.

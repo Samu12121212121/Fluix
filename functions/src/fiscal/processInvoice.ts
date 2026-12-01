@@ -351,7 +351,10 @@ export const processInvoice = onCall(
     // 2. VERIFICAR PERTENENCIA
     const userDoc = await admin.firestore().collection("usuarios").doc(uid).get();
 
-    if (!userDoc.exists || userDoc.data()?.empresa_id !== empresaId) {
+    const ud = userDoc.data() ?? {};
+    const accede = ud.empresa_id === empresaId ||
+      ((ud.empresa_ids as string[] | undefined) ?? []).includes(empresaId);
+    if (!userDoc.exists || !accede || ud.activo === false) {
       throw new HttpsError("permission-denied", "No pertenece a esta empresa");
     }
 
@@ -499,6 +502,7 @@ export const processInvoice = onCall(
     }
 
     // 10b. Duplicado lógico por NIF proveedor + número de factura
+    let posibleDuplicado = false;
     if (invoiceData.supplier_tax_id && invoiceData.invoice_number) {
       const dupQuery = await admin
         .firestore()
@@ -512,6 +516,7 @@ export const processInvoice = onCall(
         .get();
 
       if (!dupQuery.empty) {
+        posibleDuplicado = true;
         validation.warnings.push(
           `Posible duplicado — ya existe una factura de ${invoiceData.supplier_tax_id} con nº ${invoiceData.invoice_number}`
         );
@@ -520,7 +525,13 @@ export const processInvoice = onCall(
 
     // 11. DECIDIR ESTADO (auto-publicación ≥ 92% confianza)
     const confidence = calculateConfidence(invoiceData, validation, docaiEntities);
-    const status = decideStatus(invoiceData, validation, docaiEntities);
+    // T45: un posible duplicado o una subida de quien no es admin nunca se
+    // contabiliza sola (antes el personal podía generar gastos deducibles
+    // automáticos y la misma factura en foto y PDF se deducía dos veces).
+    const rolSubida = String(userDoc.data()?.rol ?? "");
+    const puedeAutoPublicar = !posibleDuplicado && (rolSubida === "admin" || rolSubida === "propietario");
+    const statusIA = decideStatus(invoiceData, validation, docaiEntities);
+    const status = statusIA === "posted" && !puedeAutoPublicar ? "needs_review" : statusIA;
     const autoPublished = status === "posted";
 
     console.log(`Confianza: ${(confidence * 100).toFixed(1)}%, estado: ${status}, auto_published: ${autoPublished}`);
@@ -675,7 +686,8 @@ export const processInvoice = onCall(
         // Campos de schema requeridos por Factura.fromFirestore
         serie: "fac",
         tipo: "venta_directa",
-        estado: status === "posted" ? "emitida" : "pendiente",
+        // T45: "emitida" no existe en EstadoFactura de la app.
+        estado: "pendiente",
         cliente_nombre: invoiceData.customer_name || invoiceData.supplier_name || "",
         cliente_telefono: null,
         cliente_correo: null,
@@ -688,7 +700,8 @@ export const processInvoice = onCall(
         lineas: (invoiceData.lines || []).map((l: any) => ({
           descripcion: l.description || "",
           precio_unitario: parseFloat(l.unit_price || "0"),
-          cantidad: parseInt(l.quantity || "1"),
+          // T45: cantidades decimales (2,5 kg); antes parseInt las truncaba.
+          cantidad: parseFloat(String(l.quantity ?? "1").replace(",", ".")) || 1,
           porcentaje_iva: parseFloat(l.vat_rate || invoiceData.vat_rate || "21"),
           descuento: 0,
           recargo_equivalencia: 0,
