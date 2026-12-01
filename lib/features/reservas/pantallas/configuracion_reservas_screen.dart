@@ -158,7 +158,10 @@ class ConfigReservas {
 
 class ConfiguracionReservasScreen extends StatefulWidget {
   final String empresaId;
-  const ConfiguracionReservasScreen({super.key, required this.empresaId});
+  /// Si se indica, la pantalla va dentro del panel del dashboard (sin barra
+  /// propia ni ocupar toda la pantalla) y esto vuelve a la lista de reservas.
+  final VoidCallback? onCerrar;
+  const ConfiguracionReservasScreen({super.key, required this.empresaId, this.onCerrar});
 
   @override
   State<ConfiguracionReservasScreen> createState() =>
@@ -599,9 +602,41 @@ class _ConfiguracionReservasScreenState
     if (_cargando) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    final embebida = widget.onCerrar != null;
+    final guardar = _guardando
+        ? const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          )
+        : FilledButton.icon(
+            onPressed: _guardar,
+            icon: const Icon(Icons.save_outlined, size: 18),
+            label: const Text('Guardar', style: TextStyle(fontWeight: FontWeight.w600)),
+          );
     return Scaffold(
       backgroundColor: const Color(0xFFF5F7FA),
-      appBar: FluixAppBar(
+      appBar: embebida ? PreferredSize(
+        preferredSize: const Size.fromHeight(56),
+        child: Material(
+          color: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+            child: Row(children: [
+              TextButton.icon(
+                onPressed: widget.onCerrar,
+                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                label: const Text('Reservas'),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Configuración de reservas',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+              ),
+              guardar,
+            ]),
+          ),
+        ),
+      ) : FluixAppBar(
         titulo: 'Configuración de Reservas',
         showLeading: true,
         extraActions: [

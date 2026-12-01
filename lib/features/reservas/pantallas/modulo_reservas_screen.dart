@@ -47,6 +47,8 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
   );
   late FiltroReservas _filtro = FiltroReservas(canal: widget.canalInicial);
   bool _accionesEnCabecera = false;
+  /// Configuración abierta dentro del panel (dashboard), sin tapar el menú.
+  bool _configAbierta = false;
   /// Reserva abierta en el panel derecho (solo ordenador).
   String? _seleccionada;
 
@@ -126,12 +128,26 @@ class _ModuloReservasScreenState extends State<ModuloReservasScreen> with Single
     }
   }
 
-  void _configurar() => Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
-      ));
+  void _configurar() {
+    // Dentro del dashboard se abre en la zona de contenido (el menú lateral
+    // sigue visible); como pantalla propia (móvil) se apila como antes.
+    if (_embebido) {
+      setState(() => _configAbierta = true);
+      return;
+    }
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => ConfiguracionReservasScreen(empresaId: widget.empresaId),
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_configAbierta) {
+      return ConfiguracionReservasScreen(
+        empresaId: widget.empresaId,
+        onCerrar: () => setState(() => _configAbierta = false),
+      );
+    }
     return ValueListenableBuilder<bool>(
       valueListenable: AppSettings.darkMode,
       builder: (context, oscuro, _) => LayoutBuilder(builder: (context, c) {
