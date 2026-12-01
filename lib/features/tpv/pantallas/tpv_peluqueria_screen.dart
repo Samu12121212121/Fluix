@@ -918,7 +918,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
         Expanded(
           child: Row(children: [
             Expanded(
-              flex: 42,
+              flex: 65,
               child: ColoredBox(
                 color: _colorFondo,
                 child: _profIdSeleccionado == null ||
@@ -943,7 +943,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
             ),
             VerticalDivider(width: 1, color: tema.divisor),
             Expanded(
-              flex: 58,
+              flex: 35,
               child: ColoredBox(
                 color: _colorSuperficie,
                 child: _ColTicket(
