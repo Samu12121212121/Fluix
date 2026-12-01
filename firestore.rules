@@ -34,6 +34,11 @@ service cloud.firestore {
           || data.get('empresa_ids', []).hasAny([empresaId]));
   }
 
+  // Documentos de empresas/{id}/configuracion con secretos (T05).
+  function configuracionSensible() {
+    return ['certificado_verifactu', 'whatsapp_bot', 'gmb_config', 'verifactu'];
+  }
+
   // Campos de usuarios/{uid} que el propio usuario no puede modificar (T04).
   function camposProtegidosUsuario() {
     return ['empresa_ids', 'nivel_jerarquico', 'departamento_id', 'rol_empresa_id',
@@ -1293,7 +1298,11 @@ service cloud.firestore {
       allow read: if docId == 'vacaciones';          // Config de vacaciones/festivos
       allow read: if docId == 'pack_seleccion';     // Pack La Selección Nazarí — lectura pública para la web
       allow read: if docId == 'web_version';        // Timestamps de versión — lectura pública para invalidar caché web
-      allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
+      // Documentos con secretos (certificado .p12 + contraseña, tokens): solo
+      // admin/propietario (T05). El resto, cualquier miembro.
+      allow read: if (perteneceAEmpresa(empresaId) && !(docId in configuracionSensible()))
+        || esAdminOPropietario(empresaId)
+        || esPlataformaAdmin();
       allow create, update, delete: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
     }
 
