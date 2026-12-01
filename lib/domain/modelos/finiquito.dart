@@ -86,8 +86,14 @@ extension CausaBajaExt on CausaBaja {
   /// ¿La indemnización está exenta de IRPF? (art. 7.e LIRPF)
   bool get indemnizacionExentaIrpf {
     switch (this) {
-      case CausaBaja.despidoImprocedente: return true;
-      default:                            return false;
+      // T26: indemnizaciones obligatorias por el Estatuto de los Trabajadores.
+      case CausaBaja.despidoImprocedente:
+      case CausaBaja.despidoProcedente:
+      case CausaBaja.ere:
+      case CausaBaja.finContrato:
+        return true;
+      default:
+        return false;
     }
   }
 }

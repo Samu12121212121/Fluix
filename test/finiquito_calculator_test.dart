@@ -210,10 +210,10 @@ void main() {
       expect(f.indemnizacion, closeTo(esperado, 2));
     });
 
-    test('Indemnización temporal tributa íntegramente', () {
-      // Fin de contrato: NO exenta
-      expect(f.indemnizacionExenta, 0);
-      expect(f.indemnizacionSujeta, closeTo(f.indemnizacion, 0.01));
+    test('Indemnización por fin de contrato exenta (art. 7.e LIRPF, obligatoria por ET)', () {
+      // T26: la indemnización del art. 49.1.c ET es obligatoria → exenta.
+      expect(f.indemnizacionExenta, closeTo(f.indemnizacion, 0.01));
+      expect(f.indemnizacionSujeta, 0);
     });
 
     test('31 días vacaciones convenio cárnicas', () {
@@ -221,9 +221,9 @@ void main() {
     });
 
     test('Vacaciones pendientes con 5 disfrutadas', () {
-      // 365 días trabajados, 31 días convenio → devengadas = 31
-      // pendientes = 31 - 5 = 26
-      expect(f.diasVacacionesPendientes, greaterThan(20));
+      // T26: se devengan desde el 1/1/2026 hasta el 1/4/2026 (91 días):
+      // 31 × 91 / 365 = 7,7 → 7 devengadas; pendientes = 7 − 5 = 2.
+      expect(f.diasVacacionesPendientes, 2);
       expect(f.diasVacacionesDisfrutadas, 5);
     });
 
@@ -371,8 +371,9 @@ void main() {
       expect(f.indemnizacion, greaterThan(20 * 6 * salarioDiario * 0.9));
 
       // ERE: tributa íntegramente
-      expect(f.indemnizacionExenta, 0);
-      expect(f.indemnizacionSujeta, closeTo(f.indemnizacion, 0.01));
+      // T26: indemnización obligatoria por el ET → exenta (art. 7.e LIRPF).
+      expect(f.indemnizacionExenta, closeTo(f.indemnizacion, 0.01));
+      expect(f.indemnizacionSujeta, 0);
     });
 
     test('Máximo 12 mensualidades', () {
@@ -492,8 +493,9 @@ void main() {
         diasVacacionesDisfrutadas: 0,
       );
       expect(f.indemnizacion, greaterThan(0));
-      expect(f.indemnizacionExenta, 0);
-      expect(f.indemnizacionSujeta, closeTo(f.indemnizacion, 0.01));
+      // T26: indemnización obligatoria por el ET → exenta (art. 7.e LIRPF).
+      expect(f.indemnizacionExenta, closeTo(f.indemnizacion, 0.01));
+      expect(f.indemnizacionSujeta, 0);
     });
 
     test('Contrato empezado este año: vacaciones proporcionales', () {

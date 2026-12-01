@@ -132,7 +132,7 @@
 - [ ] **T25 · Nómina: base de cotización e IRPF.** Base = salario mensual + prorrata de extras
   (sin la paga del mes ni horas extra para CC); proyección anual de IRPF sin multiplicar la
   paga extra. Revisar tipos de cuota de solidaridad 2026 con fuente oficial.
-- [ ] **T26 · Finiquito.** Vacaciones devengadas desde el 1 de enero (o inicio si es posterior);
+- [x] **T26 · Finiquito.** Vacaciones devengadas desde el 1 de enero (o inicio si es posterior);
   exención IRPF también para objetivo/ERE/fin de contrato hasta el mínimo legal; límite exento
   con tramo pre-2012 a 45 días.
 - [ ] **T27 · Descuentos por ausencias.** Una sola fórmula (salario/30 × días naturales o
@@ -231,3 +231,6 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
 - 2026-12-01 · T32 · (este commit) · CORRECCIÓN DEL ANÁLISIS: los TPV guardan precio_unitario como BASE (sin IVA) e
   iva_porcentaje; cerrarCaja estaba bien. Arreglado: resumen diario usaba IVA 10 % fijo y sin descuentos;
   onNuevoPedidoGenerarFactura no leía iva_porcentaje y convertía 0 % en 21 % (`||`).
+- 2026-12-01 · T26 · (este commit) · vacaciones del finiquito desde el 1/1 del año de baja; indemnización
+  obligatoria (improcedente, objetivo, ERE, fin de contrato) exenta hasta 180.000 €. Tests de finiquito
+  actualizados (antes fijaban el comportamiento erróneo). Sin ejecutar (no hay Flutter).

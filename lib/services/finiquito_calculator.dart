@@ -143,7 +143,14 @@ class FiniquitoCalculator {
     // Se calculan proporcionalmente a los días trabajados del contrato.
     // Para contratos ≥ 1 año se generan los días completos del convenio;
     // para contratos < 1 año se prorratea (art. 38 ET).
-    final diasTrabajados = fechaBaja.difference(fechaInicio).inDays + 1;
+    // T26: las vacaciones se devengan por año natural: desde el 1 de enero del
+    // año de la baja (o desde el inicio del contrato si es posterior). Antes se
+    // contaba desde el inicio del contrato y un empleado con años de antigüedad
+    // cobraba siempre el año completo.
+    final inicioAnioBaja = DateTime(fechaBaja.year, 1, 1);
+    final inicioDevengo =
+        fechaInicio.isAfter(inicioAnioBaja) ? fechaInicio : inicioAnioBaja;
+    final diasTrabajados = fechaBaja.difference(inicioDevengo).inDays + 1;
     final diasVacGeneradosRaw = (diasVacConvenio * diasTrabajados / 365.0).floor();
     final diasVacGenerados = diasVacGeneradosRaw.clamp(0, diasVacConvenio);
     final diasVacPendientes = (diasVacGenerados - diasVacacionesDisfrutadas).clamp(0, diasVacConvenio);
@@ -185,15 +192,16 @@ class FiniquitoCalculator {
       indemnTramoAnterior = resultado.tramoAnterior;
       indemnTramoPosterior = resultado.tramoPosterior;
 
-      // Exención IRPF: art. 7.e LIRPF — solo despido improcedente
+      // T26 · Exención IRPF (art. 7.e LIRPF): está exenta la indemnización en la
+      // cuantía obligatoria del Estatuto (improcedente con su tramo pre-2012,
+      // objetivo, ERE y fin de contrato temporal), con un máximo de 180.000 €.
+      // Lo calculado aquí es precisamente esa cuantía legal. Antes solo eximía el
+      // improcedente y con un límite de 33 días/año también para el tramo de 45.
+      const limiteExentoAbsoluto = 180000.0;
       if (causaBaja.indemnizacionExentaIrpf) {
-        // Límite exento = 33 días × años × salarioDiario (módulo legal)
-        final anios = fechaBaja.difference(fechaInicio).inDays / 365.25;
-        final limiteExento = 33 * anios * salarioDiario;
-        indemnizacionExenta = indemnizacion.clamp(0, limiteExento);
-        indemnizacionSujeta = (indemnizacion - indemnizacionExenta).clamp(0, double.infinity);
+        indemnizacionExenta = indemnizacion.clamp(0, limiteExentoAbsoluto).toDouble();
+        indemnizacionSujeta = (indemnizacion - indemnizacionExenta).clamp(0, double.infinity).toDouble();
       } else {
-        // Despido procedente/objetivo, fin temporal, ERE: tributa todo
         indemnizacionSujeta = indemnizacion;
         indemnizacionExenta = 0;
       }
