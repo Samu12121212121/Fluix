@@ -872,6 +872,23 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
       texto:      _colorTexto,
     );
 
+    // Pastillas de profesionales: van en la fila «N citas hoy» de la agenda.
+    final selectorProfs = _FilaProfesionales(
+      soloSelector: true,
+      empresaId: widget.empresaId,
+      esAdmin: widget.esAdmin || widget.esPropietario,
+      fecha: _fecha,
+      fechaStr: _fechaStr,
+      profIdSeleccionado: _profIdSeleccionado,
+      currentUserUid: _uid,
+      onFechaChanged: (d) => setState(() => _fecha = d),
+      onProfSeleccionado: (id, idx) => setState(() {
+        _profIdSeleccionado = id;
+        _profColorIdx = idx;
+      }),
+      onNuevaCita: _mostrarDialogoNuevaCita,
+    );
+
     return _TpvTemaScope(
       tema: tema,
       child: Scaffold(
@@ -904,6 +921,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
                 // Barra única: fecha · profesionales · cifras del día · nueva cita.
                 // Las estadísticas del turno están en el menú «…».
                 _FilaProfesionales(
+                  conSelector: false,
                   resumen: _MiniDashboard(empresaId: widget.empresaId),
                   empresaId: widget.empresaId,
                   esAdmin: widget.esAdmin || widget.esPropietario,
@@ -925,12 +943,14 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
                 child: _profIdSeleccionado == null ||
                     _profIdSeleccionado == '__todos__'
                     ? _TodosTab(
+                  selector: selectorProfs,
                   empresaId: widget.empresaId,
                   fechaStr: _fechaStr,
                   onCitaCompletada: _cargarCitaEnTicket,
                   onNuevaCita: _mostrarDialogoNuevaCita,
                 )
                     : _AgendaTab(
+                  selector: selectorProfs,
                   empresaId: widget.empresaId,
                   profId: _profIdSeleccionado,
                   fechaStr: _fechaStr,
@@ -2354,9 +2374,15 @@ class _FilaProfesionales extends StatefulWidget {
   final VoidCallback onNuevaCita;
   /// Cifras del día, a la derecha de la barra.
   final Widget? resumen;
+  /// true: solo las pastillas de profesionales (van en la fila de la agenda).
+  final bool soloSelector;
+  /// false: la barra no incluye las pastillas (están en la fila de la agenda).
+  final bool conSelector;
 
   const _FilaProfesionales({
     this.resumen,
+    this.soloSelector = false,
+    this.conSelector = true,
     required this.empresaId,
     required this.esAdmin,
     required this.fecha,
@@ -2492,6 +2518,12 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
   @override
   Widget build(BuildContext context) {
     final tema = _TpvTemaScope.of(context);
+    if (widget.soloSelector) {
+      return _cargando
+          ? const Align(alignment: Alignment.centerLeft,
+              child: SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2)))
+          : _buildListaProfesionales(_profesionales);
+    }
     return Container(
       height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -2531,7 +2563,7 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
         ),
         const SizedBox(width: 12),
         // Lista de profesionales
-        Expanded(
+        if (!widget.conSelector) const Spacer() else Expanded(
           child: _cargando
               ? const SizedBox(
                   height: 24,
@@ -3134,7 +3166,9 @@ class _AgendaTab extends StatefulWidget {
     required this.profColor,
     required this.onNuevaCita,
     required this.onCitaCompletada,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_AgendaTab> createState() => _AgendaTabState();
@@ -3217,6 +3251,7 @@ class _AgendaTabState extends State<_AgendaTab> {
     }
 
     return _AgendaTimeline(
+      selector: widget.selector,
       empresaId: widget.empresaId,
       citas: _citas,
       profColor: widget.profColor,
@@ -3248,7 +3283,9 @@ class _TodosTab extends StatefulWidget {
     required this.fechaStr,
     required this.onCitaCompletada,
     this.onNuevaCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_TodosTab> createState() => _TodosTabState();
@@ -3364,6 +3401,7 @@ class _TodosTabState extends State<_TodosTab> {
   @override
   Widget build(BuildContext context) {
     return _TodosTimeline(
+      selector: widget.selector,
       empresaId: widget.empresaId,
       citas: _citas,
       profesionales: _profesionales,
@@ -3402,7 +3440,9 @@ class _TodosTimeline extends StatefulWidget {
     required this.reglasColor,
     required this.onTapCita,
     this.onNuevaCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_TodosTimeline> createState() => _TodosTimelineState();
@@ -3670,7 +3710,8 @@ class _TodosTimelineState extends State<_TodosTimeline> {
                 : '${widget.citas.length} cita${widget.citas.length == 1 ? '' : 's'}',
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textoPrimario),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
+          Expanded(child: widget.selector ?? const SizedBox()),
           TextButton.icon(
             onPressed: _irAHoraActual,
             icon: Icon(Icons.access_time, size: 13, color: tema.textoSecundario),
@@ -4091,7 +4132,9 @@ class _AgendaTimeline extends StatefulWidget {
     required this.profColor,
     required this.onNuevaCita,
     required this.onTapCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_AgendaTimeline> createState() => _AgendaTimelineState();
@@ -4168,7 +4211,8 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
+          Expanded(child: widget.selector ?? const SizedBox()),
           TextButton.icon(
             onPressed: _irAHoraActual,
             icon: Icon(Icons.access_time, size: 13, color: tema.textoSecundario),
@@ -4178,13 +4222,6 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-          ),
-          const SizedBox(width: 4),
-          TextButton.icon(
-            onPressed: widget.onNuevaCita,
-            icon: const Icon(Icons.add, size: 14),
-            label: const Text('Nueva cita', style: TextStyle(fontSize: 12)),
-            style: TextButton.styleFrom(foregroundColor: _TpvTemaScope.primarioOf(context)),
           ),
         ]),
       ),
