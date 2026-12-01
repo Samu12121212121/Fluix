@@ -2,6 +2,7 @@ import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Anthropic from "@anthropic-ai/sdk";
 import fetch from "node-fetch";
+import { createHmac, timingSafeEqual } from "crypto";
 
 const REGION = "europe-west1";
 const db = admin.firestore();
@@ -89,6 +90,25 @@ export const whatsappWebhook = onRequest(
 
     // ── POST: Mensaje entrante ─────────────────────────────────────────────
     if (req.method === "POST") {
+      // T17: verificar la firma de Meta (X-Hub-Signature-256) para que nadie
+      // pueda inyectar mensajes falsos (que gastan llamadas a Claude y crean
+      // pedidos). Se activa al definir WHATSAPP_APP_SECRET (App Secret de Meta)
+      // en functions/.env o como secreto.
+      const appSecret = process.env.WHATSAPP_APP_SECRET || "";
+      if (appSecret) {
+        const firma = String(req.headers["x-hub-signature-256"] ?? "");
+        const raw = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.from("");
+        const esperada = "sha256=" + createHmac("sha256", appSecret).update(raw).digest("hex");
+        const valida = firma.length === esperada.length &&
+          timingSafeEqual(Buffer.from(firma), Buffer.from(esperada));
+        if (!valida) {
+          console.warn("⛔ WhatsApp webhook: firma no válida");
+          res.status(401).send("Firma no válida");
+          return;
+        }
+      } else {
+        console.warn("⚠️ WHATSAPP_APP_SECRET no definido: webhook sin verificar firma");
+      }
       try {
         const body    = req.body;
         const value   = body?.entry?.[0]?.changes?.[0]?.value;

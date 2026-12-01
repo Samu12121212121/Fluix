@@ -111,7 +111,7 @@
   estado/cobro (`estado`, `fecha_pago`, `metodo_pago`, `verifactu.*`, `pdf_url`…).
   `cierres_caja`: create solo por CF `cerrarCaja`. Pedidos pagados: staff no puede cambiar
   `total`, `lineas`, `estado_pago`.
-- [ ] **T17 · WhatsApp webhook.** Verificar `X-Hub-Signature-256` con el app secret de Meta.
+- [x] **T17 · WhatsApp webhook.** Verificar `X-Hub-Signature-256` con el app secret de Meta.
 
 ## FASE 2 — Errores funcionales (la app hace algo mal)
 
@@ -224,3 +224,5 @@ CI/CD. Verificaciones con emulador (listado anónimo de `usuarios`).
   · `cierres_caja`: la CF `cerrarCaja` (Z correlativo) NO la llama nadie; los TPV escriben el cierre desde la app
     (cierre_caja_service, tpv_peluqueria_screen, tpv_tienda_screen). Pasar los TPV a la CF antes de cerrar la regla.
   · Pedidos pagados editables por staff; «deshacer factura» en tab_pedidos_web_nazari borra facturas sin registro.
+- 2026-12-01 · T17 · (este commit) · firma X-Hub-Signature-256 verificada si existe WHATSAPP_APP_SECRET.
+  ⚠️ El usuario debe añadir el App Secret de Meta (functions/.env o secreto) para activarla.
