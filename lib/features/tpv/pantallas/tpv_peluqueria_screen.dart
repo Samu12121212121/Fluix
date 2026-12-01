@@ -918,7 +918,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
         Expanded(
           child: Row(children: [
             Expanded(
-              flex: 60,
+              flex: 42,
               child: ColoredBox(
                 color: _colorFondo,
                 child: _profIdSeleccionado == null ||
@@ -943,7 +943,7 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
             ),
             VerticalDivider(width: 1, color: tema.divisor),
             Expanded(
-              flex: 40,
+              flex: 58,
               child: ColoredBox(
                 color: _colorSuperficie,
                 child: _ColTicket(
@@ -6178,7 +6178,8 @@ class _ColTicketState extends State<_ColTicket> {
     final fmt = NumberFormat.currency(symbol: '€', decimalDigits: 2);
     final tema = _TpvTemaScope.of(context);
 
-    return Column(children: [
+    // ── Pieza 1: cliente + sugerencias + catálogo ──────────────────────
+    final catalogo = <Widget>[
       // ── Cliente ──────────────────────────────────────────────────────
       Container(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
@@ -6431,6 +6432,10 @@ class _ColTicketState extends State<_ColTicket> {
         ),
       ),
 
+    ];
+
+    // ── Pieza 2: ticket ──────────────────────────────────────────────
+    final ticket = <Widget>[
       // ── Ticket activo ─────────────────────────────────────────────
       if (widget.lineas.isNotEmpty)
         Container(
@@ -6568,6 +6573,10 @@ class _ColTicketState extends State<_ColTicket> {
           ]),
         ),
 
+    ];
+
+    // ── Pieza 3: cobro ───────────────────────────────────────────────
+    final cobro = <Widget>[
       // ── Footer cobro ──────────────────────────────────────────────
       Container(
         padding: const EdgeInsets.all(12),
@@ -6734,7 +6743,45 @@ class _ColTicketState extends State<_ColTicket> {
           ),
         ]),
       ),
-    ]);
+    ];
+
+    // Ancho suficiente: catálogo y ticket en dos columnas. Si no, una sola
+    // columna como antes (catálogo arriba, ticket y cobro abajo).
+    return LayoutBuilder(builder: (context, c) {
+      if (c.maxWidth < 560) {
+        return Column(children: [...catalogo, ...ticket, ...cobro]);
+      }
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(flex: 11, child: Column(children: catalogo)),
+        VerticalDivider(width: 1, color: tema.divisor),
+        Expanded(
+          flex: 9,
+          child: Column(children: [
+            Expanded(
+              child: widget.lineas.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.receipt_long_outlined, size: 40, color: tema.divisor),
+                          const SizedBox(height: 10),
+                          Text('Ticket vacío',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
+                                  color: tema.textoSecundario)),
+                          const SizedBox(height: 4),
+                          Text('Toca un servicio o una cita para añadirla',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 11, color: tema.textoSecundario)),
+                        ]),
+                      ),
+                    )
+                  : SingleChildScrollView(child: Column(children: ticket)),
+            ),
+            ...cobro,
+          ]),
+        ),
+      ]);
+    });
   }
 
   /// Abre un bottom sheet con el historial de actividad del cliente.
