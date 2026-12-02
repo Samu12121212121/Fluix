@@ -7,7 +7,8 @@ import {
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Stripe from "stripe";
-import { enviarPdfGenerico, enviarConfirmacionReserva, enviarCancelacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
+import { enviarPdfGenerico, enviarEmail, enviarConfirmacionReserva, enviarCancelacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
+import { registrarEnvioEmail, registrarIncidencia, resultadoDeError } from "./utils/saludEnvios";
 import { enviarRecordatoriosCitas } from "./recordatoriosCitas";
 import { onTareaAsignada } from "./notificacionesTareas";
 import {
@@ -645,19 +646,20 @@ export const onNuevoMensajeContacto = onDocumentCreated(
 
     // ── 3. Email al empresario ────────────────────────────────────────────────
     if (empresa.email) {
-      try {
-        await enviarNotificacionContactoWeb({
-          emailEmpresario: empresa.email,
-          empresaNombre: empresa.nombre,
-          nombreRemitente: nombre,
-          emailRemitente: msg.email || "",
-          telefonoRemitente: msg.telefono || "",
-          asunto,
-          mensajeTexto: msg.mensaje || "",
-        });
-      } catch (e) {
-        console.error("onNuevoMensajeContacto email error:", e);
-      }
+      const r = await enviarNotificacionContactoWeb({
+        emailEmpresario: empresa.email,
+        empresaNombre: empresa.nombre,
+        nombreRemitente: nombre,
+        emailRemitente: msg.email || "",
+        telefonoRemitente: msg.telefono || "",
+        asunto,
+        mensajeTexto: msg.mensaje || "",
+      }).catch(resultadoDeError);
+      await registrarEnvioEmail({
+        funcion: "onNuevoMensajeContacto", tipo: "aviso_contacto_web",
+        destinatario: empresa.email, resultado: r, empresaId,
+        ref: event.data?.ref, campo: "emailAvisoEmpresa",
+      });
     }
   }
 );
@@ -692,7 +694,7 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
 
     try {
       const esNazari = empresaId === "0PoomHYDUJf5w8tDFRLhFi9iURF3";
-      await enviarRespuestaContactoWeb({
+      const r = await enviarRespuestaContactoWeb({
         emailRemitente,
         nombreRemitente: despues.nombre || "Visitante",
         empresaNombre: empresa.nombre,
@@ -702,7 +704,11 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
         firmaNombre: esNazari ? "Alejandro Santiago" : undefined,
         firmaCargo: esNazari ? "Director de Editorial Nazarí" : undefined,
       });
-      console.log(`✅ Respuesta enviada a ${emailRemitente}`);
+      await registrarEnvioEmail({
+        funcion: "onMensajeContactoRespondido", tipo: "respuesta_contacto_web",
+        destinatario: emailRemitente, resultado: r, empresaId,
+        ref: event.data!.after.ref, campo: "emailRespuesta",
+      });
     } catch (e) {
       console.error("onMensajeContactoRespondido email error:", e);
     }
@@ -739,7 +745,8 @@ export const testEmail = onRequest(
 // 3. Actualiza estado → 'enviada' | 'fallida' + total_enviados
 
 export const enviarCampanaEmail = onDocumentUpdated(
-  { document: "empresas/{empresaId}/campanas_email/{campanaId}", region: REGION },
+  // RESEND_API_KEY: sin ella ninguna campaña llegaba a enviarse.
+  { document: "empresas/{empresaId}/campanas_email/{campanaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes   = event.data?.before.data();
     const despues = event.data?.after.data();
@@ -857,21 +864,29 @@ export const enviarCampanaEmail = onDocumentUpdated(
 
     // Envío en lotes de 10
     let enviados = 0;
+    const errores: string[] = [];
     const LOTE = 10;
     for (let i = 0; i < emails.length; i += LOTE) {
       const lote = emails.slice(i, i + LOTE);
-      await Promise.allSettled(lote.map(to =>
-        enviarPdfGenerico({ from: fromEmail, to, subject: asunto, html: contenidoHtml })
-          .then(r => { if (r.exito) enviados++; })
-          .catch(() => {})
-      ));
+      await Promise.allSettled(lote.map(async (to) => {
+        const r = await enviarPdfGenerico({ from: fromEmail, to, subject: asunto, html: contenidoHtml })
+          .catch(resultadoDeError);
+        await registrarEnvioEmail({
+          funcion: "enviarCampanaEmail", tipo: "campana", destinatario: to, resultado: r, empresaId,
+        });
+        if (r.exito) enviados++;
+        else errores.push(`${to}: ${r.error || "error"}`);
+      }));
       // Pausa breve entre lotes para no saturar Resend
       if (i + LOTE < emails.length) await new Promise(r => setTimeout(r, 500));
     }
 
     await campanaRef.update({
-      estado:          "enviada",
+      // Antes quedaba "enviada" aunque no saliera ningún email.
+      estado:          enviados === 0 ? "fallida" : "enviada",
       total_enviados:  enviados,
+      total_fallidos:  errores.length,
+      ...(errores.length ? { error_mensaje: errores.slice(0, 5).join(" | ") } : {}),
       fecha_envio:     admin.firestore.FieldValue.serverTimestamp(),
       fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -969,7 +984,7 @@ export const onReservaConfirmada = onDocumentUpdated(
         const personas = despues.numero_personas || despues.personas;
         const zona = despues.zona || "";
 
-        await enviarConfirmacionReserva({
+        const r = await enviarConfirmacionReserva({
           to: emailCliente,
           clienteNombre: cliente,
           empresaNombre: empresa.nombre,
@@ -980,9 +995,18 @@ export const onReservaConfirmada = onDocumentUpdated(
           notas: despues.notas || undefined,
           fromEmail: empresa.email || undefined,
         });
-        console.log(`✅ Email confirmación reserva enviado a ${emailCliente}`);
+        await registrarEnvioEmail({
+          funcion: "onReservaConfirmada", tipo: "confirmacion_reserva",
+          destinatario: emailCliente, resultado: r, empresaId,
+          ref: event.data!.after.ref, campo: "emailConfirmacion",
+        });
       } catch (emailErr: any) {
         console.error("❌ Error enviando email confirmación reserva:", emailErr.message);
+        await registrarEnvioEmail({
+          funcion: "onReservaConfirmada", tipo: "confirmacion_reserva",
+          destinatario: emailCliente, resultado: resultadoDeError(emailErr), empresaId,
+          ref: event.data!.after.ref, campo: "emailConfirmacion",
+        });
       }
     } else {
       console.log(`ℹ️ Reserva ${event.params.reservaId} confirmada sin email de cliente`);
@@ -1038,7 +1062,7 @@ export const onReservaCancelada = onDocumentUpdated(
         const empresa = await _getDatosEmpresa(empresaId);
         const personas = despues.numero_personas || despues.personas;
 
-        await enviarCancelacionReserva({
+        const r = await enviarCancelacionReserva({
           to: emailCliente,
           clienteNombre: cliente,
           empresaNombre: empresa.nombre,
@@ -1048,9 +1072,18 @@ export const onReservaCancelada = onDocumentUpdated(
           motivoCancelacion: despues.motivo_cancelacion || undefined,
           fromEmail: empresa.email || undefined,
         });
-        console.log(`✅ Email cancelación reserva enviado a ${emailCliente}`);
+        await registrarEnvioEmail({
+          funcion: "onReservaCancelada", tipo: "cancelacion_reserva",
+          destinatario: emailCliente, resultado: r, empresaId,
+          ref: event.data!.after.ref, campo: "emailCancelacion",
+        });
       } catch (emailErr: any) {
         console.error("❌ Error enviando email cancelación reserva:", emailErr.message);
+        await registrarEnvioEmail({
+          funcion: "onReservaCancelada", tipo: "cancelacion_reserva",
+          destinatario: emailCliente, resultado: resultadoDeError(emailErr), empresaId,
+          ref: event.data!.after.ref, campo: "emailCancelacion",
+        });
       }
     } else {
       console.log(`ℹ️ Reserva ${event.params.reservaId} cancelada sin email de cliente`);
@@ -1087,7 +1120,7 @@ export const reenviarConfirmacionReserva = onCall(
     const cliente = d.nombre_cliente || d.cliente || "Cliente";
     const empresa = await _getDatosEmpresa(empresaId);
 
-    await enviarConfirmacionReserva({
+    const r = await enviarConfirmacionReserva({
       to: emailCliente,
       clienteNombre: cliente,
       empresaNombre: empresa.nombre,
@@ -1098,6 +1131,13 @@ export const reenviarConfirmacionReserva = onCall(
       notas: d.notas || undefined,
       fromEmail: empresa.email || undefined,
     });
+    const ok = await registrarEnvioEmail({
+      funcion: "reenviarConfirmacionReserva", tipo: "confirmacion_reserva",
+      destinatario: emailCliente, resultado: r, empresaId,
+      ref: snap.ref, campo: "emailConfirmacion",
+    });
+    // Antes devolvía éxito aunque Resend rechazara el email.
+    if (!ok) throw new HttpsError("internal", `No se pudo enviar el email: ${r.error || "error de Resend"}`);
 
     return { exito: true };
   }
@@ -1269,15 +1309,18 @@ export const onPedidoEstadoCambiado = onDocumentUpdated(
         direccionEnvio: (despues.direccion_envio as string | null) || null,
         notasEnvio:    String(despues.notas_envio || ""),
       });
-      if (r.exito) {
-        console.log(`📧 Email de envío enviado a ${correo} (pedido ${event.params.pedidoId})`);
-        await event.data!.after.ref.update({ emailEnvioEnviado: true, emailEnvioId: r.id || null }).catch(() => undefined);
-      } else {
-        console.error(`❌ Email de envío a ${correo} fallido (pedido ${event.params.pedidoId}):`, r.error);
-        await event.data!.after.ref.update({ emailEnvioEnviado: false, emailEnvioError: r.error || "Error de Resend" }).catch(() => undefined);
-      }
+      await registrarEnvioEmail({
+        funcion: "onPedidoEstadoCambiado", tipo: "pedido_enviado",
+        destinatario: correo, resultado: r, empresaId,
+        ref: event.data!.after.ref, campo: "emailEnvio",
+      });
     } catch (e) {
-      console.warn("⚠️ Error enviando email de envío:", e);
+      console.error("❌ Error enviando email de envío:", e);
+      await registrarEnvioEmail({
+        funcion: "onPedidoEstadoCambiado", tipo: "pedido_enviado",
+        destinatario: correo, resultado: resultadoDeError(e), empresaId,
+        ref: event.data!.after.ref, campo: "emailEnvio",
+      });
     }
   }
 );
@@ -2049,7 +2092,8 @@ export const crearEmpresaHTTP = onRequest(
 // ── STRIPE WEBHOOK (v2 onRequest) ─────────────────────────────────────────────
 
 export const stripeWebhook = onRequest(
-  { region: REGION },
+  // RESEND_API_KEY: _procesarPedidoNazari envía la confirmación al cliente.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
@@ -2063,6 +2107,7 @@ export const stripeWebhook = onRequest(
 
     if (!liveKey && !testKey) {
       console.error("❌ STRIPE_SECRET_KEY no configurada");
+      await registrarIncidencia({ origen: "stripeWebhook", tipo: "sin_clave", detalle: "STRIPE_SECRET_KEY no configurada" });
       res.status(500).json({ error: "Stripe no configurado en el servidor" });
       return;
     }
@@ -2095,6 +2140,10 @@ export const stripeWebhook = onRequest(
     }
     if (!verified) {
       console.error("❌ Firma Stripe inválida — comprueba STRIPE_WEBHOOK_SECRET y STRIPE_WEBHOOK_SECRET_TEST");
+      await registrarIncidencia({
+        origen: "stripeWebhook", tipo: "firma_invalida",
+        detalle: `Firma inválida (live ${liveSec ? "configurado" : "VACÍO"}, test ${testSec ? "configurado" : "VACÍO"})`,
+      });
       res.status(400).json({ error: "Firma inválida" });
       return;
     }
@@ -2160,6 +2209,14 @@ export const stripeWebhook = onRequest(
       res.status(200).json({ received: true, tipo: event.type });
     } catch (error) {
       console.error(`❌ Error procesando evento Stripe ${event.type}:`, error);
+      await registrarIncidencia({
+        origen: "stripeWebhook", tipo: "error_procesando",
+        detalle: `${event.type} ${event.id}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      // El evento se marcó como procesado antes de ejecutarlo: si no se borra
+      // la marca, el reintento de Stripe se descartaría como duplicado y el
+      // evento se perdería sin que nadie lo viera.
+      await eventDocRef.delete().catch((e) => console.error("No se pudo liberar el evento Stripe:", e));
       res.status(500).json({ error: "Error interno procesando evento" });
     }
   }
@@ -2175,7 +2232,8 @@ export const stripeWebhook = onRequest(
  *   Dominio verificado en https://resend.com/domains
  */
 export const enviarEmailConPdf = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { destinatario, asunto, cuerpoHtml, pdfBase64, nombreArchivo, empresaId } = request.data;
 
@@ -2205,6 +2263,10 @@ export const enviarEmailConPdf = onCall(
       html: cuerpoHtml || `<p style="font-family:Arial,sans-serif;">Adjuntamos el documento solicitado.</p><p>— ${nombreEmpresa}</p>`,
       pdf: Buffer.from(pdfBase64, "base64"),
       nombreArchivo: nombreArchivo || "documento.pdf",
+    });
+    await registrarEnvioEmail({
+      funcion: "enviarEmailConPdf", tipo: "documento_pdf",
+      destinatario: destinatario, resultado, empresaId: empresaId || null,
     });
 
     if (!resultado.exito) {
@@ -2374,7 +2436,7 @@ async function _procesarPedidoNazari(
       const lineasHtml = lineas.map(l =>
         `<tr><td style="padding:6px 0;">${l.producto_nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
       ).join("");
-      await enviarPdfGenerico({
+      const r = await enviarPdfGenerico({
         from: "Editorial Nazarí <noreply@fluixtech.com>",
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — Editorial Nazarí`,
@@ -2388,9 +2450,18 @@ async function _procesarPedidoNazari(
             <p style="color:#999;font-size:11px;">— Editorial Nazarí · noreply@fluixtech.com</p>
           </div>`,
       });
-      console.log(`📧 [NAZARI-${modoLabel}] Email enviado a ${clienteEmail}`);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhook(Tienda)/_procesarPedidoNazari", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: r, empresaId: NAZARI_EMPRESA_ID,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     } catch (e) {
-      console.warn(`⚠️ [NAZARI-${modoLabel}] No se pudo enviar email:`, e);
+      console.error(`❌ [NAZARI-${modoLabel}] No se pudo enviar email:`, e);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhook(Tienda)/_procesarPedidoNazari", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: resultadoDeError(e), empresaId: NAZARI_EMPRESA_ID,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     }
   }
 }
@@ -2926,7 +2997,9 @@ export const catalogoPublico = onRequest(
 // Se ignora si stock_minimo es 0 (sin control de stock configurado).
 //
 export const alertaStockBajo = onDocumentUpdated(
-  "empresas/{empresaId}/catalogo/{productoId}",
+  // Sin región explícita: está desplegada en us-central1 (no se cambia aquí
+  // para no duplicar la función). RESEND_API_KEY: sin ella no salía la alerta.
+  { document: "empresas/{empresaId}/catalogo/{productoId}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const before = event.data?.before.data();
     const after  = event.data?.after.data();
@@ -2984,17 +3057,17 @@ export const alertaStockBajo = onDocumentUpdated(
       </div>
     `;
 
-    try {
-      await enviarPdfGenerico({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
-        to: emailPropietario,
-        subject: `⚠️ Stock bajo: ${nombreProd} (${stockAhora} uds.) — ${nombreEmpresa}`,
-        html: alertaHtml,
-      });
-      console.log(`📉 Alerta stock bajo enviada: ${nombreProd} (${stockAhora}) → ${emailPropietario}`);
-    } catch (e) {
-      console.error("Error enviando alerta de stock:", e);
-    }
+    const r = await enviarPdfGenerico({
+      from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      to: emailPropietario,
+      subject: `⚠️ Stock bajo: ${nombreProd} (${stockAhora} uds.) — ${nombreEmpresa}`,
+      html: alertaHtml,
+    }).catch(resultadoDeError);
+    await registrarEnvioEmail({
+      funcion: "alertaStockBajo", tipo: "alerta_stock",
+      destinatario: emailPropietario, resultado: r, empresaId,
+      ref: event.data?.after.ref, campo: "emailAlertaStock",
+    });
   }
 );
 
@@ -3016,7 +3089,8 @@ export const alertaStockBajo = onDocumentUpdated(
 //     metadata: { empresa_id: "XXXXX", tipo: "pedido_tienda" }
 //
 export const stripeWebhookTienda = onRequest(
-  { region: REGION },
+  // RESEND_API_KEY: confirmación al cliente (_procesarPedidoNazari / _procesarPedidoTienda).
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
@@ -3041,6 +3115,10 @@ export const stripeWebhookTienda = onRequest(
     if (!verified && testSec) { try { event = verifier.webhooks.constructEvent(rawBody, sig, testSec); verified = true; isTestEvent = true; } catch (_) {} }
     if (!verified) {
       console.error("❌ Firma inválida en stripeWebhookTienda");
+      await registrarIncidencia({
+        origen: "stripeWebhookTienda", tipo: "firma_invalida",
+        detalle: `Firma inválida (live ${liveSec ? "configurado" : "VACÍO"}, test ${testSec ? "configurado" : "VACÍO"})`,
+      });
       res.status(400).json({ error: "Firma inválida" }); return;
     }
 
@@ -3094,6 +3172,12 @@ export const stripeWebhookTienda = onRequest(
       res.status(200).json({ received: true, tipo: event.type });
     } catch (error) {
       console.error("❌ Error en stripeWebhookTienda:", error);
+      await registrarIncidencia({
+        origen: "stripeWebhookTienda", tipo: "error_procesando",
+        detalle: `${event.type} ${event.id}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      // Liberar el evento para que el reintento de Stripe no se descarte como duplicado.
+      await eventDocRef.delete().catch((e) => console.error("No se pudo liberar el evento Stripe:", e));
       res.status(500).json({ error: "Error interno procesando pedido de tienda" });
     }
   }
@@ -3233,7 +3317,7 @@ async function _procesarPedidoTienda(
       const lineasHtml = lineas.map((l) =>
         `<tr><td style="padding:6px 0;">${l.nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
       ).join("");
-      await enviarPdfGenerico({
+      const r = await enviarPdfGenerico({
         from: `${nombreEmpresa} <noreply@fluixtech.com>`,
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — ${nombreEmpresa}`,
@@ -3249,8 +3333,18 @@ async function _procesarPedidoTienda(
           </div>
         `,
       });
+      await registrarEnvioEmail({
+        funcion: "stripeWebhookTienda/_procesarPedidoTienda", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: r, empresaId,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     } catch (e) {
-      console.warn("⚠️ Error enviando email de confirmación:", e);
+      console.error("❌ Error enviando email de confirmación:", e);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhookTienda/_procesarPedidoTienda", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: resultadoDeError(e), empresaId,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     }
   }
 }
@@ -3765,7 +3859,8 @@ async function descargarArchivo(url: string): Promise<Buffer> {
  * documentos puede incluir: 'finiquito', 'carta_cese', 'certificado_sepe', 'ultima_nomina'
  */
 export const enviarDocumentacionFiniquito = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { finiquitoId, empresaId, emailDestino, documentos } = request.data;
 
@@ -3895,22 +3990,20 @@ export const enviarDocumentacionFiniquito = onCall(
 </html>`;
 
     // Enviar email con Resend
-    const { Resend } = await import("resend");
-    const resendClient = new Resend(process.env.RESEND_API_KEY);
-
     try {
-      const { error } = await resendClient.emails.send({
+      const r = await enviarEmail({
         from: `${nombreEmpresa} <noreply@fluixtech.com>`,
         to: emailDestino,
         subject: `Documentación de cese — ${nombreEmpresa}`,
         html: htmlEmail,
-        attachments: adjuntos.map((a) => ({
-          filename: a.filename,
-          content: a.content.toString("base64"),
-        })),
+        attachments: adjuntos,
       });
-
-      if (error) throw new Error(error.message);
+      await registrarEnvioEmail({
+        funcion: "enviarDocumentacionFiniquito", tipo: "documentacion_finiquito",
+        destinatario: emailDestino, resultado: r, empresaId,
+        ref: finiqDoc.ref, campo: "emailDocumentacion",
+      });
+      if (!r.exito) throw new Error(r.error || "Error de Resend");
 
       // Actualizar finiquito con la fecha de envío
       await finiqDoc.ref.update({
@@ -4434,7 +4527,8 @@ function _bcsvFecha(val: unknown): string {
 // ──────────────────────────────────────────────────────────────────────────────
 
 export const enviarEmailsContactoInteres = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const data = request.data;
 
@@ -4468,9 +4562,13 @@ export const enviarEmailsContactoInteres = onCall(
         fechaSolicitud: data.fechaSolicitud,
       });
 
-      console.log("✅ Emails de contacto enviados:", {
-        confirmacion: resultadoConfirmacion.exito,
-        notificacion: resultadoNotificacion.exito,
+      await registrarEnvioEmail({
+        funcion: "enviarEmailsContactoInteres", tipo: "confirmacion_contacto_interes",
+        destinatario: data.correo, resultado: resultadoConfirmacion,
+      });
+      await registrarEnvioEmail({
+        funcion: "enviarEmailsContactoInteres", tipo: "aviso_contacto_interes",
+        destinatario: "propietario", resultado: resultadoNotificacion,
       });
 
       return {
@@ -6102,17 +6200,13 @@ export const marcarPedidoWebNazariEnviado = onCall(
       notasEnvio:    `Referencia: #${ref}`,
     });
 
+    await registrarEnvioEmail({
+      funcion: "marcarPedidoWebNazariEnviado", tipo: "pedido_enviado",
+      destinatario: correo, resultado, empresaId, ref: pedidoRef, campo: "emailEnvio",
+    });
     if (!resultado.exito) {
-      console.error(`[marcarPedidoWebNazariEnviado] email a ${correo} fallido:`, resultado.error);
-      await pedidoRef.update({ emailEnvioEnviado: false, emailEnvioError: resultado.error || "Error de Resend" });
       return { ok: true, emailEnviado: false, error: resultado.error || "Error de Resend" };
     }
-    await pedidoRef.update({
-      emailEnvioEnviado: true,
-      emailEnvioId: resultado.id || null,
-      emailEnvioError: admin.firestore.FieldValue.delete(),
-      emailEnvioAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
 
     return { ok: true, emailEnviado: true };
   }
@@ -6130,6 +6224,9 @@ export const enviarMensajePedidoWebNazari = onCall(
     if (!pedidoId || !empresaId || !mensaje?.trim()) {
       throw new HttpsError("invalid-argument", "Faltan parámetros");
     }
+    // Antes no se comprobaba quién llamaba: cualquiera podía enviar emails
+    // a los compradores en nombre de la empresa.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const snap = await db
       .collection("empresas").doc(empresaId)
@@ -6228,21 +6325,21 @@ export const enviarMensajePedidoWebNazari = onCall(
 </body>
 </html>`;
 
-    const { Resend } = await import("resend");
-    const apiKey = process.env.RESEND_API_KEY || "";
-    if (!apiKey) throw new HttpsError("failed-precondition", "RESEND_API_KEY no configurada");
-
-    const resend = new Resend(apiKey);
-    const from = empresa.email
-      ? `${empresa.nombre} <${empresa.email}>`
-      : `${empresa.nombre} <noreply@editorialnazari.com>`;
-
-    await resend.emails.send({
-      from,
+    // Remitente verificado (noreply@fluixtech.com); las respuestas van a la
+    // empresa. Antes se usaba su correo como remitente, Resend lo rechazaba
+    // y la función devolvía ok igualmente.
+    const r = await enviarEmail({
+      from: `${empresa.nombre} <noreply@fluixtech.com>`,
+      replyTo: empresa.email || undefined,
       to: correo,
       subject: `Mensaje sobre tu pedido #${ref} — ${empresa.nombre}`,
       html,
     });
+    await registrarEnvioEmail({
+      funcion: "enviarMensajePedidoWebNazari", tipo: "mensaje_pedido",
+      destinatario: correo, resultado: r, empresaId, ref: snap.ref, campo: "emailMensaje",
+    });
+    if (!r.exito) throw new HttpsError("internal", `No se pudo enviar el email: ${r.error || "error de Resend"}`);
 
     return { ok: true };
   }
@@ -6252,7 +6349,8 @@ export const enviarMensajePedidoWebNazari = onCall(
 // enviarInformeFichajes — envía el PDF de horas mensual por email (Resend)
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarInformeFichajes = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { empresaId, email, asunto, mes, año, pdfBase64, nombreArchivo } =
       request.data as {
@@ -6268,6 +6366,9 @@ export const enviarInformeFichajes = onCall(
     if (!empresaId || !email || !pdfBase64) {
       throw new HttpsError("invalid-argument", "Faltan parámetros obligatorios");
     }
+    // Antes no se comprobaba quién llamaba: cualquiera podía enviar emails con
+    // un PDF arbitrario en nombre de la empresa.
+    await verificarAuthYEmpresa(request, empresaId);
 
     // Obtener nombre de la empresa
     const empSnap = await admin.firestore().collection("empresas").doc(empresaId).get();
@@ -6285,7 +6386,7 @@ export const enviarInformeFichajes = onCall(
         </p>
       </div>`;
 
-    await enviarPdfGenerico({
+    const r = await enviarPdfGenerico({
       from: `${nombreEmpresa} <noreply@fluixtech.com>`,
       to: email,
       subject: asunto,
@@ -6293,6 +6394,10 @@ export const enviarInformeFichajes = onCall(
       pdf: pdfBuffer,
       nombreArchivo,
     });
+    await registrarEnvioEmail({
+      funcion: "enviarInformeFichajes", tipo: "informe_fichajes", destinatario: email, resultado: r, empresaId,
+    });
+    if (!r.exito) throw new HttpsError("internal", `No se pudo enviar el email: ${r.error || "error de Resend"}`);
 
     return { ok: true };
   }
