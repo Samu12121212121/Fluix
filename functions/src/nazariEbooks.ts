@@ -206,12 +206,28 @@ async function _enviarConfirmacionPedido(opts: {
 </body>
 </html>`;
 
-  await enviarPdfGenerico({
+  const resultado = await enviarPdfGenerico({
     from: "Editorial Nazarí <noreply@fluixtech.com>",
     to: email,
     subject: `✅ Pedido confirmado #${ref} — Editorial Nazarí`,
     html,
   });
+  // Dejar constancia en el pedido: antes un fallo de Resend no se veía en ningún sitio.
+  const pedidoRef = db.collection("empresas").doc(EID)
+    .collection("pedidos_web_nazari").doc(pedidoId);
+  if (resultado.exito) {
+    await pedidoRef.update({
+      emailConfirmacionEnviado: true,
+      emailConfirmacionId: resultado.id || null,
+      emailConfirmacionAt: admin.firestore.FieldValue.serverTimestamp(),
+    }).catch(() => undefined);
+  } else {
+    console.error(`[Nazarí] Confirmación a ${email} fallida:`, resultado.error);
+    await pedidoRef.update({
+      emailConfirmacionEnviado: false,
+      emailConfirmacionError: resultado.error || "Error de Resend",
+    }).catch(() => undefined);
+  }
 }
 
 // ── 1. CREAR CHECKOUT EBOOK (sustituye al Cloud Run para ebooks) ───────────────
@@ -1213,7 +1229,8 @@ export const recuperarDireccionPedidoNazari = onCall(
 
 // ── Vigilante nocturno: sincroniza pedidos Stripe pagados que el webhook se perdió ──
 export const sincronizarPedidosNazari = onSchedule(
-  { schedule: "every day 02:00", region: REGION, timeZone: "Europe/Madrid", secrets: ["STRIPE_SECRET_KEY_NAZARI"] },
+  // RESEND_API_KEY: sin ella fallaban los correos de ebooks y de confirmación.
+  { schedule: "every day 02:00", region: REGION, timeZone: "Europe/Madrid", secrets: ["STRIPE_SECRET_KEY_NAZARI", "RESEND_API_KEY"] },
   async () => {
     const stripe = new Stripe(stripeKey(), { apiVersion: "2024-06-20" as any });
 
@@ -1302,6 +1319,20 @@ export const sincronizarPedidosNazari = onSchedule(
         // Entregar ebooks si los hay
         const orden = doc.data();
         await _entregarEbooks({ email, nombre, items: orden.items || [], referencia: d.stripe_session_id });
+
+        // Confirmación al cliente (libros físicos): el webhook no llegó, así que
+        // nadie se la había enviado.
+        const fisicos = ((orden.items || []) as Array<{ es_ebook?: boolean }>).some(i => !i.es_ebook);
+        if (fisicos && email && orden.emailConfirmacionEnviado !== true) {
+          try {
+            await _enviarConfirmacionPedido({
+              email, nombre, pedidoId: doc.id, items: orden.items || [],
+              total: totalPagado, subtotal: subtotalPagado, envio: envioPagado,
+            });
+          } catch (e) {
+            console.warn(`[sincronizarPedidosNazari] confirmación ${doc.id}:`, e);
+          }
+        }
 
         reparados++;
         console.log(`[sincronizarPedidosNazari] Reparado: ${doc.id} — ${email} — ${totalPagado} €`);

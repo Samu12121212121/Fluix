@@ -6045,8 +6045,11 @@ export const marcarPedidoWebNazariEnviado = onCall(
     });
 
     // Enviar email al comprador
-    const correo = pedido["email"] as string | null;
-    if (!correo) return { ok: true, emailEnviado: false };
+    const correo = ((pedido["email"] || pedido["cliente_email"] || "") as string).trim();
+    if (!correo) {
+      await pedidoRef.update({ emailEnvioError: "El pedido no tiene email del comprador" });
+      return { ok: true, emailEnviado: false, error: "El pedido no tiene email del comprador" };
+    }
 
     const empresa = await _getDatosEmpresa(empresaId);
     const ref     = (pedido["ref"] as string | null) ?? pedidoId.substring(0, 8).toUpperCase();
@@ -6067,11 +6070,15 @@ export const marcarPedidoWebNazariEnviado = onCall(
         .filter(Boolean).join(", ");
     }
 
-    await enviarNotificacionPedidoEnviado({
+    // Se envía desde noreply@fluixtech.com (dominio verificado en Resend) y las
+    // respuestas van al correo de la empresa. Antes se usaba el correo de la
+    // empresa como remitente y Resend lo rechazaba si su dominio no estaba
+    // verificado, sin que nadie se enterara.
+    const resultado = await enviarNotificacionPedidoEnviado({
       to:            correo,
-      clienteNombre: String(pedido["nombre"] || "Cliente"),
+      clienteNombre: String(pedido["nombre"] || pedido["nombre_comprador"] || "Cliente"),
       empresaNombre: empresa.nombre,
-      fromEmail:     empresa.email || undefined,
+      replyTo:       empresa.email || undefined,
       numeroTicket:  0,
       lineas:        items,
       total:         Number(pedido["total"] || 0),
@@ -6079,7 +6086,17 @@ export const marcarPedidoWebNazariEnviado = onCall(
       notasEnvio:    `Referencia: #${ref}`,
     });
 
-    await pedidoRef.update({ emailEnvioEnviado: true, emailEnvioAt: admin.firestore.FieldValue.serverTimestamp() });
+    if (!resultado.exito) {
+      console.error(`[marcarPedidoWebNazariEnviado] email a ${correo} fallido:`, resultado.error);
+      await pedidoRef.update({ emailEnvioEnviado: false, emailEnvioError: resultado.error || "Error de Resend" });
+      return { ok: true, emailEnviado: false, error: resultado.error || "Error de Resend" };
+    }
+    await pedidoRef.update({
+      emailEnvioEnviado: true,
+      emailEnvioId: resultado.id || null,
+      emailEnvioError: admin.firestore.FieldValue.delete(),
+      emailEnvioAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
 
     return { ok: true, emailEnviado: true };
   }

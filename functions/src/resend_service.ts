@@ -88,6 +88,7 @@ async function enviar(opts: {
   subject: string;
   html: string;
   attachments?: AttachmentResend[];
+  replyTo?: string;
 }): Promise<EmailResult> {
   try {
     const resend = getResend();
@@ -97,6 +98,7 @@ async function enviar(opts: {
       subject: opts.subject,
       html: opts.html,
     };
+    if (opts.replyTo) payload.reply_to = opts.replyTo;
     if (opts.attachments && opts.attachments.length > 0) {
       payload.attachments = opts.attachments.map((a) => ({
         filename: a.filename,
@@ -795,6 +797,8 @@ export async function enviarNotificacionPedidoEnviado(opts: {
   clienteNombre: string;
   empresaNombre: string;
   fromEmail?: string;
+  /** Si se indica, se envía desde noreply@fluixtech.com y las respuestas van aquí. */
+  replyTo?: string;
   numeroTicket: number;
   lineas: Array<{ nombre: string; cantidad: number; precio: number }>;
   total: number;
@@ -922,6 +926,7 @@ export async function enviarNotificacionPedidoEnviado(opts: {
 </html>`;
 
   return enviar({
+    ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
     from: opts.fromEmail
       ? `${opts.empresaNombre} <${opts.fromEmail}>`
       : `${opts.empresaNombre} <noreply@fluixtech.com>`,

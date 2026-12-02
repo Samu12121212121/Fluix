@@ -481,11 +481,18 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
     if (ok != true || !mounted) return;
     setState(() => _enviandoAccion = true);
     try {
-      await _callCF('marcarPedidoWebNazariEnviado',
+      final r = await _callCF('marcarPedidoWebNazariEnviado',
           {'pedidoId': widget.docId, 'empresaId': widget.empresaId});
       await _actualizarLocal();
       widget.onCambioEstado();
-      if (mounted) _dialogo('✅ Enviado', 'Pedido marcado como enviado. Email enviado al comprador.');
+      if (!mounted) return;
+      if (r['emailEnviado'] == false) {
+        _dialogo('⚠️ Enviado, pero sin email',
+            'El pedido se ha marcado como enviado, pero el email al comprador NO se ha podido enviar.\n\n'
+            'Motivo: ${r['error'] ?? 'desconocido'}');
+      } else {
+        _dialogo('✅ Enviado', 'Pedido marcado como enviado. Email enviado al comprador.');
+      }
     } on FirebaseFunctionsException catch (e) {
       // Refrescar aunque falle — la CF puede haber actualizado estado antes de fallar en el email
       await _actualizarLocal();
@@ -502,7 +509,8 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
   }
 
   // Cloud Functions no tiene plugin nativo en Windows → llamada HTTP directa
-  Future<void> _callCF(String nombre, Map<String, dynamic> params) async {
+  /// Llama a la Cloud Function y devuelve su resultado (mapa) si lo hay.
+  Future<Map<String, dynamic>> _callCF(String nombre, Map<String, dynamic> params) async {
     if (!kIsWeb && Platform.isWindows) {
       final user = FirebaseAuth.instance.currentUser;
       final token = await user?.getIdToken();
@@ -522,10 +530,15 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
         final error = body['error'] as Map<String, dynamic>?;
         throw Exception(error?['message'] ?? 'Error HTTP ${res.statusCode}');
       }
+      final body = jsonDecode(res.body);
+      final result = body is Map ? body['result'] : null;
+      return result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
     } else {
-      await FirebaseFunctions.instanceFor(region: 'europe-west1')
+      final r = await FirebaseFunctions.instanceFor(region: 'europe-west1')
           .httpsCallable(nombre)
           .call(params);
+      final data = r.data;
+      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
     }
   }
 
