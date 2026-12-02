@@ -61,6 +61,8 @@ export const enviarOtpSms = onCall({ region: "europe-west1", secrets: ["TWILIO_A
   if (!empleadoId || !docId) {
     throw new HttpsError("invalid-argument", "empleadoId y docId son obligatorios");
   }
+  // Solo el propio empleado firma: antes cualquiera disparaba SMS (coste Twilio).
+  if (req.auth?.uid !== empleadoId) throw new HttpsError("permission-denied", "Solo el empleado puede firmar");
 
   // Leer teléfono del empleado
   const userSnap = await admin.firestore().collection("usuarios").doc(empleadoId).get();
@@ -114,6 +116,7 @@ export const verificarOtpSms = onCall({ region: "europe-west1" }, async (req) =>
   if (!empleadoId || !docId || !codigo) {
     throw new HttpsError("invalid-argument", "Faltan parámetros");
   }
+  if (req.auth?.uid !== empleadoId) throw new HttpsError("permission-denied", "Solo el empleado puede firmar");
 
   const otpRef = admin.firestore()
     .collection("usuarios").doc(empleadoId)
