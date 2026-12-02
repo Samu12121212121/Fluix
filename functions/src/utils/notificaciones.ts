@@ -126,3 +126,79 @@ export async function enviarNotificacionEmpresa(
     console.error("❌ Error enviando notificaciones:", error);
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Avisos internos de la plataforma (cobros, pagos web, soporte, sugerencias,
+// informe de salud): SOLO al propietario de Fluix, nunca a empresas cliente.
+//
+// Antes se enviaban a la empresa (empresa_id) de cada usuario con
+// es_plataforma_admin: bandeja y push a TODOS los dispositivos de esa empresa.
+// Si ese usuario estaba vinculado a una empresa cliente, sus empleados veían
+// datos de otros clientes.
+//
+// Ahora: bandeja de la empresa propietaria y push solo a los dispositivos de
+// los admins de plataforma que pertenecen a ella.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Empresa de Fluix (la misma que ConstantesApp.empresaPropietariaId en la app). */
+export const EMPRESA_PROPIETARIA_ID = "37KyODVYpXYD04VwG3Vf";
+
+export async function notificarPropietarioPlataforma(opts: {
+  titulo: string;
+  cuerpo: string;
+  /** Campos de la notificación en la bandeja (tipo, modulo_destino, entidad_id…). */
+  bandeja?: Record<string, unknown>;
+  /** Datos del push. */
+  data?: Record<string, string>;
+}): Promise<void> {
+  const { titulo, cuerpo } = opts;
+  const admins = await db.collection("usuarios").where("es_plataforma_admin", "==", true).get();
+  const propietarios = admins.docs.filter((a) => a.data().empresa_id === EMPRESA_PROPIETARIA_ID);
+  if (propietarios.length === 0) {
+    console.error("[plataforma] Ningún admin de plataforma en la empresa propietaria: aviso no entregado en la app");
+    return;
+  }
+
+  try {
+    await db.collection("notificaciones").doc(EMPRESA_PROPIETARIA_ID).collection("items").add({
+      modulo_destino: "",
+      ...(opts.bandeja ?? {}),
+      titulo,
+      cuerpo,
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      leida: false,
+    });
+  } catch (e) {
+    console.error("[plataforma] No se pudo escribir en la bandeja:", e);
+  }
+
+  const tokens = new Set<string>();
+  for (const p of propietarios) {
+    const t = p.data().token_dispositivo as string | undefined;
+    if (t && t.length > 10) tokens.add(t);
+    try {
+      const disp = await db.collection("empresas").doc(EMPRESA_PROPIETARIA_ID)
+        .collection("dispositivos").doc(p.id).get();
+      const td = disp.data()?.token as string | undefined;
+      if (td && td.length > 10 && disp.data()?.activo !== false) tokens.add(td);
+    } catch (e) {
+      console.error(`[plataforma] No se pudo leer el dispositivo de ${p.id}:`, e);
+    }
+  }
+  if (tokens.size === 0) {
+    console.warn("[plataforma] El propietario no tiene dispositivos registrados: solo bandeja");
+    return;
+  }
+  try {
+    const r = await messaging.sendEachForMulticast({
+      tokens: [...tokens],
+      notification: { title: titulo, body: cuerpo.split("\n")[0] },
+      data: opts.data ?? {},
+      apns: { payload: { aps: { sound: "default" } } },
+      android: { notification: { sound: "default", channelId: "fluix_general" } },
+    });
+    if (r.failureCount > 0) console.warn(`[plataforma] Push: ${r.failureCount} de ${tokens.size} fallidos`);
+  } catch (e) {
+    console.error("[plataforma] Error enviando el push:", e);
+  }
+}

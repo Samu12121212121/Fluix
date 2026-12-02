@@ -15,6 +15,7 @@
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { enviarEmail } from "./resend_service";
+import { notificarPropietarioPlataforma } from "./utils/notificaciones";
 import { registrarEnvioEmail, registrarIncidencia } from "./utils/saludEnvios";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
@@ -715,48 +716,20 @@ export const webhookPagoWeb = onRequest(
         fecha: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // 2. Notificar al propietario de la plataforma (buscar sus dispositivos)
-      const adminsSnap = await db
-        .collection("usuarios")
-        .where("es_plataforma_admin", "==", true)
-        .get();
-
-      for (const adminDoc of adminsSnap.docs) {
-        const adminData = adminDoc.data();
-        const adminEmpresaId = adminData.empresa_id;
-        if (!adminEmpresaId) continue;
-
-        // Obtener tokens de FCM del admin
-        const dispositivosSnap = await db
-          .collection("empresas")
-          .doc(adminEmpresaId)
-          .collection("dispositivos")
-          .where("activo", "==", true)
-          .get();
-
-        const tokens: string[] = [];
-        dispositivosSnap.forEach((d) => {
-          const token = d.data().token as string | undefined;
-          if (token) tokens.push(token);
-        });
-
-        if (tokens.length > 0) {
-          await admin.messaging().sendEachForMulticast({
-            tokens,
-            notification: {
-              title: "💰 Nuevo pago recibido en la web",
-              body: `${nombreEmpresa ?? email} — ${planNombre} — €${importe}`,
-            },
-            data: {
-              tipo: "pago_web",
-              email,
-              plan_id: planId,
-              importe: String(importe),
-              referencia: referenciaPago,
-            },
-          });
-        }
-      }
+      // 2. Notificar SOLO al propietario de la plataforma (antes se enviaba a
+      //    todos los dispositivos de la empresa de cada admin).
+      await notificarPropietarioPlataforma({
+        titulo: "💰 Nuevo pago recibido en la web",
+        cuerpo: `${nombreEmpresa ?? email} — ${planNombre} — €${importe}`,
+        bandeja: { tipo: "pago_web" },
+        data: {
+          tipo: "pago_web",
+          email,
+          plan_id: planId,
+          importe: String(importe),
+          referencia: referenciaPago,
+        },
+      });
 
       // 3. Si crearCuentaAuto, intentar crear la cuenta automáticamente
       let cuentaCreada = false;

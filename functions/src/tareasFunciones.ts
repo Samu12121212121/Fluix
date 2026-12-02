@@ -13,6 +13,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { enviarContactoSoporte } from "./resend_service";
 import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
+import { notificarPropietarioPlataforma } from "./utils/notificaciones";
 
 const REGION = "europe-west1";
 const TZ = "Europe/Madrid";
@@ -21,19 +22,6 @@ const db = admin.firestore;
 // ─────────────────────────────────────────────────────────────────────────────
 // UTILIDADES
 // ─────────────────────────────────────────────────────────────────────────────
-
-async function obtenerTokensEmpresa(empresaId: string): Promise<string[]> {
-  const snap = await admin
-    .firestore()
-    .collection("empresas")
-    .doc(empresaId)
-    .collection("dispositivos")
-    .where("activo", "==", true)
-    .get();
-  return snap.docs
-    .map((d) => d.data().token as string | undefined)
-    .filter((t): t is string => !!t);
-}
 
 async function enviarPush(
   tokens: string[],
@@ -378,52 +366,24 @@ export const onNuevaSugerencia = onDocumentCreated(
       nombreEmpresa = (empSnap.data()?.nombre as string) || empresaId;
     } catch (_) { /* continuar */ }
 
-    // ── 2. Buscar los admins de la plataforma para enviarles la notificación ──
-    const adminsSnap = await admin.firestore()
-      .collection("usuarios")
-      .where("es_plataforma_admin", "==", true)
-      .get();
-
-    const tokensPropietario: string[] = [];
-    for (const adminDoc of adminsSnap.docs) {
-      const adminEmpresaId = adminDoc.data().empresa_id as string | undefined;
-      if (!adminEmpresaId) continue;
-      const tokens = await obtenerTokensEmpresa(adminEmpresaId);
-      tokensPropietario.push(...tokens);
-
-      // ── 3. Guardar notificación in-app en la bandeja del propietario ────────
-      try {
-        await admin.firestore()
-          .collection("notificaciones")
-          .doc(adminEmpresaId)
-          .collection("items")
-          .add({
-            titulo: `💡 Nueva sugerencia de ${nombreEmpresa}`,
-            cuerpo: textoCorto,
-            tipo: "tareaAsignada",
-            timestamp: admin.firestore.FieldValue.serverTimestamp(),
-            leida: false,
-            modulo_destino: "tareas",
-            entidad_id: event.params.sugerenciaId,
-            remitente_nombre: nombreEmpresa,
-            empresa_origen_id: empresaId,
-          });
-      } catch (_) { /* la bandeja no es crítica */ }
-    }
-
-    // ── 4. Push FCM al propietario ───────────────────────────────────────────
-    if (tokensPropietario.length > 0) {
-      await enviarPush(
-        tokensPropietario,
-        `💡 Nueva sugerencia de ${nombreEmpresa}`,
-        textoCorto,
-        {
-          tipo: "nueva_sugerencia",
-          empresa_id: empresaId,
-          sugerencia_id: event.params.sugerenciaId,
-        }
-      );
-    }
+    // ── 2. Bandeja + push SOLO al propietario de la plataforma ──────────────
+    // (antes iba a la empresa de cada admin y a todos sus dispositivos)
+    await notificarPropietarioPlataforma({
+      titulo: `💡 Nueva sugerencia de ${nombreEmpresa}`,
+      cuerpo: textoCorto,
+      bandeja: {
+        tipo: "tareaAsignada",
+        modulo_destino: "tareas",
+        entidad_id: event.params.sugerenciaId,
+        remitente_nombre: nombreEmpresa,
+        empresa_origen_id: empresaId,
+      },
+      data: {
+        tipo: "nueva_sugerencia",
+        empresa_id: empresaId,
+        sugerencia_id: event.params.sugerenciaId,
+      },
+    });
 
     console.log(`✅ Notificación sugerencia enviada al propietario (origen empresa: ${empresaId})`);
   }
@@ -455,34 +415,20 @@ export const onNuevoContactoSoporte = onDocumentCreated(
       resultado: envio, empresaId: empresaId || null, ref: event.data?.ref, campo: "emailSoporte",
     });
 
-    // ── 2. Notificación in-app para todos los admins de plataforma ───────────
-    const adminsSnap = await admin.firestore()
-      .collection("usuarios")
-      .where("es_plataforma_admin", "==", true)
-      .get();
-
-    for (const adminDoc of adminsSnap.docs) {
-      const adminEmpresaId = adminDoc.data().empresa_id as string | undefined;
-      if (!adminEmpresaId) continue;
-      try {
-        await admin.firestore()
-          .collection("notificaciones")
-          .doc(adminEmpresaId)
-          .collection("items")
-          .add({
-            titulo: `📨 Soporte: ${asunto}`,
-            cuerpo: `${empresaNombre} — ${mensaje.substring(0, 100)}${mensaje.length > 100 ? "…" : ""}`,
-            tipo: "contacto_soporte",
-            timestamp: admin.firestore.FieldValue.serverTimestamp(),
-            leida: false,
-            modulo_destino: "soporte",
-            entidad_id: event.params.id,
-            remitente_nombre: empresaNombre,
-          });
-      } catch (e) {
-        console.error("❌ Error creando notificación contacto soporte:", e);
-      }
-    }
+    // ── 2. Notificación SOLO al propietario de la plataforma ─────────────────
+    // (antes iba a la bandeja de la empresa de cada admin: un cliente podía
+    // ver los mensajes de soporte de otros clientes)
+    await notificarPropietarioPlataforma({
+      titulo: `📨 Soporte: ${asunto}`,
+      cuerpo: `${empresaNombre} — ${mensaje.substring(0, 100)}${mensaje.length > 100 ? "…" : ""}`,
+      bandeja: {
+        tipo: "contacto_soporte",
+        modulo_destino: "soporte",
+        entidad_id: event.params.id,
+        remitente_nombre: empresaNombre,
+      },
+      data: { tipo: "contacto_soporte" },
+    });
 
     console.log(`✅ Contacto soporte procesado: ${asunto} de ${empresaNombre}`);
   }

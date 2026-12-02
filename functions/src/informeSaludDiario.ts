@@ -25,6 +25,7 @@
 import * as admin from "firebase-admin";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { enviarEmail } from "./resend_service";
+import { notificarPropietarioPlataforma } from "./utils/notificaciones";
 import { COL_INCIDENCIAS, COL_REGISTRO_EMAILS, registrarEnvioEmail } from "./utils/saludEnvios";
 import { COL_EVENTOS_RESEND } from "./resendWebhook";
 
@@ -32,8 +33,6 @@ const REGION = "europe-west1";
 const DESTINATARIO = "info@fluixtech.com";
 const VENTANA_HORAS = 24;
 const NAZARI_EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
-/** Empresa de Fluix (la misma que ConstantesApp.empresaPropietariaId en la app). */
-const EMPRESA_PROPIETARIA_ID = "37KyODVYpXYD04VwG3Vf";
 const MAX_LINEAS = 25;
 
 type Doc = admin.firestore.QueryDocumentSnapshot;
@@ -218,60 +217,6 @@ function construirHtml(resumen: string, secciones: Seccion[]): string {
 </body></html>`;
 }
 
-/**
- * Notificación SOLO al propietario de la plataforma, nunca a clientes.
- * Destinatarios: usuarios con es_plataforma_admin == true cuya empresa es la
- * empresa propietaria de Fluix (EMPRESA_PROPIETARIA_ID). La bandeja va a la
- * empresa propietaria y el push solo a los dispositivos de ese usuario (no a
- * todos los de la empresa), para que ningún cliente ni empleado lo reciba.
- */
-async function notificarPropietario(titulo: string, cuerpo: string): Promise<void> {
-  const admins = await db().collection("usuarios")
-    .where("es_plataforma_admin", "==", true).get();
-  const destinatarios = admins.docs.filter((a) => a.data().empresa_id === EMPRESA_PROPIETARIA_ID);
-  if (destinatarios.length === 0) {
-    console.error("[informeSalud] Ningún admin de plataforma en la empresa propietaria: no se notifica en la app");
-    return;
-  }
-
-  try {
-    await db().collection("notificaciones").doc(EMPRESA_PROPIETARIA_ID).collection("items").add({
-      titulo, cuerpo, tipo: "informeSalud", modulo_destino: "",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
-    });
-  } catch (e) {
-    console.error("[informeSalud] No se pudo escribir la notificación en la bandeja:", e);
-  }
-
-  const tokens = new Set<string>();
-  for (const a of destinatarios) {
-    const t = a.data().token_dispositivo as string | undefined;
-    if (t && t.length > 10) tokens.add(t);
-    try {
-      const disp = await db().collection("empresas").doc(EMPRESA_PROPIETARIA_ID)
-        .collection("dispositivos").doc(a.id).get();
-      const td = disp.data()?.token as string | undefined;
-      if (td && td.length > 10 && disp.data()?.activo !== false) tokens.add(td);
-    } catch (e) {
-      console.error(`[informeSalud] No se pudo leer el dispositivo de ${a.id}:`, e);
-    }
-  }
-  if (tokens.size === 0) {
-    console.warn("[informeSalud] Sin dispositivos del propietario: solo bandeja y email");
-    return;
-  }
-  try {
-    const r = await admin.messaging().sendEachForMulticast({
-      tokens: [...tokens],
-      notification: { title: titulo, body: cuerpo.split("\n")[0] },
-      data: { tipo: "informe_salud" },
-    });
-    if (r.failureCount > 0) console.warn(`[informeSalud] Push: ${r.failureCount} de ${tokens.size} fallidos`);
-  } catch (e) {
-    console.error("[informeSalud] Error enviando el push:", e);
-  }
-}
-
 export async function generarInformeSalud(): Promise<{ problemas: number; resumen: string }> {
   const ahora = new Date();
   const desde = admin.firestore.Timestamp.fromDate(new Date(ahora.getTime() - VENTANA_HORAS * 3600000));
@@ -330,7 +275,12 @@ export async function generarInformeSalud(): Promise<{ problemas: number; resume
   const cuerpoNotif = problemas === 0
     ? resumen
     : resumen + "\n" + secciones.map((s) => `• ${s.titulo}: ${s.lineas.length}`).join("\n");
-  await notificarPropietario(problemas === 0 ? "✅ Fluix: todo en orden" : "⚠️ Fluix: problemas detectados", cuerpoNotif);
+  await notificarPropietarioPlataforma({
+    titulo: problemas === 0 ? "✅ Fluix: todo en orden" : "⚠️ Fluix: problemas detectados",
+    cuerpo: cuerpoNotif,
+    bandeja: { tipo: "informeSalud" },
+    data: { tipo: "informe_salud" },
+  });
 
   console.log(`[informeSalud] ${resumen}`);
   return { problemas, resumen };

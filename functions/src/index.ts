@@ -316,7 +316,7 @@ const stripeTiendaWebhookSecret   = { value: () => process.env.STRIPE_TIENDA_WEB
 // Resend API key — configurado en functions/.env como RESEND_API_KEY
 
 // ── UTILIDADES ────────────────────────────────────────────────────────────────
-import { enviarNotificacionEmpresa } from "./utils/notificaciones";
+import { enviarNotificacionEmpresa, notificarPropietarioPlataforma } from "./utils/notificaciones";
 
 // ── CLOUD FUNCTIONS (v2 API) ──────────────────────────────────────────────────
 
@@ -1569,19 +1569,15 @@ export const verificarSuscripciones = onSchedule(
     // ── AVISO A LA PLATAFORMA: un resumen diario con los cobros por reclamar ──
     if (avisosPlataforma.length > 0) {
       try {
-        const admins = await db.collection("usuarios").where("es_plataforma_admin", "==", true).get();
         const titulo = `💶 Cobros: ${avisosPlataforma.length} empresa${avisosPlataforma.length !== 1 ? "s" : ""} por vencer o vencidas`;
         const cuerpo = avisosPlataforma.slice(0, 10).join("\n") +
           (avisosPlataforma.length > 10 ? `\n… y ${avisosPlataforma.length - 10} más` : "");
-        for (const adminDoc of admins.docs) {
-          // Las notificaciones cuelgan del empresa_id del usuario (o de su uid).
-          const destino = (adminDoc.data().empresa_id as string) || adminDoc.id;
-          await enviarNotificacionEmpresa(destino, titulo, cuerpo, { tipo: "cobros_plataforma" });
-          await db.collection("notificaciones").doc(destino).collection("items").add({
-            titulo, cuerpo, tipo: "suscripcionPorVencer", modulo_destino: "",
-            timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
-          });
-        }
+        // Solo al propietario de Fluix (antes iba a la empresa de cada admin).
+        await notificarPropietarioPlataforma({
+          titulo, cuerpo,
+          bandeja: { tipo: "suscripcionPorVencer" },
+          data: { tipo: "cobros_plataforma" },
+        });
       } catch (error) {
         console.error("❌ Error avisando a la plataforma de cobros:", error);
       }
