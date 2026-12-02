@@ -1014,9 +1014,9 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
                   child: Text('Descripción / sinopsis',
                       style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                 ),
-                _BotonFormato(ctrl: _descCtrl, icono: Icons.format_italic,
+                BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_italic,
                     tooltip: 'Cursiva  (_texto_)', marcador: '_'),
-                _BotonFormato(ctrl: _descCtrl, icono: Icons.format_bold,
+                BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_bold,
                     tooltip: 'Negrita  (**texto**)', marcador: '**'),
               ]),
               const SizedBox(height: 4),
@@ -1384,52 +1384,6 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
 
 // ── Botón de formato inline (cursiva, negrita) para TextEditingController ────
 
-class _BotonFormato extends StatelessWidget {
-  final TextEditingController ctrl;
-  final IconData icono;
-  final String tooltip;
-  final String marcador;
-
-  const _BotonFormato({
-    required this.ctrl, required this.icono,
-    required this.tooltip, required this.marcador,
-  });
-
-  void _aplicar() {
-    final sel = ctrl.selection;
-    final txt = ctrl.text;
-    if (!sel.isValid) return;
-    final start = sel.start < 0 ? txt.length : sel.start;
-    final end   = sel.end   < 0 ? txt.length : sel.end;
-    final selected = txt.substring(start, end);
-    String nuevo;
-    int cursorPos;
-    if (selected.isEmpty) {
-      nuevo = '${txt.substring(0, start)}$marcador$marcador${txt.substring(end)}';
-      cursorPos = start + marcador.length;
-    } else {
-      nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
-      cursorPos = end + marcador.length * 2;
-    }
-    ctrl.value = ctrl.value.copyWith(
-      text: nuevo,
-      selection: TextSelection.collapsed(offset: cursorPos),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: _aplicar,
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Icon(icono, size: 16, color: const Color(0xFF64748B)),
-      ),
-    ),
-  );
-}
 
 // ── Selector de Colección editorial ──────────────────────────────────────────
 

@@ -8439,10 +8439,19 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           _sesion?.esPropietario == true;
       final idsPermitidos = _sesion?.empresasIds ?? [];
 
+      // Listar todas las empresas solo lo permite Firestore al admin de la
+      // plataforma. Si una cuenta tiene rol propietario sin serlo, se le
+      // deniega: entonces se cargan sus empresas asignadas como al resto.
+      var cargadas = false;
       if (esPropietario) {
-        // Propietario: ve todas las empresas
-        final snap = await FirebaseFirestore.instance.collection('empresas').get();
-        todas = snap.docs;
+        try {
+          final snap = await FirebaseFirestore.instance.collection('empresas').get();
+          todas = snap.docs;
+          cargadas = true;
+        } catch (_) {}
+      }
+      if (cargadas) {
+        // ya están todas
       } else if (idsPermitidos.isNotEmpty) {
         // Admin con array de empresas: su empresa principal + las de su lista
         final ids = <String>{

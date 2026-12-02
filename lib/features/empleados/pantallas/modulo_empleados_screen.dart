@@ -1804,9 +1804,13 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
         PermisosService().sesion?.esPropietarioPlatforma == true;
     final List<SedeInfo> sedes;
     try {
-      sedes = esPlataforma
-          ? await _todasLasEmpresas()
-          : await MultisedeService().obtenerSedes();
+      List<SedeInfo>? todas;
+      if (esPlataforma) {
+        // Solo el admin de la plataforma puede listar todas; si Firestore
+        // lo deniega, se usan las empresas del usuario actual.
+        try { todas = await _todasLasEmpresas(); } catch (_) {}
+      }
+      sedes = todas ?? await MultisedeService().obtenerSedes();
     } catch (e) {
       if (mounted) FluxToast.error(context, 'No se pudieron cargar las empresas: $e');
       return;

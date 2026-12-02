@@ -927,7 +927,7 @@ class _AutorDialogState extends State<_AutorDialog> {
                 _BotonFormatoAutor(ctrl: _descCtrl, icono: Icons.format_bold,
                     tooltip: 'Negrita  (**texto**)', marcador: '**'),
               ]),
-              _field(_descCtrl, '', Icons.article_rounded, maxLines: 6, multiline: true),
+              _field(_descCtrl, '', Icons.article_rounded, maxLines: null, minLines: 6, multiline: true),
             ]),
             const SizedBox(height: 10),
             const SizedBox(height: 4),
@@ -973,11 +973,11 @@ class _AutorDialogState extends State<_AutorDialog> {
       size: 32, color: widget.color.withValues(alpha: 0.4));
 
   Widget _field(TextEditingController c, String label, IconData icon,
-      {int maxLines = 1, bool multiline = false}) {
+      {int? maxLines = 1, int minLines = 1, bool multiline = false}) {
     return TextField(
       controller: c,
-      maxLines: maxLines,
-      minLines: 1,
+      maxLines: maxLines, // null = crece con el texto
+      minLines: minLines,
       // En campo multilinea: Enter inserta salto de línea en lugar de enviar el formulario
       keyboardType: multiline ? TextInputType.multiline : TextInputType.text,
       textInputAction: multiline ? TextInputAction.newline : TextInputAction.next,
