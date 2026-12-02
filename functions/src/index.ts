@@ -1107,9 +1107,12 @@ export const verificarSuscripciones = onSchedule(
 
     const ahora = new Date();
     const empresasSnap = await db.collection("empresas").get();
+    // Resumen para la plataforma (cobros a medida): empresas que vencen o vencieron hoy.
+    const avisosPlataforma: string[] = [];
 
     for (const empresaDoc of empresasSnap.docs) {
       try {
+        const nombreEmpresa = (empresaDoc.data().nombre as string) || empresaDoc.id;
         const suscripcionDoc = await empresaDoc.ref
           .collection("suscripcion")
           .doc("actual")
@@ -1122,7 +1125,8 @@ export const verificarSuscripciones = onSchedule(
           ? suscripcion.fecha_fin.toDate()
           : null;
 
-        if (!fechaFin || suscripcion.estado === "VENCIDA") continue;
+        // PENDIENTE (sin primer pago) y SUSPENDIDA (manual) no entran en el ciclo de avisos.
+        if (!fechaFin || ["VENCIDA", "SUSPENDIDA", "PENDIENTE"].includes(suscripcion.estado)) continue;
 
         const diasRestantes = Math.ceil(
           (fechaFin.getTime() - ahora.getTime()) / (1000 * 60 * 60 * 24)
@@ -1143,6 +1147,7 @@ export const verificarSuscripciones = onSchedule(
             tipo: "suscripcionVencida", modulo_destino: "",
             timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
           });
+          avisosPlataforma.push(`🔒 ${nombreEmpresa}: vencida (sin pago hace ${Math.abs(diasRestantes)} días)`);
           console.log(`🔒 Suscripción VENCIDA para empresa ${empresaId}`);
           continue;
         }
@@ -1157,13 +1162,15 @@ export const verificarSuscripciones = onSchedule(
               timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
             });
             await suscripcionDoc.ref.update({ aviso_gracia_enviado: true, ultimo_aviso: admin.firestore.FieldValue.serverTimestamp() });
+            avisosPlataforma.push(`⚠️ ${nombreEmpresa}: venció hace ${Math.abs(diasRestantes)} día(s), en gracia`);
             console.log(`⚠️ Periodo de gracia para empresa ${empresaId}`);
           }
           continue;
         }
 
         // ── AVISOS PRE-VENCIMIENTO: 7, 3 y 1 día antes ──
-        if ([7, 3, 1].includes(diasRestantes)) {
+        if ([7, 3, 1].includes(diasRestantes) && suscripcion.estado === "ACTIVA") {
+          avisosPlataforma.push(`📅 ${nombreEmpresa}: vence en ${diasRestantes} día${diasRestantes !== 1 ? "s" : ""}`);
           const msgPorVencer = `Tu suscripción vence en ${diasRestantes} día${diasRestantes !== 1 ? "s" : ""}. ¡Renueva para continuar!`;
           await enviarNotificacionEmpresa(empresaId, "⚠️ Suscripción por Vencer", msgPorVencer, { tipo: "suscripcion_por_vencer", dias_restantes: String(diasRestantes) });
           await db.collection("notificaciones").doc(empresaId).collection("items").add({
@@ -1184,6 +1191,27 @@ export const verificarSuscripciones = onSchedule(
         }
       } catch (error) {
         console.error(`❌ Error procesando empresa ${empresaDoc.id}:`, error);
+      }
+    }
+
+    // ── AVISO A LA PLATAFORMA: un resumen diario con los cobros por reclamar ──
+    if (avisosPlataforma.length > 0) {
+      try {
+        const admins = await db.collection("usuarios").where("es_plataforma_admin", "==", true).get();
+        const titulo = `💶 Cobros: ${avisosPlataforma.length} empresa${avisosPlataforma.length !== 1 ? "s" : ""} por vencer o vencidas`;
+        const cuerpo = avisosPlataforma.slice(0, 10).join("\n") +
+          (avisosPlataforma.length > 10 ? `\n… y ${avisosPlataforma.length - 10} más` : "");
+        for (const adminDoc of admins.docs) {
+          // Las notificaciones cuelgan del empresa_id del usuario (o de su uid).
+          const destino = (adminDoc.data().empresa_id as string) || adminDoc.id;
+          await enviarNotificacionEmpresa(destino, titulo, cuerpo, { tipo: "cobros_plataforma" });
+          await db.collection("notificaciones").doc(destino).collection("items").add({
+            titulo, cuerpo, tipo: "suscripcionPorVencer", modulo_destino: "",
+            timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
+          });
+        }
+      } catch (error) {
+        console.error("❌ Error avisando a la plataforma de cobros:", error);
       }
     }
   }
@@ -2480,6 +2508,9 @@ export {
   webhookPagoWeb,
   vincularPropietarioAEmpresaExistente,
 } from "./gestionCuentas";
+
+// ── COBRO A MEDIDA (fase 2): asociar clientes registrados a una empresa ──────
+export { buscarClientePorCorreo, asociarClienteAEmpresa } from "./cobroMedida";
 
 // ── CATÁLOGO PÚBLICO — endpoint para webs de clientes ────────────────────────
 //

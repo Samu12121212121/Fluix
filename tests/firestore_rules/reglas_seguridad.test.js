@@ -110,40 +110,31 @@ test("invitaciones: nadie ajeno puede listarlas ni alargarlas; el admin sí las 
 
 // ── Registro de empresa y suscripción (A-2) ───────────────────────────────────
 
-test("registro de empresa + admin + prueba de 30 días funciona (aunque el correo de empresa sea otro)", async () => {
+// Fase 1: las cuentas de empresa solo las crea la plataforma; la empresa solo
+// lee su suscripción (la escriben la plataforma y las Cloud Functions).
+test("un usuario NO puede crear empresas ni su suscripción; la plataforma sí", async () => {
   const db = usuario("duenyo", "personal@mail.com");
-  await assertSucceeds(setDoc(doc(db, "empresas/nueva"), {
+  await assertFails(setDoc(doc(db, "empresas/nueva"), {
     nombre: "Nueva", correo: "info@nueva.es", propietario_id: "duenyo" }));
-  await assertSucceeds(setDoc(doc(db, "usuarios/duenyo"), { rol: "admin", empresa_id: "nueva", activo: true }));
-  await assertSucceeds(setDoc(doc(db, "empresas/nueva/suscripcion/actual"), {
-    estado: "ACTIVA", plan: "basico", fecha_inicio: Timestamp.now(), fecha_fin: futuro(30 * DIA),
-    aviso_enviado: false, ultimo_aviso: null }));
-  // Onboarding reescribe la prueba
-  await assertSucceeds(setDoc(doc(db, "empresas/nueva/suscripcion/actual"), {
-    estado: "ACTIVA", plan: "prueba", fecha_inicio: serverTimestamp(), fecha_fin: futuro(30 * DIA),
-    aviso_enviado: false }));
-  // …pero no puede darse packs ni alargar la prueba
-  await assertFails(updateDoc(doc(db, "empresas/nueva/suscripcion/actual"), { packs_activos: ["gestion"] }));
-  await assertFails(updateDoc(doc(db, "empresas/nueva/suscripcion/actual"), { fecha_fin: futuro(400 * DIA) }));
-});
-
-test("NO puede crear la suscripción con packs ni crear empresas a nombre de otro", async () => {
-  const db = usuario("duenyo", "personal@mail.com");
-  await assertFails(setDoc(doc(db, "empresas/ajena"), { nombre: "X", propietario_id: "otro" }));
-  await setDoc(doc(db, "empresas/nueva"), { nombre: "Nueva", propietario_id: "duenyo" });
-  await setDoc(doc(db, "usuarios/duenyo"), { rol: "admin", empresa_id: "nueva" });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "usuarios/plat"), { rol: "admin", empresa_id: "", es_plataforma_admin: true });
+    await setDoc(doc(ctx.firestore(), "empresas/nueva"), { nombre: "Nueva" });
+    await setDoc(doc(ctx.firestore(), "usuarios/duenyo"), { rol: "admin", empresa_id: "nueva" });
+  });
   await assertFails(setDoc(doc(db, "empresas/nueva/suscripcion/actual"), {
-    estado: "ACTIVA", plan: "enterprise", packs_activos: ["gestion", "fiscal"],
-    fecha_inicio: Timestamp.now(), fecha_fin: futuro(3650 * DIA) }));
+    estado: "ACTIVA", plan: "basico", fecha_inicio: Timestamp.now(), fecha_fin: futuro(30 * DIA) }));
+  const plat = env.authenticatedContext("plat", { email: "plat@mail.com", plataforma_admin: true }).firestore();
+  await assertSucceeds(setDoc(doc(plat, "empresas/otra2"), { nombre: "Otra 2" }));
+  await assertSucceeds(setDoc(doc(plat, "empresas/nueva/suscripcion/actual"), { estado: "PENDIENTE" }));
+  await assertSucceeds(getDoc(doc(db, "empresas/nueva/suscripcion/actual")));
+  await assertFails(updateDoc(doc(db, "empresas/nueva/suscripcion/actual"), { estado: "ACTIVA" }));
 });
-
-test("NO puede hacerse admin de una empresa existente con un email sin verificar", async () => {
+test("NO puede hacerse admin de una empresa existente por su correo (verificado o no)", async () => {
   await assertFails(setDoc(doc(usuario("malo", "info@victima.es"), "usuarios/malo"),
     { rol: "admin", empresa_id: "victima" }));
-  await assertSucceeds(setDoc(doc(usuario("real", "info@victima.es", { email_verified: true }), "usuarios/real"),
+  await assertFails(setDoc(doc(usuario("real", "info@victima.es", { email_verified: true }), "usuarios/real"),
     { rol: "admin", empresa_id: "victima" }));
 });
-
 test("un admin no puede dar acceso a sedes que no son suyas", async () => {
   await env.withSecurityRulesDisabled((ctx) =>
     setDoc(doc(ctx.firestore(), "usuarios/empV"), { rol: "staff", empresa_id: "victima" }));

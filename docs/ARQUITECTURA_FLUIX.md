@@ -42,6 +42,7 @@
 16. [Seguridad y deuda técnica detectada](#16-seguridad-y-deuda-técnica-detectada)
 17. [Cómo revalidar este documento](#17-cómo-revalidar-este-documento)
 18. [Documentación previa y su fiabilidad](#18-documentación-previa-y-su-fiabilidad)
+19. [Hoja de ruta: acceso de empresas y cobro (tareas por fases)](#19-hoja-de-ruta-acceso-de-empresas-y-cobro-tareas-por-fases)
 
 ---
 
@@ -211,7 +212,7 @@ Un módulo se muestra si: (a) está en los módulos activos de la empresa (plan 
 add-ons + `modulos_override`), (b) la suscripción es válida y (c) el rol/`modulos_permitidos`
 lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 
-### 4.3 Reglas de Firestore (`firestore.rules`, 1.890 líneas)
+### 4.3 Reglas de Firestore (`firestore.rules`, ~1.890 líneas)
 
 * **Denegación por defecto** al final (`match /{document=**} { allow read, write: if false; }`).
 * Helpers clave: `perteneceAEmpresa`, `esPropietario`, `esAdminOPropietario`,
@@ -224,6 +225,16 @@ lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 * **Anti-escalada:** en `usuarios/{id}` un usuario **no puede cambiar** su `rol`,
   `empresa_id` ni `es_plataforma_admin`. (Por eso `PermisosService` intenta corregir el rol
   en cliente pero esa escritura se rechaza y se ignora.)
+* **Alta de cuentas (fase 1, sección 19):**
+  * `empresas/{id}` → `create` **solo la plataforma** (más la empresa demo, solo *debug*).
+  * Auto-registro en `usuarios/{uid}` → **solo `rol: clienteFinal` con `empresa_id: ''`**.
+    Se eliminaron las vías que dejaban entrar como `staff`/`empleado` en una empresa ajena y
+    como `admin` por coincidencia (sin verificar) con el correo de la empresa.
+  * El admin/propietario de una empresa **sí** puede crear usuarios de **su** empresa
+    (alta de empleados desde el módulo Empleados), nunca con rol `propietario`.
+  * `empresas/{id}/suscripcion/*` → la empresa **solo lee**; escriben la plataforma y las
+    Cloud Functions (Admin SDK). Antes el admin de la empresa podía ponerse `ACTIVA` o `es_demo`.
+  * Verificado en el emulador de Firestore: 14/14 casos; con las reglas anteriores 6 eran brechas.
 * 31 reglas de lectura pública (`allow read: if true`) para contenido web: formularios de
   reserva, `configuracion/reservas`, `popup_web`, `pack_seleccion`, blog, catálogo web, etc.
 * `empresas/{id}`: `get` público (necesario para el formulario de reservas), `list` solo plataforma.
@@ -235,13 +246,31 @@ lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 * **Multi-sede** (`features/multisede`): un usuario con `empresa_ids` de 2+ empresas elige
   sede (`SelectorSedeScreen`); la sede activa se guarda en `SharedPreferences` y
   `MultisedeService.obtenerEmpresaActiva()` la devuelve. Se puede cambiar desde el dashboard.
-* **Invitaciones** (`invitaciones/{token}`, `invitaciones_service`, CF `onInvitacionCreada`)
-  y **registro** (`features/registro`): alta de propietario, de empleado por invitación y
-  registro social (Google/Apple).
+* **Modelo de alta (decisión de negocio):** **solo la plataforma crea cuentas de empresa**
+  (Gestión de cuentas). Quien se registra en la app es siempre **cliente final**
+  (`form_registro_modal`, `rol: clienteFinal`, sin empresa → `PantallaExplorar`). La plataforma
+  asocia a la persona con la empresa ya preparada. Los empleados los da de alta el admin de cada
+  empresa desde el módulo Empleados (crea la cuenta con una app secundaria de Firebase y manda un
+  correo para fijar la contraseña).
+* **Código de registro de empresa no usado:** `pantalla_login_temp.dart`, `FormularioLogin`
+  (`formulario_login.dart`), `PantallaRegistro`/`formulario_registro_simple`,
+  `PantallaRegistrarEmpresaSocial` y el flujo de **invitación por enlace**
+  (`invitaciones/{token}`, `InvitacionesService`, `PantallaRegistroInvitacion`): nadie crea
+  invitaciones y las pantallas no son alcanzables desde el login real (`pantalla_login.dart`).
+  ⚠️ `InvitacionesService._generarToken` genera tokens predecibles (basados en la hora).
 
 ---
 
 ## 5. Planes, packs y módulos
+
+> **Modelo comercial actual (decisión de negocio, nov. 2026):** ya **no hay precios fijos**.
+> Cada empresa paga según un **presupuesto a medida**. El acceso depende de que la empresa haya
+> pagado, y eso lo marca **la plataforma a mano** desde **Gestión de cuentas**, igual que los
+> **módulos por empresa** (`suscripcion/actual.modulos_override`, única fuente). Desde la fase 2 el
+> panel ya no usa packs ni precios fijos (`estado`, `fecha_fin` = pagado hasta, `precio_acordado`,
+> `periodicidad`, subcolección `pagos`; sección 19). Los packs y precios de esta sección son el
+> **modelo antiguo**, que solo sigue en el código (`planes_config.dart`, `planesConfigV2.ts`, reglas
+> con `packs_activos` para cuentas antiguas).
 
 Definición en **dos sitios** que deben coincidir:
 `lib/core/config/planes_config.dart` (Flutter) y `functions/src/planesConfigV2.ts` (backend).
@@ -350,9 +379,15 @@ genera o consume. «Plan» = qué pack lo desbloquea.
 
 ### 7.1 Autenticación (`autenticacion`, `registro`, `onboarding`) — 11 / 3.720 · 6 / 1.863 · 1 / 830
 * **Qué hace:** login (correo/contraseña, **Google, Apple**, **biometría**, **2FA**),
-  recuperación de contraseña (CF `sendResetPasswordEmail`, correo vía Resend), registro de
-  usuario, de empresa (propietario, también social) y por invitación; **onboarding** de la
-  empresa recién creada (datos, servicios, configuración, suscripción inicial).
+  recuperación de contraseña (CF `sendResetPasswordEmail`, correo vía Resend) y **registro de
+  cliente final** (el único registro alcanzable; ver 4.4).
+* **Onboarding (tras la fase 1):** lo ve el **cliente** cuando la plataforma se lo activa.
+  Las cuentas creadas desde Gestión de cuentas nacen con `onboarding_completado: true`; el botón
+  **«Activar onboarding (entregar)»** de cada tarjeta lo pone a `false`. Los 4 pasos (negocio,
+  primer servicio, horarios, web) se rellenan con los datos actuales; solo se guardan los campos
+  con valor; **no escribe la suscripción ni `configuracion/modulos`**; la respuesta de «web» se
+  guarda como dato informativo (`web_interes`). Al terminar: `onboarding_completado: true` y
+  `onboarding_completado_en`.
 * **Servicios:** `services/auth/` (`auditoria`, `biometria`, `dos_factores`, `fuerza_bruta`,
   `invitaciones`, `sesion`, `token_refresh`), `apple_auth_service`.
 * **Backend:** CFs `verificarLoginIntento` (HTTP, anti fuerza bruta), `enviarOtpSms` /
@@ -594,8 +629,10 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
 * **`perfil`** (7 / 10.241): datos de empresa, **certificado digital** (`gestion_certificado_screen`),
   **pantalla de pagos**, **auditoría de accesos**, **integraciones y API keys**
   (`integraciones_apis_popup`), **gestionar cuentas** (plataforma: crear cuenta con plan,
-  cambiar plan, estadísticas — CFs `crearCuentaConPlan`, `listarCuentasClientes`,
-  `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`), borrado de datos.
+  presupuesto a medida, registrar pagos y «pagado hasta», suspender/reactivar, módulos por empresa,
+  asociar clientes registrados, cobros pendientes y estadísticas — CFs `crearCuentaConPlan`,
+  `listarCuentasClientes`, `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`,
+  `buscarClientePorCorreo`, `asociarClienteAEmpresa`), borrado de datos.
 * **`suscripcion`**: `PantallaSuscripcionVencida`, `PantallaUpgradeModulo`.
 * **`soporte`**: formulario de soporte (CF `onNuevoContactoSoporte`), exportación Excel.
 
@@ -785,10 +822,11 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
 | `scheduledAlertaPreciosAntiguos` | 15/01 09:00 | Aviso de precios antiguos |
 | `fanNumero1Job` | día 1, 00:30 | Trofeo «fan n.º 1» |
 
-### 10.2 Callables (45)
+### 10.2 Callables (47)
 
-* **Cuentas y planes:** `crearCuentaConPlan`, `actualizarPlanEmpresa`, `actualizarPlanEmpresaV2`,
-  `actualizarModulosSegunPlan`, `migracionPlanesV2`, `listarCuentasClientes`,
+* **Cuentas y planes:** `crearCuentaConPlan`, `buscarClientePorCorreo`, `asociarClienteAEmpresa`,
+  `migracionPlanesV2`, y **retiradas en la fase 2** (devuelven error): `actualizarPlanEmpresa`,
+  `actualizarPlanEmpresaV2`, `actualizarModulosSegunPlan`; `listarCuentasClientes`,
   `obtenerStatsPlataforma`, `vincularPropietarioAEmpresaExistente`, `asignarAdminPlataforma`,
   `inicializarEmpresa`, `crearEmpleadoConCredenciales`, `sendResetPasswordEmail`.
 * **Fiscal/VeriFactu:** `processInvoice`, `calculateFiscalModel`, `firmarXMLVerifactu`,
@@ -1039,7 +1077,7 @@ reglas tienen una excepción para una cuenta demo concreta.
 | 1 | Certificado VeriFactu (`p12Base64` + `password`) en Firestore, legible por `staff` | ✅ En Secret Manager (`verifactu-cert-{empresaId}`) vía `guardarCertificadoVerifactu`; en Firestore solo metadatos, legibles por admin. Migración: `npm run migrate:secretos` |
 | 2 | Token de WhatsApp en `configuracion/whatsapp_bot`, legible por `staff` | ✅ Secret Manager + hash del `verify_token`; índice `whatsapp_numeros/{phoneNumberId}`. Las reglas impiden guardar campos secretos en `configuracion`. (`api_keys`/`integraciones` cuelgan de `usuarios/{uid}`: solo las lee su usuario) |
 | 3 | Cualquier usuario podía asignarse empresa, sedes (`empresa_ids`) o módulos en `usuarios` | ✅ Reglas; el alta de empleado exige invitación válida |
-| 4 | El negocio podía escribir su `suscripcion` (packs gratis) | ✅ Solo la prueba gratuita; el resto lo escriben Stripe/plataforma |
+| 4 | El negocio podía escribir su `suscripcion` (packs gratis) | ✅ Solo la escriben la plataforma y las CFs (fase 1, fila 17) |
 | 5 | Datos de nómina (`datos_nomina`: IBAN, salario, DNI) en `usuarios`, legibles por **cualquier** autenticado; `empleados` con lectura pública | ✅ Solo la propia empresa. Explorar lee `profesionales_publicos` (nombre/cargo/foto, sincronizado por CF). Relleno: `npm run migrate:profesionales` |
 | 6 | Storage: nóminas, contratos, DNI y facturas legibles por cualquier autenticado; `cache/*.js` y `fluix-sdk.js` (JS de las webs) sobrescribibles; manuscritos listables | ✅ Reglas con pertenencia real a la empresa (consulta a Firestore) |
 | 7 | `integraciones/stripe` escribible **sin autenticar** (cambiar la cuenta de cobro) | ✅ Eliminado |
@@ -1052,6 +1090,8 @@ reglas tienen una excepción para una cuenta demo concreta.
 | 14 | ⚠️ Cuentas personales/demo escritas en el código (`pantalla_dashboard.dart`, `firestore.rules`, `index.ts`, `resend_service.ts`, `tareasFunciones.ts`…) | Pendiente: mover a configuración |
 | 15 | ⚠️ Los compañeros de empresa (incluido `staff`) pueden leer los `datos_nomina` de otros | Pendiente: mover `datos_nomina` a una subcolección solo admin |
 | 16 | Buen estado | Denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con firma; `crearEmpresaHTTP` deshabilitada |
+| 17 | ✅ **Corregido en fase 1** (pendiente de desplegar reglas) | (a) cualquiera podía crearse como `staff` de una empresa ajena; (b) `admin` por coincidencia de correo sin verificar; (c) cualquier usuario podía crear empresas; (d) el admin de una empresa podía editar su suscripción (`estado`, `fecha_fin`, `es_demo`) y saltarse el pago. Detalle en 4.3 y 19. |
+| 18 | ⚠️ **El bloqueo por falta de pago es solo visual** | Las reglas solo exigen suscripción válida en Gestión, Fiscal y Nóminas; el resto de colecciones de la empresa no se comprueban. Y si no existe `suscripcion/actual`, la app da acceso (`estado ?? 'ACTIVA'`). Se resuelve en la fase 3. |
 
 ### 16.2 Deuda técnica
 
@@ -1116,3 +1156,138 @@ Compilar y probar: Flutter **3.41.x**; `flutter pub get`, `flutter analyze lib t
 * **`billing_service/docs/`**: describen un servicio que no está integrado (sección 14.1).
 * **Este documento** debe prevalecer sobre los anteriores; si se detecta una discrepancia con
   el código, **manda el código** y se corrige aquí.
+
+---
+
+## 19. Hoja de ruta: acceso de empresas y cobro (tareas por fases)
+
+**Objetivo de negocio.** Fluix para empresas solo es accesible si la empresa ha pagado.
+No hay precios fijos: cada empresa tiene un presupuesto a medida. Solo la plataforma crea
+cuentas de empresa, asocia personas a empresas, marca los pagos y decide los módulos, todo desde
+**Gestión de cuentas** (perfil) y el **módulo Propietario**. Quien se registra en la app es cliente
+final. El administrador de cada empresa da de alta a sus empleados desde el módulo Empleados.
+
+**Reglas para trabajar estas fases:** una fase (o una tarea grande) = una sesión = una rama
+`claude/...` = un PR. Al terminar, marcar aquí las tareas (`[x]`) y actualizar las secciones
+afectadas. Probar las reglas en el emulador de Firestore antes de entregarlas.
+
+### Fase 1 — Cerrar las puertas y onboarding bajo control ✅ terminada
+
+Rama `claude/acceso-empresas-fase1`.
+
+- [x] Onboarding: rellena los pasos con los datos actuales de la empresa y solo guarda campos
+      con valor (antes los dejaba vacíos y borraba lo preparado). `pantalla_onboarding.dart`.
+- [x] Onboarding: deja de escribir `suscripcion/actual` (antes la **reemplazaba** por una prueba
+      de 30 días, borrando módulos, precio y fecha) y `configuracion/modulos` (antes apagaba
+      facturación, pedidos, WhatsApp, tareas y citas).
+- [x] Onboarding: la pregunta «¿tienes web?» se guarda como dato informativo (`web_interes`) y ya
+      no toca módulos; ya no sobrescribe `fecha_creacion` (usa `onboarding_completado_en`).
+- [x] Gestión de cuentas: las cuentas nuevas nacen con `onboarding_completado: true` (la
+      plataforma las prepara sin ver el onboarding).
+- [x] Gestión de cuentas: botón por empresa **«Activar onboarding (entregar)»** / «Onboarding
+      activado para el cliente», con confirmación. `gestionar_cuentas_screen.dart`.
+- [x] Reglas: `empresas` → `create` solo plataforma (más la empresa demo, solo *debug*).
+- [x] Reglas: auto-registro solo como `clienteFinal` sin empresa; eliminada la vía `admin` por
+      correo de la empresa.
+- [x] Reglas: `suscripcion` solo la escribe la plataforma; la empresa solo la lee.
+- [x] Pruebas en el emulador de Firestore: 14/14 con las reglas nuevas (6 brechas con las
+      anteriores). Casos: registro de cliente ✔; `staff`/`clienteFinal` con empresa ajena ✘;
+      `admin` por correo ✘; crear empresa (usuario) ✘ / (plataforma) ✔; suscripción `ACTIVA` o
+      `es_demo` por el admin ✘ / por la plataforma ✔; leer suscripción (staff) ✔; alta de empleado
+      en su empresa ✔ / en otra ✘; onboarding del admin ✔; plataforma activa onboarding ✔.
+- [x] Comprobado que no afecta a cuentas en uso (Nazarí, Juanita Taberna, Acentuarte): sus
+      usuarios ya existen, sus webs entran anónimas y solo escriben reservas/contacto/estadísticas,
+      y el backend usa Admin SDK.
+
+**Despliegue de la fase 1 (lo hace el propietario):**
+
+- [ ] Fusionar el PR de la fase 1.
+- [ ] Publicar una versión nueva de la app (Android / iOS / web).
+- [ ] **Después** de publicar, desplegar las reglas: `firebase deploy --only firestore:rules`.
+- [ ] En Gestión de cuentas, **desactivar** «Onboarding activado para el cliente» en las cuentas
+      ya entregadas que no tengan el campo (aparecen así porque les falta `onboarding_completado`).
+- [ ] Comprobar tras desplegar: una reserva de prueba en la web de Juanita y entrar en la app con
+      una cuenta de Nazarí.
+
+### Fase 2 — Cobro a medida y asociación de clientes desde Gestión de cuentas ✅ terminada
+
+Rama `claude/cobro-a-medida-fase2` (parte de la rama de la fase 1; fusionar primero ese PR).
+
+- [x] **Modelo de suscripción a medida** en `empresas/{id}/suscripcion/actual`:
+      `estado` (`PENDIENTE` | `ACTIVA` | `SUSPENDIDA` | `VENCIDA`), `fecha_fin` (= **pagado hasta**),
+      `precio_acordado`, `periodicidad` (`mensual` | `trimestral` | `semestral` | `anual` | `puntual`),
+      `notas_presupuesto`; `modulos_override` como **única** fuente de módulos.
+      Lógica en `lib/services/cobro_medida_service.dart`; diálogos en
+      `lib/features/perfil/widgets/dialogos_cobro.dart`.
+- [x] **Registrar pago y extender** (fecha, importe, método, concepto) → subcolección
+      `empresas/{id}/pagos` (historial) y actualiza `fecha_fin`/`estado` (extiende desde la fecha
+      actual si no ha vencido, o desde hoy). Reglas: `pagos` solo la escribe la plataforma; la lee
+      también el admin/propietario de la empresa. Botones «Registrar pago» y «Pagos» en la tarjeta.
+- [x] **Suspender / reactivar** a mano (`SUSPENDIDA`; un pago no la levanta, hay que reactivar);
+      la tarjeta muestra «Pagado hasta» y el estado (`PENDIENTE`, `ACTIVA`, `SUSPENDIDA`, `VENCIDA`).
+- [x] **Estado inicial:** una empresa nueva nace **`PENDIENTE`** (sin `fecha_fin`) hasta el primer
+      pago. En la fase 2 `PENDIENTE` **no bloquea** el acceso (el bloqueo real es la fase 3).
+      Aplicado en el alta del panel (`gestionar_cuentas_screen.dart`) y en `crearCuentaConPlan`.
+      `webhookPagoWeb` sigue creando cuentas con el modelo antiguo (deuda pendiente).
+- [x] **Asociar un cliente ya registrado a una empresa:** botón «Asociar cliente» → CFs
+      `buscarClientePorCorreo` y `asociarClienteAEmpresa` (`functions/src/cobroMedida.ts`, solo
+      plataforma). Solo asocia perfiles `clienteFinal` sin empresa; pone `empresa_id`, `rol`
+      (`admin` | `staff`) y añade la empresa a `empresa_ids`.
+- [x] **Retirado el modelo de packs y precios fijos del panel:** fuera el formulario de upgrade, los
+      badges de packs y la «adopción de packs». Las CFs `actualizarPlanEmpresaV2`,
+      `actualizarPlanEmpresa` y `actualizarModulosSegunPlan` (pisaban `configuracion/modulos` y
+      forzaban `ACTIVA`) ahora devuelven `failed-precondition`. `planes_config.dart`, `PACKS`/`ADDONS`
+      y `migracionPlanesV2` siguen en el código, sin uso desde el panel.
+- [x] **Módulos unificados:** el panel solo lee/escribe `modulos_override`. `configuracion/modulos`
+      es la preferencia de cada empresa (qué módulos de los permitidos muestra) y
+      `empresas.modulos_activos` una copia solo para el selector del TPV. Una cuenta antigua sin
+      `modulos_override` ve en el selector lo que le daban sus packs y, al guardar, pasa a override.
+- [x] **Avisos:** `verificarSuscripciones` ignora `PENDIENTE`/`SUSPENDIDA`, mantiene los avisos
+      7/3/1 días y 7 de gracia a la empresa y manda **a la plataforma un resumen diario** (push +
+      notificación) con las que vencen o vencieron.
+- [x] **Cobros pendientes y vencimientos** en la pestaña Estadísticas (módulo Propietario): sin
+      primer pago, vencidas y las que vencen en 30 días, con presupuesto. El MRR se calcula con
+      `precio_acordado` mensualizado según la periodicidad.
+- [x] Actualizado este documento (secciones 5, 7.18, 10.2 y 19).
+- [x] Pruebas: reglas de `pagos` y `suscripcion` en el emulador de Firestore (8/8: la plataforma
+      crea pagos y suscripción `PENDIENTE`; admin/staff no crean ni editan pagos; el admin lee pagos y
+      suscripción y no la escribe; el staff no lee pagos). Test de Dart del cálculo de fechas en
+      `test/cobro_medida_service_test.dart` (escrito, **no ejecutado**).
+
+⚠️ **Sin verificar:** esta rama se escribió sin Flutter instalado, así que `flutter analyze`,
+`flutter test` y la compilación de las pantallas **no se han ejecutado**; tampoco las CFs nuevas en
+el emulador (`tsc` solo falla por el paquete `resend`, que ya faltaba). Hacerlo antes de fusionar.
+
+**Despliegue de la fase 2 (lo hace el propietario):**
+
+- [ ] Fusionar el PR de la fase 1 y después el de la fase 2.
+- [ ] `flutter analyze` y `flutter test` con Flutter 3.41.x; probar en la app: fijar presupuesto,
+      registrar pago, suspender/reactivar, asociar cliente.
+- [ ] Desplegar las CFs: `firebase deploy --only functions:buscarClientePorCorreo,functions:asociarClienteAEmpresa,functions:verificarSuscripciones,functions:crearCuentaConPlan,functions:actualizarPlanEmpresaV2,functions:actualizarPlanEmpresa,functions:actualizarModulosSegunPlan`
+- [ ] **Antes de publicar la app:** `firebase deploy --only firestore:rules` (nueva regla `pagos`).
+- [ ] Cuentas que ya pagan (Nazarí, Juanita Taberna, Acentuarte…): registrar su presupuesto y su
+      «pagado hasta» (si no, el panel las muestra sin presupuesto y sin MRR).
+
+### Fase 3 — Bloqueo real en el servidor
+
+- [ ] **Inventario previo:** listar todas las empresas con su `estado` y `fecha_fin` y marcar las
+      que pagan (Nazarí, Juanita Taberna, Acentuarte, demo…) para no dejar a nadie fuera.
+- [ ] Reglas: exigir suscripción válida (`estado == 'ACTIVA'` y `fecha_fin` futura) para leer y
+      escribir **todas** las colecciones de la empresa, no solo Gestión/Fiscal/Nóminas. Excepción:
+      leer el documento de la empresa y su suscripción (para mostrar la pantalla de vencida).
+      La plataforma pasa siempre.
+- [ ] Reglas: comprobar los módulos contra `modulos_override` en servidor (hoy el admin puede
+      editar `configuracion/modulos`).
+- [ ] App: tratar una suscripción inexistente como **no válida** (hoy `estado ?? 'ACTIVA'` da
+      acceso) en `splash_router.dart` y `main.dart`.
+- [ ] Evaluar el coste: cada `get()` en reglas cuenta como lectura; alternativa con custom claims
+      (`pagado_hasta` en el JWT, como ya se hace con `nivel_jerarquico`).
+- [ ] Añadir al repositorio los tests de reglas del emulador (los de la fase 1 + los nuevos).
+- [ ] Desplegar por pasos y actualizar este documento.
+
+### Cómo pedir la siguiente fase en un chat nuevo
+
+Abrir la sesión con el entorno **«fluix»** (trae Flutter 3.41.9) y escribir:
+
+> Lee la sección 19 de `docs/ARQUITECTURA_FLUIX.md` y haz la **Fase 2** en una rama nueva.
+> Al terminar, marca sus tareas en el documento y abre un PR.
