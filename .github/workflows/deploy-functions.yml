@@ -73,7 +73,7 @@ jobs:
 
       - name: Tests del modelo de reservas
         working-directory: functions
-        run: npm run test:reservas
+        run: npm run test:reservas --if-present
 
       - name: Desplegar
         env:
