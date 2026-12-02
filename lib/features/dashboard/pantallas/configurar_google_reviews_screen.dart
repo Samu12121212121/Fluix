@@ -100,7 +100,9 @@ class _ConfigurarGoogleReviewsScreenState
     setState(() { _testando = true; _error = null; _exito = null; });
 
     try {
-      final resultado = await _svc.sincronizarDesdeGoogle(widget.empresaId);
+      // Prueba de conexión tras guardar la clave: se fuerza la llamada.
+      final resultado = await _svc.sincronizarDesdeGoogle(widget.empresaId,
+          intervaloMinimo: Duration.zero);
       if (mounted) {
         setState(() {
           _testando = false;

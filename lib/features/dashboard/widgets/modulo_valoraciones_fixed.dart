@@ -88,11 +88,17 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
     if (mounted) setState(() => _cargandoMas = false);
   }
 
-  Future<void> _sincronizarEnBackground() async {
+  Future<void> _sincronizarManual() => _sincronizarEnBackground(
+      intervaloMinimo: GoogleReviewsService.intervaloSyncManual);
+
+  Future<void> _sincronizarEnBackground({
+    Duration intervaloMinimo = GoogleReviewsService.intervaloSyncAutomatico,
+  }) async {
     if (!mounted) return;
     setState(() => _sincronizando = true);
 
-    final resultado = await _svc.sincronizarDesdeGoogle(widget.empresaId);
+    final resultado = await _svc.sincronizarDesdeGoogle(widget.empresaId,
+        intervaloMinimo: intervaloMinimo);
 
     if (!mounted) return;
     setState(() {
@@ -122,7 +128,7 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
             sincronizando:      _sincronizando,
             errorSync:          _errorSync,
             mostrarAnaliticas:  _mostrarAnaliticas,
-            onSincronizar:      _sincronizarEnBackground,
+            onSincronizar:      _sincronizarManual,
             onToggleAnaliticas: () => setState(() => _mostrarAnaliticas = !_mostrarAnaliticas),
           ),
         ),

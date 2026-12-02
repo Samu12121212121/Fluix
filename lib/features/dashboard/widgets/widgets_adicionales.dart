@@ -657,8 +657,10 @@ class _WidgetValoracionesRecientesState
               GestureDetector(
                 onTap: () async {
                   setState(() => _loading = true);
-                  await GoogleReviewsService()
-                      .sincronizarDesdeGoogle(widget.empresaId);
+                  await GoogleReviewsService().sincronizarDesdeGoogle(
+                      widget.empresaId,
+                      intervaloMinimo:
+                          GoogleReviewsService.intervaloSyncManual);
                   _cargar();
                 },
                 child: const Icon(Icons.sync_rounded, size: 18, color: _kMuted),

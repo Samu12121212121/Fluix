@@ -116,14 +116,26 @@ class GoogleReviewsService {
 
   /// Resultado de la sincronización — siempre devuelve rating/total
   /// aunque falle la descarga de reseñas
+  ///
+  /// Cada llamada a Places API (con el campo `reviews`) se factura en la tarifa
+  /// más cara de Place Details, y Google solo devuelve las 5 reseñas más
+  /// recientes. Por eso no se llama a Google si la última sincronización
+  /// (`estadisticas/resumen.ultima_sync`) es más reciente que [intervaloMinimo]:
+  /// se devuelve el rating en caché sin coste.
   Future<({double rating, int total, String? error})> sincronizarDesdeGoogle(
-      String empresaId) async {
+      String empresaId,
+      {Duration intervaloMinimo = intervaloSyncAutomatico}) async {
     final config = await _obtenerConfig(empresaId);
     final apiKey = config['apiKey']!;
     final placeId = config['placeId']!;
 
     if (apiKey.isEmpty || placeId.isEmpty) {
       return (rating: 0.0, total: 0, error: 'No hay API Key configurada para esta empresa');
+    }
+
+    if (await _syncReciente(empresaId, intervaloMinimo)) {
+      final cache = await _leerRatingCache(empresaId);
+      return (rating: cache.$1, total: cache.$2, error: null);
     }
 
     try {
@@ -220,6 +232,29 @@ class GoogleReviewsService {
       print('❌ Error sincronizando Google: $e');
       final cache = await _leerRatingCache(empresaId);
       return (rating: cache.$1, total: cache.$2, error: 'Error inesperado: $e');
+    }
+  }
+
+  /// Sincronización automática (al abrir pantallas): como mucho 1 vez al día.
+  static const Duration intervaloSyncAutomatico = Duration(hours: 24);
+
+  /// Sincronización manual (botón): evita que pulsar varias veces genere cargos.
+  static const Duration intervaloSyncManual = Duration(minutes: 30);
+
+  Future<bool> _syncReciente(String empresaId, Duration intervalo) async {
+    try {
+      final doc = await _db
+          .collection('empresas')
+          .doc(empresaId)
+          .collection('estadisticas')
+          .doc('resumen')
+          .get();
+      final ultima = doc.data()?['ultima_sync'];
+      if (ultima is! Timestamp) return false;
+      return DateTime.now().difference(ultima.toDate()) < intervalo;
+    } catch (_) {
+      // Ante la duda no llamamos a Google: mejor un rating algo viejo que un cargo.
+      return true;
     }
   }
 
