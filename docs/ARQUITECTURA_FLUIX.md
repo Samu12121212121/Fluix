@@ -192,11 +192,17 @@ Material 3, tema claro/oscuro desde `AppConfigProvider`, `google_fonts`. Localiz
 
 | Rol | Qué es | Capacidades (getters de `SesionUsuario`) |
 |---|---|---|
-| `propietario` | Dueño de la empresa | Todo; gestiona suscripción; pantalla `propietario` |
-| `admin` | Administrador | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, suscripción |
-| `staff` | Empleado | Solo los módulos de `modulos_permitidos` (por defecto: reservas, citas, clientes, valoraciones) |
+| `propietario` | **El dueño de Fluix, y nadie más** (rol `propietario` + `es_plataforma_admin`) | Todo: todos los módulos sin mirar plan, panel de plataforma, selector de todos los TPV, cambiar la vista de rol para probar, herramientas de prueba |
+| `admin` | Quien dirige una empresa cliente | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, **TPV**, suscripción (aviso y pago) |
+| `staff` | Empleado de una empresa | Módulos de trabajo diario de `modulos_permitidos` (por defecto: reservas, valoraciones, fichaje, empleados, web, tareas). **Nunca TPV ni clientes**, aunque se le asignen |
 | `clienteFinal` | Cliente B2C | Va a `PantallaExplorar` |
 | plataforma (flag) | Dueño de Fluix | `es_plataforma_admin` + claim `plataforma_admin`: gestionar cuentas, `grafo_app`, TPV de todos los negocios |
+
+Una cuenta con `rol: propietario` sin `es_plataforma_admin` (clientes creados antes del
+cambio) se trata como `admin` en la app (`PermisosService`) y en las reglas (`getRol()`);
+`npm run migrate:roles` deja los datos coherentes. La app ya no se «autopromociona» de rol
+al cargar la sesión. Módulos ocultos para todos salvo el propietario: `modulosOcultosApp`
+(hoy `whatsapp`).
 
 Datos que mandan sobre el rol en `usuarios/{uid}`: `rol`, `empresa_id`, `empresa_ids[]`
 (multi-sede), `modulos_permitidos[]`, `es_plataforma_admin`, `activo`, y claims
@@ -1108,7 +1114,7 @@ reglas tienen una excepción para una cuenta demo concreta.
 | 9 | Secretos con valor por defecto (`JWT_SECRET`, `RESERVAS_TOKEN_SECRET`, `STRIPE_SYNC_SECRET`, `fluix-migrate-2026`) | ✅ Eliminados (secreto `RESERVAS_TOKEN_SECRET` obligatorio) |
 | 10 | Endpoints de prueba: `testEmail` (relay de email abierto), `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe` | ✅ Eliminados. `simularCompraEbook` se mantiene (exige admin de plataforma) |
 | 11 | ⚠️ Anti fuerza bruta (`verificarLoginIntento`) inútil y permite bloquear cuentas ajenas; 2FA solo en cliente | Pendiente |
-| 12 | ⚠️ Webhook de WhatsApp sin verificar la firma de Meta (`X-Hub-Signature-256`): cualquiera puede inyectar mensajes (y gastar IA) | Pendiente: necesita el *App Secret* de Meta como secreto |
+| 12 | Webhook de WhatsApp sin verificar la firma de Meta (`X-Hub-Signature-256`): cualquiera puede inyectar mensajes (y gastar IA) | Mitigado: WhatsApp **apagado** (parámetro `WHATSAPP_ACTIVO=false`; el webhook no procesa nada y los envíos se niegan) y oculto en la app. Antes de encenderlo: verificar la firma (*App Secret* de cada app de Meta) |
 | 13 | ⚠️ Claves `AIza…` en el repo (4 además de Firebase) y la de Google Reviews en Firestore | Comprobar en Google Cloud que están restringidas por app/referrer y API |
 | 14 | ⚠️ Cuentas personales/demo escritas en el código (`pantalla_dashboard.dart`, `firestore.rules`, `index.ts`, `resend_service.ts`, `tareasFunciones.ts`…) | Pendiente: mover a configuración |
 | 15 | ⚠️ Los compañeros de empresa (incluido `staff`) pueden leer los `datos_nomina` de otros | Pendiente: mover `datos_nomina` a una subcolección solo admin |
@@ -1117,8 +1123,8 @@ reglas tienen una excepción para una cuenta demo concreta.
 | 19 | Un admin podía dar a sus empleados (o quitarles) acceso a **cualquier** empresa vía `empresa_ids`, y `empresas_acceso` no estaba protegido (y `authGuard` lo aceptaba) | ✅ Ver 4.3. 7 tests nuevos; con las reglas anteriores fallan 5 |
 | 20 | Callables sin comprobar empresa: `crearEmpleadoConCredenciales` (**cualquiera creaba un admin en cualquier empresa**), `remitirVerifactu` (enviar a la AEAT con el certificado ajeno), `publicarRespuestaGoogle`, `obtenerFichasNegocio`, `recuperarDireccionPedidoNazari`, `marcarPedidoWebNazariEnviado`, `enviarMensajePedidoWebNazari`, `enviarInformeFichajes`, `auditarStripeCatalogo` | ✅ `verificarAuthYEmpresa` / `verificarAdminEmpresa` |
 | 21 | Relays de correo y SMS abiertos: `enviarEmailsContactoInteres` (a cualquier dirección), `enviarResumenNazari` (pedidos con datos personales a cualquier correo, sin autenticar), `enviarOtpSms` (SMS de Twilio para cualquiera) | ✅ Lead recién creado + una vez; clave + destinatario fijo; solo el propio empleado |
-| 22 | 🔴 **`users.json` en el repo público:** exportación de Firebase Auth (≈3.070 usuarios: correo, nombre, `passwordHash`, `salt`), añadida el 20/10/2026 | Pendiente: borrar del repo **y del historial**, valorar notificación RGPD (AEPD, 72 h) y forzar cambio de contraseña si se teme por la clave de hash |
-| 23 | Varios clientes tienen `rol: propietario` (lo pone `crearCuentaConPlan`), y la app trata `propietario` como dueño de la plataforma (módulo «Admin» / «Panel de Plataforma») | Propuesta de migración a `admin` + `es_titular`, sin aplicar |
+| 22 | 🔴 **`users.json` en el repo público:** exportación de Firebase Auth (≈3.070 usuarios: correo, nombre, `passwordHash`, `salt`), añadida el 20/10/2026 | Borrado en la rama `ccr-ac7ed1b8-egj5kf` e ignorado en `.gitignore`. Pendiente: purgarlo del historial de las 16 ramas y valorar notificación RGPD (AEPD, 72 h) |
+| 23 | Varios clientes tenían `rol: propietario` (lo ponía `crearCuentaConPlan`) y veían el «Panel de Plataforma»; la app se autopromocionaba de rol | ✅ `propietario` = solo el dueño de Fluix; los clientes son `admin` (app y reglas ya lo aplican). Datos: `npm run migrate:roles -- --aplicar` |
 | 18 | ⚠️ **El bloqueo por falta de pago es solo visual** | Las reglas solo exigen suscripción válida en Gestión, Fiscal y Nóminas; el resto de colecciones de la empresa no se comprueban. Y si no existe `suscripcion/actual`, la app da acceso (`estado ?? 'ACTIVA'`). Se resuelve en la fase 3. |
 
 ### 16.2 Deuda técnica
