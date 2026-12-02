@@ -287,6 +287,8 @@ class _PedidoNazariCard extends StatelessWidget {
                   _badge(badgeLabel, badgeColor),
                   _badge(pagoLabel, pagoColor),
                   if (enviado) _badge('Enviado', const Color(0xFF0EA5E9)),
+                  if (data['emailConfirmacionEnviado'] == false || data['emailEnvioEnviado'] == false)
+                    _badge('Email falló', const Color(0xFFDC2626)),
                 ]),
               ),
               const SizedBox(width: 8),
@@ -861,6 +863,12 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
                 if (tsCreacion != null) _fila('Fecha pedido', _fmtLarga(tsCreacion), Icons.calendar_today_outlined),
                 if (tsPago != null) _fila('Fecha pago', _fmtLarga(tsPago), Icons.event_available_outlined),
                 if (tsEnvio != null) _fila('Fecha envío', _fmtLarga(tsEnvio), Icons.local_shipping_outlined),
+                // Resultado de los emails al cliente (lo guardan las Cloud Functions).
+                _fila('Email confirmación', _estadoEmail(_data['emailConfirmacionEnviado'], _data['emailConfirmacionError']),
+                    Icons.mark_email_read_outlined),
+                if (enviado || _data['emailEnvioEnviado'] != null)
+                  _fila('Email de envío', _estadoEmail(_data['emailEnvioEnviado'], _data['emailEnvioError']),
+                      Icons.forward_to_inbox_outlined),
               ]),
             ),
             const SizedBox(height: 10),
@@ -1114,6 +1122,12 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
       child,
     ]),
   );
+
+  String _estadoEmail(dynamic enviado, dynamic error) {
+    if (enviado == true) return 'Enviado ✓';
+    if (enviado == false) return 'Falló: ${error ?? 'error desconocido'}';
+    return 'Sin registro';
+  }
 
   Widget _fila(String label, String valor, IconData icon) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 3),
