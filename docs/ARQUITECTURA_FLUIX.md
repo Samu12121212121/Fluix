@@ -760,7 +760,8 @@ La app trata la revisión en `invoice_result_screen`.
 
 **170 funciones** (medido con script sobre `functions/src`): **45 callable** (`onCall`),
 **29 HTTP** (`onRequest`), **29 programadas**, **66 triggers de Firestore**, **1 trigger de
-Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
+Storage**. La app llama a **26** callables distintos. Todo en `europe-west1` salvo
+⚠️ `alertaStockBajo`, que no declara región y está en `us-central1` (moverla crea otra función).
 `index.ts` (6.235 líneas) agrupa 90 exports.
 
 ### 10.1 Programadas (29)
@@ -796,6 +797,7 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
 | `scheduledCierreAnualVacaciones` | 31/12 23:59 | Cierre anual de vacaciones |
 | `scheduledAlertaPreciosAntiguos` | 15/01 09:00 | Aviso de precios antiguos |
 | `fanNumero1Job` | día 1, 00:30 | Trofeo «fan n.º 1» |
+| `informeSaludDiario` | 08:00 Madrid | Informe de fallos de las últimas 24 h (sección 10.7) |
 
 ### 10.2 Callables (47)
 
@@ -806,7 +808,8 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
   `inicializarEmpresa`, `crearEmpleadoConCredenciales`, `sendResetPasswordEmail`.
 * **Fiscal/VeriFactu:** `processInvoice`, `calculateFiscalModel`, `firmarXMLVerifactu`,
   `remitirVerifactu`, `cerrarCaja`, `auditarStripeCatalogo`.
-* **Comunicación:** `enviarEmailConPdf`, `enviarEmailBienvenidaCliente`,
+* **Comunicación:** `enviarEmailConPdf`, `enviarEmailBienvenidaCliente` (⚠️ hasta el 02/12/2026 no se
+  exportaba en `index.ts`: la app la llamaba y fallaba),
   `enviarEmailsContactoInteres`, `reenviarConfirmacionReserva`, `enviarInformeFichajes`,
   `enviarDocumentacionFiniquito`, `enviarOtpSms`, `verificarOtpSms`,
   `enviarAlertaPruebaDespacho`, `enviarMensajeAdminWhatsApp`, `enviarPlantillaWhatsApp`,
@@ -824,6 +827,7 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
 * **Webhooks de pago:** `stripeWebhook` (suscripciones de Fluix, con firma live/test),
   `stripeWebhookTienda` (tiendas de clientes), `stripeWebhookNazari` (ebooks),
   `webhookPagoWeb` (la web de venta avisa de un pago con cabecera `X-Fluix-Secret`; notifica al propietario de la plataforma y, si se pide, crea la cuenta), `whatsappWebhook` (Meta).
+* **Webhook de email:** `resendWebhook` (rebotes, quejas, retrasos y fallos de Resend; sección 10.7).
 * **Checkout:** `crearCheckoutTienda`, `crearCheckoutNazari`, `crearLinkPackNazari`.
 * **Reservas públicas:** `gestionarReservaPublica`, `confirmarReserva`, `rechazarReserva`.
 * **Web/SEO:** `catalogoPublico`, `generarSitemap`, `ogProxy`, `getBlogEntry`, `getBlogLista`,
@@ -875,6 +879,79 @@ backend común, con IDs de empresa fijos en el código.
   `listarCuentasClientes`, `obtenerFichasNegocio`, `obtenerStatsPlataforma`, `storeGmbToken`,
   `vincularPropietarioAEmpresaExistente`, `calculateFiscalModel`. Pueden usarse desde scripts
   o la consola; no son necesariamente código muerto.
+
+### 10.7 Emails, cobros y webhooks: inventario y control de fallos (02/12/2026)
+
+**Problema que resuelve.** Durante semanas los clientes de Nazarí no recibieron emails y nadie
+lo vio: errores de Resend ignorados, funciones sin el secreto `RESEND_API_KEY` declarado y el
+webhook de Stripe de Nazarí respondiendo 400 a todo. Regla desde ahora: **ningún envío ni
+webhook puede fallar sin dejar rastro**.
+
+**Piezas** (`functions/src/`):
+
+| Pieza | Qué hace |
+|---|---|
+| `utils/saludEnvios.ts` → `registrarEnvioEmail()` | Tras **cada** envío: `console.error` si falla; en el documento afectado `<campo>Enviado`, `<campo>Id`, `<campo>At`, `<campo>Error`; y una línea en `registro_emails` (también los correctos, para enlazar rebotes). |
+| `utils/saludEnvios.ts` → `registrarIncidencia()` | Webhook rechazado, clave vacía, error procesando un pago o un checkout → `incidencias/{origen}_{tipo}_{AAAAMMDDHH}` con contador. |
+| `resend_service.ts` | `enviarEmail()` genérico. Si el remitente no es de un dominio verificado (`fluixtech.com`, ampliable con `RESEND_DOMINIOS_VERIFICADOS`) envía desde `noreply@fluixtech.com` con `reply_to` al original: antes Resend lo rechazaba. |
+| `resendWebhook` (HTTP) | Firma Svix con `RESEND_WEBHOOK_SECRET`. Guarda `email.bounced/complained/delivery_delayed/failed` en `eventos_resend` y marca el documento afectado (`<campo>Error: "Rebotado: …"`). |
+| `informeSaludDiario` (08:00) | Revisa 24 h y envía el resumen a `info@fluixtech.com` y a la bandeja/push de los usuarios con `es_plataforma_admin`. Histórico en `informes_salud/{AAAA-MM-DD}`. |
+
+Colecciones nuevas (solo backend; la regla general de `firestore.rules` las cierra a la app):
+`registro_emails`, `eventos_resend`, `incidencias`, `informes_salud`. Las tres primeras
+llevan `expira_en` (90 días) para una política TTL opcional.
+
+**Secretos.** `RESEND_API_KEY`, `STRIPE_SECRET_KEY_NAZARI`, `STRIPE_WEBHOOK_SECRET_NAZARI` y
+`RESEND_WEBHOOK_SECRET` están en Secret Manager y se declaran en `secrets:`. ⚠️ Las claves
+de Stripe de Fluix/tienda (`STRIPE_SECRET_KEY(_TEST)`, `STRIPE_WEBHOOK_SECRET(_TEST)`,
+`STRIPE_TIENDA_WEBHOOK_SECRET`), `FLUIX_WEBHOOK_SECRET`, `JWT_SECRET`,
+`RESERVAS_TOKEN_SECRET` y `STRIPE_SYNC_SECRET` se leen de `process.env` **sin declararse**:
+solo existen si se despliega con `functions/.env` (no versionado). La acción
+`deploy-functions.yml` **no tiene ese fichero**; desplegar desde ahí esas funciones las
+deja sin clave. Las tres últimas tienen además un valor por defecto escrito en el código
+(sección 16.1 n.º 3).
+
+**Inventario** (✗→✓ = no declaraba `RESEND_API_KEY` y ahora sí; «registro» = `registrarEnvioEmail`):
+
+| Función | Disparador | Secretos (`secrets:`) | `process.env` sin declarar | Si falla (ahora) |
+|---|---|---|---|---|
+| `stripeWebhookNazari` | HTTP Stripe (cuenta Nazarí) | RESEND, STRIPE_SECRET_KEY_NAZARI, STRIPE_WEBHOOK_SECRET_NAZARI | — | 400 + incidencia; error procesando → 200 + incidencia + `webhookError` en el pedido |
+| `stripeWebhook` | HTTP Stripe (Fluix) | ✗→✓ | STRIPE_SECRET_KEY(_TEST), STRIPE_WEBHOOK_SECRET(_TEST) | 400/500 + incidencia; en 500 libera la marca de idempotencia (antes el reintento se descartaba) |
+| `stripeWebhookTienda` | HTTP Stripe (tiendas) | ✗→✓ | STRIPE_SECRET_KEY(_TEST), STRIPE_TIENDA_WEBHOOK_SECRET, STRIPE_WEBHOOK_SECRET_TEST | Igual; confirmación al cliente → registro, `emailConfirmacion*` en `pedidos` |
+| `webhookPagoWeb` | HTTP (web de venta) | ✗→✓ | FLUIX_WEBHOOK_SECRET | 401 + incidencia; bienvenida → `emailBienvenida*` en la empresa |
+| `crearCheckoutNazari` | HTTP | STRIPE_SECRET_KEY_NAZARI | (respaldo STRIPE_SECRET_KEY) | 500 + incidencia |
+| `crearCheckoutTienda` / `crearLinkPackNazari` | HTTP | — | STRIPE_SECRET_KEY(_TEST) | 500 + incidencia |
+| `sincronizarPedidosNazari` | 02:00 | STRIPE_SECRET_KEY_NAZARI, RESEND | — | Por pedido; emails con registro |
+| `recuperarDireccionPedidoNazari` | callable | STRIPE_SECRET_KEY_NAZARI | — | HttpsError |
+| `sincronizarLibroStripe(Test)`, `migrarLibrosStripe`, `auditarStripeCatalogo` | trigger / HTTP / callable | — | STRIPE_SECRET_KEY(_TEST), STRIPE_SYNC_SECRET | Sin cambios (no cobran ni envían) |
+| `onPedidoNazariPagado` | update `pedidos_web_nazari` | RESEND | — | Ebooks y confirmación con registro (`emailEbook*`, `emailConfirmacion*`) |
+| `onNuevoPedidoWebNazariEmail` | update `pedidos_web_nazari` | RESEND | — | `emailNotificado` + `emailAvisoInterno*` |
+| `reenviarConfirmacionPedidoNazari`, `marcarPedidoWebNazariEnviado` | callable | RESEND | — | Devuelven el error + `emailConfirmacion*` / `emailEnvio*` |
+| `enviarMensajePedidoWebNazari` | callable | RESEND | — | HttpsError + `emailMensaje*` (antes `ok` siempre; ahora exige usuario de la empresa) |
+| `simularCompraEbook`, `enviarResumenNazari`, `testEmail` | HTTP (pruebas) | RESEND (testEmail no) | testEmail: RESEND_API_KEY | Devuelven el resultado |
+| `onPedidoEstadoCambiado` | update `pedidos` | RESEND | — | `emailEnvio*` + registro |
+| `onReservaConfirmada` / `onReservaCancelada` | update `reservas` | RESEND | — | `emailConfirmacion*` / `emailCancelacion*` |
+| `onReservaEstadoCambiadoEmail` | update `reservas` | RESEND | RESERVAS_TOKEN_SECRET | Igual; `email_cliente_notificado` solo si sale (antes siempre) |
+| `onJuanitaReservaEstadoCambiado` | update `reservas` | ✗→✓ | — | Igual (antes no salía ninguno y se marcaba notificado) |
+| `reenviarConfirmacionReserva` | callable | RESEND | — | HttpsError (antes `exito: true` siempre) |
+| `onNuevaReservaEmail`, `onNuevaNotificacionReserva`, `confirmarReserva`, `rechazarReserva` | create / HTTP | RESEND | RESERVAS_TOKEN_SECRET | Registro (antes el error de Resend se ignoraba) |
+| `onReservaPublicaCreada`, `gestionarReservaPublica`, `expirarReservasPublicas` | create / HTTP / 5 min | RESEND | JWT_SECRET | Registro, `emailAvisoNegocio*`, `emailConfirmacion*`, `emailCancelacion*` |
+| `onNuevoMensajeContacto`, `onMensajeContactoRespondido` | `contacto_web` | RESEND | — | `emailAvisoEmpresa*`, `emailRespuesta*` |
+| `enviarCampanaEmail` | update `campanas_email` | ✗→✓ | — | `estado: fallida` si no sale ninguno, `total_fallidos`, `error_mensaje` |
+| `alertaStockBajo` (us-central1) | update `catalogo` | ✗→✓ | — | `emailAlertaStock*` |
+| `enviarEmailConPdf`, `enviarInformeFichajes`, `enviarDocumentacionFiniquito`, `enviarEmailsContactoInteres` | callable | ✗→✓ | — | HttpsError / flags + registro (`enviarInformeFichajes` ahora exige usuario de la empresa) |
+| `crearCuentaConPlan`, `vincularPropietarioAEmpresaExistente` | callable | ✗→✓ | — | `emailBienvenida*` en la empresa; `crearCuentaConPlan` devuelve `emailBienvenidaEnviado` |
+| `crearEmpleadoConCredenciales` | callable | RESEND | — | Devuelve `emailEnviado`; `emailBienvenida*` en el usuario |
+| `onInvitacionCreada`, `sendResetPasswordEmail`, `onNuevoContactoSoporte` | create / callable | ✗→✓ | — | Registro (+ `email_error`, HttpsError, `emailSoporte*`) |
+| `enviarEmailBienvenidaCliente` | callable (⚠️ no se exportaba) | ✗→✓ | — | HttpsError + `emailBienvenida*`; ahora exige usuario de la empresa |
+| `resendWebhook` | HTTP Resend | RESEND_WEBHOOK_SECRET | — | 401 + incidencia; 500 si falta la clave (Resend reintenta) |
+| `informeSaludDiario` | 08:00 | RESEND | — | Si no sale el email queda en `registro_emails` (y en el informe siguiente) |
+
+⚠️ **Emails de reserva duplicados (no corregido):** un cambio de `estado` a confirmada/cancelada
+dispara a la vez `onReservaConfirmada`/`onReservaCancelada` (index.ts), `onReservaEstadoCambiadoEmail`
+y, en Juanita, `onJuanitaReservaEstadoCambiado`; y `confirmarReserva`/`rechazarReserva` envían
+además el suyo. El cliente puede recibir el mismo email 2–3 veces. Conviene dejar un único
+disparador.
 
 ---
 
