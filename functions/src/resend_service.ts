@@ -78,6 +78,32 @@ function getResend(): Resend {
 
 const DEFAULT_FROM = "Fluix CRM <noreply@fluixtech.com>";
 
+// Dominios verificados en Resend. Si un email sale con un remitente de otro
+// dominio (p. ej. el correo de la empresa), Resend lo rechaza. Por eso, en ese
+// caso se envía desde noreply@fluixtech.com y las respuestas van al remitente
+// original (reply_to). Se puede ampliar con la variable RESEND_DOMINIOS_VERIFICADOS
+// (lista separada por comas) si se verifica otro dominio en Resend.
+function dominiosVerificados(): string[] {
+  const extra = (process.env.RESEND_DOMINIOS_VERIFICADOS || "")
+    .split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
+  return ["fluixtech.com", ...extra];
+}
+
+/** Devuelve un remitente aceptable por Resend y el reply_to que corresponda. */
+export function remitenteSeguro(from: string, replyTo?: string): { from: string; replyTo?: string } {
+  const m = from.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
+  const direccion = (m ? m[2] : from).trim();
+  const nombre = (m ? m[1] : "").trim();
+  const dominio = (direccion.split("@")[1] || "").toLowerCase();
+  const ok = dominiosVerificados().some((d) => dominio === d || dominio.endsWith(`.${d}`));
+  if (ok) return { from, replyTo };
+  console.warn(`[resend] Remitente ${direccion} no verificado: se envía desde noreply@fluixtech.com con reply_to`);
+  return {
+    from: `${nombre || "Fluix CRM"} <noreply@fluixtech.com>`,
+    replyTo: replyTo || (direccion.includes("@") ? direccion : undefined),
+  };
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // FUNCIÓN BASE
 // ──────────────────────────────────────────────────────────────────────────────
@@ -92,13 +118,14 @@ async function enviar(opts: {
 }): Promise<EmailResult> {
   try {
     const resend = getResend();
+    const remitente = remitenteSeguro(opts.from || DEFAULT_FROM, opts.replyTo);
     const payload: any = {
-      from: opts.from || DEFAULT_FROM,
+      from: remitente.from,
       to: opts.to,
       subject: opts.subject,
       html: opts.html,
     };
-    if (opts.replyTo) payload.reply_to = opts.replyTo;
+    if (remitente.replyTo) payload.reply_to = remitente.replyTo;
     if (opts.attachments && opts.attachments.length > 0) {
       payload.attachments = opts.attachments.map((a) => ({
         filename: a.filename,
@@ -116,6 +143,22 @@ async function enviar(opts: {
     console.error("❌ Resend excepción:", e.message);
     return { exito: false, error: e.message };
   }
+}
+
+/**
+ * Envío genérico (HTML libre, adjuntos opcionales). Nunca lanza excepción:
+ * devuelve { exito, id, error }. Quien llama DEBE comprobar `exito`
+ * (ver utils/saludEnvios.ts → registrarEnvioEmail).
+ */
+export async function enviarEmail(opts: {
+  from?: string;
+  to: string;
+  subject: string;
+  html: string;
+  attachments?: AttachmentResend[];
+  replyTo?: string;
+}): Promise<EmailResult> {
+  return enviar(opts);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
