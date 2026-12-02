@@ -2137,9 +2137,9 @@ class BotonFormatoTexto extends StatelessWidget {
   void _aplicar() {
     final sel = ctrl.selection;
     final txt = ctrl.text;
-    if (!sel.isValid) return;
-    final start = sel.start < 0 ? txt.length : sel.start;
-    final end   = sel.end   < 0 ? txt.length : sel.end;
+    // Si aún no se ha tocado el campo (sin cursor), se escribe al final.
+    final start = (!sel.isValid || sel.start < 0) ? txt.length : sel.start;
+    final end   = (!sel.isValid || sel.end   < 0) ? txt.length : sel.end;
     final selected = txt.substring(start, end);
     String nuevo;
     int cursorPos;
