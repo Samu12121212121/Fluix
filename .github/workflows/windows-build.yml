@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['.github/workflows/windows-build.yml', 'windows/CMakeLists.txt']
+    paths: ['.github/workflows/windows-build.yml', 'windows/CMakeLists.txt', 'pubspec.yaml']
 
 jobs:
   build:
