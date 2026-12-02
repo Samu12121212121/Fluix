@@ -26,6 +26,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import Stripe from "stripe";
 import { enviarDescargaEbook, enviarPdfGenerico } from "./resend_service";
 import { enviarNotificacionEmpresa } from "./utils/notificaciones";
+import { registrarEnvioEmail, registrarIncidencia, resultadoDeError } from "./utils/saludEnvios";
 
 const db = admin.firestore();
 const REGION = "europe-west1";
@@ -59,10 +60,13 @@ async function _entregarEbooks(opts: {
   nombre: string;
   items: Array<{ catalogo_id: string; titulo?: string }>;
   referencia: string; // session_id o pedido_id
-}): Promise<{ entregados: number; omitidos: number }> {
+  /** Pedido donde dejar constancia (emailEbookEnviado / emailEbookError). */
+  pedidoRef?: admin.firestore.DocumentReference;
+}): Promise<{ entregados: number; omitidos: number; fallidos: number }> {
   const { email, nombre, items, referencia } = opts;
-  if (!email || !items.length) return { entregados: 0, omitidos: 0 };
-  let entregados = 0, omitidos = 0;
+  if (!email || !items.length) return { entregados: 0, omitidos: 0, fallidos: 0 };
+  let entregados = 0, omitidos = 0, fallidos = 0;
+  const errores: string[] = [];
 
   for (const item of items) {
     const slugId = item.catalogo_id;
@@ -97,8 +101,9 @@ async function _entregarEbooks(opts: {
     const token = genToken();
     const expiracion = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 días
 
+    let descargaRef: admin.firestore.DocumentReference;
     try {
-      await db.collection("empresas").doc(EID)
+      descargaRef = await db.collection("empresas").doc(EID)
         .collection("descargas_ebook")
         .add({
           token,
@@ -117,7 +122,8 @@ async function _entregarEbooks(opts: {
         });
     } catch (e) {
       console.error(`_entregarEbooks: error guardando token para ${slugId}:`, e);
-      omitidos++;
+      fallidos++;
+      errores.push(`${libroTitulo}: no se pudo crear el enlace`);
       continue;
     }
 
@@ -126,24 +132,41 @@ async function _entregarEbooks(opts: {
     const downloadUrl = `${BASE_URL}/descarga.html?token=${token}`
       + `&titulo=${encodeURIComponent(libroTitulo)}`
       + `&autor=${encodeURIComponent(libroAutor)}`;
-    try {
-      await enviarDescargaEbook({
-        to: email,
-        clienteNombre: nombre || email,
-        libroTitulo,
-        libroAutor,
-        downloadUrl,
-        fechaExpiracion: expiracion.toLocaleDateString("es-ES"),
-        maxDescargas: 3,
-      });
+    // Antes se contaba como entregado aunque Resend rechazara el email.
+    const r = await enviarDescargaEbook({
+      to: email,
+      clienteNombre: nombre || email,
+      libroTitulo,
+      libroAutor,
+      downloadUrl,
+      fechaExpiracion: expiracion.toLocaleDateString("es-ES"),
+      maxDescargas: 3,
+    }).catch(resultadoDeError);
+    const ok = await registrarEnvioEmail({
+      funcion: "nazariEbooks/_entregarEbooks", tipo: "descarga_ebook",
+      destinatario: email, resultado: r, empresaId: EID,
+      ref: descargaRef, campo: "email",
+    });
+    if (ok) {
       entregados++;
-      console.log(`✅ Token generado para ${email} — ${libroTitulo}`);
-    } catch (e) {
-      console.error(`Error enviando email descarga a ${email}:`, e);
-      omitidos++;
+      console.log(`✅ Enlace de descarga enviado a ${email} — ${libroTitulo}`);
+    } else {
+      fallidos++;
+      errores.push(`${libroTitulo}: ${r.error || "error de Resend"}`);
     }
   }
-  return { entregados, omitidos };
+
+  if (opts.pedidoRef && (entregados > 0 || fallidos > 0)) {
+    await opts.pedidoRef.update(fallidos > 0
+      ? { emailEbookEnviado: false, emailEbookError: errores.join(" | ").slice(0, 1000) }
+      : {
+          emailEbookEnviado: true,
+          emailEbookError: admin.firestore.FieldValue.delete(),
+          emailEbookAt: admin.firestore.FieldValue.serverTimestamp(),
+        }
+    ).catch((e) => console.error("_entregarEbooks: no se pudo guardar el estado en el pedido:", e));
+  }
+  return { entregados, omitidos, fallidos };
 }
 
 // ── Helper: email de confirmación al cliente ──────────────────────────────────
@@ -222,19 +245,10 @@ async function _enviarConfirmacionPedido(opts: {
   // Dejar constancia en el pedido: antes un fallo de Resend no se veía en ningún sitio.
   const pedidoRef = db.collection("empresas").doc(EID)
     .collection("pedidos_web_nazari").doc(pedidoId);
-  if (resultado.exito) {
-    await pedidoRef.update({
-      emailConfirmacionEnviado: true,
-      emailConfirmacionId: resultado.id || null,
-      emailConfirmacionAt: admin.firestore.FieldValue.serverTimestamp(),
-    }).catch(() => undefined);
-  } else {
-    console.error(`[Nazarí] Confirmación a ${email} fallida:`, resultado.error);
-    await pedidoRef.update({
-      emailConfirmacionEnviado: false,
-      emailConfirmacionError: resultado.error || "Error de Resend",
-    }).catch(() => undefined);
-  }
+  await registrarEnvioEmail({
+    funcion: "nazariEbooks/_enviarConfirmacionPedido", tipo: "confirmacion_pedido",
+    destinatario: email, resultado, empresaId: EID, ref: pedidoRef, campo: "emailConfirmacion",
+  });
   return { exito: resultado.exito, error: resultado.error };
 }
 
@@ -675,6 +689,12 @@ export const stripeWebhookNazari = onRequest(
     const secret = webhookSecret();
     if (!secret || !sig) {
       console.error(`[stripeWebhookNazari] Falta ${!secret ? "STRIPE_WEBHOOK_SECRET_NAZARI" : "cabecera stripe-signature"}`);
+      if (!secret) {
+        await registrarIncidencia({
+          origen: "stripeWebhookNazari", tipo: "sin_clave",
+          detalle: "STRIPE_WEBHOOK_SECRET_NAZARI vacío: se rechazan todos los eventos", empresaId: EID,
+        });
+      }
       res.status(400).send("Missing signature"); return;
     }
 
@@ -687,6 +707,11 @@ export const stripeWebhookNazari = onRequest(
     } catch (err: any) {
       console.error("Webhook signature error:", err.message,
         `(secreto: ${secret.slice(0, 6)}…, longitud ${secret.length})`);
+      await registrarIncidencia({
+        origen: "stripeWebhookNazari", tipo: "firma_invalida",
+        detalle: `Firma inválida: ${err.message}. ¿El endpoint de Stripe apunta aquí y STRIPE_WEBHOOK_SECRET_NAZARI es su clave?`,
+        empresaId: EID,
+      });
       res.status(400).send(`Webhook Error: ${err.message}`);
       return;
     }
@@ -778,6 +803,7 @@ export const stripeWebhookNazari = onRequest(
           nombre,
           items: orden.items || [],
           referencia: session.id,
+          pedidoRef: ordenRef,
         });
 
         // Email de confirmación al cliente (libros físicos — ebooks ya tienen su propio email)
@@ -868,6 +894,16 @@ export const stripeWebhookNazari = onRequest(
         }
       } catch (e) {
         console.error("Error procesando checkout.session.completed:", e);
+        // Se responde 200 igualmente (un reintento duplicaría ebooks y emails),
+        // pero queda constancia para el informe diario y en el propio pedido.
+        await registrarIncidencia({
+          origen: "stripeWebhookNazari", tipo: "error_procesando",
+          detalle: `Orden ${ordenId} (${session.id}): ${e instanceof Error ? e.message : String(e)}`,
+          empresaId: EID, docPath: `empresas/${EID}/pedidos_web_nazari/${ordenId}`,
+        });
+        await db.collection("empresas").doc(EID).collection("pedidos_web_nazari").doc(ordenId)
+          .update({ webhookError: e instanceof Error ? e.message : String(e) })
+          .catch(() => undefined);
       }
     }
 
@@ -986,6 +1022,7 @@ export const onPedidoNazariPagado = onDocumentUpdated(
       nombre,
       items,
       referencia: `transferencia_${event.params.pedidoId}`,
+      pedidoRef: event.data!.after.ref,
     });
 
     // Email de confirmación al cliente (libros físicos)
@@ -1150,6 +1187,7 @@ export const simularCompraEbook = onRequest(
         nombre: nombre || "Simulación Propietario",
         items: [{ catalogo_id }],
         referencia: `simulacion_${pedidoRef.id}`,
+        pedidoRef,
       });
 
       res.json({
@@ -1330,7 +1368,7 @@ export const sincronizarPedidosNazari = onSchedule(
 
         // Entregar ebooks si los hay
         const orden = doc.data();
-        await _entregarEbooks({ email, nombre, items: orden.items || [], referencia: d.stripe_session_id });
+        await _entregarEbooks({ email, nombre, items: orden.items || [], referencia: d.stripe_session_id, pedidoRef: doc.ref });
 
         // Confirmación al cliente (libros físicos): el webhook no llegó, así que
         // nadie se la había enviado.

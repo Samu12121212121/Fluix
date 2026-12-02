@@ -13,6 +13,7 @@
 import * as admin from "firebase-admin";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { enviarPdfGenerico } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION     = "europe-west1";
 const NAZARI_EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
@@ -215,11 +216,19 @@ export const onNuevoPedidoWebNazariEmail = onDocumentUpdated(
             emailNotificado:   true,
             emailNotificadoAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-      } else {
-        console.error(`❌ [nazariPedidoEmail] Resend error para ${pedidoId}:`, result.error);
       }
+      await registrarEnvioEmail({
+        funcion: "onNuevoPedidoWebNazariEmail", tipo: "aviso_pedido_pagado",
+        destinatario: NOTIFY_TO, resultado: result, empresaId: NAZARI_EID,
+        ref: event.data!.after.ref, campo: "emailAvisoInterno",
+      });
     } catch (err) {
       console.error(`❌ [nazariPedidoEmail] fallo para pedido ${pedidoId}:`, err);
+      await registrarEnvioEmail({
+        funcion: "onNuevoPedidoWebNazariEmail", tipo: "aviso_pedido_pagado",
+        destinatario: NOTIFY_TO, resultado: resultadoDeError(err), empresaId: NAZARI_EID,
+        ref: event.data!.after.ref, campo: "emailAvisoInterno",
+      });
     }
   }
 );
