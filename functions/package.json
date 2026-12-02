@@ -13,6 +13,7 @@
     "migrate:fase1": "ts-node --project scripts/tsconfig.scripts.json scripts/migrate_fase1.ts",
     "migrate:reservas": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_reservas.ts",
     "migrate:secretos": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_secretos.ts",
+    "migrate:roles": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_roles.ts",
     "migrate:profesionales": "ts-node --project scripts/tsconfig.scripts.json scripts/generar_profesionales_publicos.ts",
     "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts test/disponibilidad.test.ts",
     "test:stripe": "node --test --require ts-node/register test/stripe_webhook.test.ts",

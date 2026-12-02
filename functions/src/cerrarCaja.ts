@@ -13,7 +13,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { verificarAuthYEmpresa } from "./utils/authGuard";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 
 const db = admin.firestore();
 const REGION = "europe-west1";
@@ -40,8 +40,8 @@ export const cerrarCaja = onCall(
 
     if (!empresaId) throw new HttpsError("invalid-argument", "empresaId requerido");
 
-    // ── Auth: el usuario debe pertenecer a la empresa ─────────────────────────
-    const uid = await verificarAuthYEmpresa(request, empresaId);
+    // ── Auth: el TPV (y su cierre) es solo para el admin de la empresa ────────
+    const uid = await verificarAdminEmpresa(request, empresaId);
 
     // ── Calcular rango del día (Madrid / hora servidor) ───────────────────────
     const ahora = new Date();

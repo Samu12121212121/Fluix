@@ -341,7 +341,9 @@ export const crearCuentaConPlan = onCall(
         nombre: nombrePropietario || nombreEmpresa,
         correo: email,
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
         modulos_personalizados: null,
@@ -926,7 +928,9 @@ export const vincularPropietarioAEmpresaExistente = onCall(
         nombre: nombrePropietario || empresaData.nombre || email,
         correo: email.toLowerCase().trim(),
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_vinculacion: admin.firestore.FieldValue.serverTimestamp(),
         ...(cuentaNueva && {
