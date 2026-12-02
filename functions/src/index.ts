@@ -5207,7 +5207,13 @@ export const crearCheckoutTienda = onRequest(
       if (empresaKey) secretKey = empresaKey;
     } catch (_) { /* usa la global como fallback */ }
 
-    if (!secretKey) { res.status(500).json({ error: "Pagos no configurados" }); return; }
+    if (!secretKey) {
+      await registrarIncidencia({
+        origen: "crearCheckoutTienda", tipo: "sin_clave",
+        detalle: "Sin clave de Stripe (STRIPE_SECRET_KEY / integraciones/stripe): no se puede cobrar", empresaId,
+      });
+      res.status(500).json({ error: "Pagos no configurados" }); return;
+    }
 
     const stripe = new Stripe(secretKey, { apiVersion: "2024-06-20" });
 
@@ -5255,6 +5261,11 @@ export const crearCheckoutTienda = onRequest(
       res.status(200).json({ url: session.url });
     } catch (error: any) {
       console.error("❌ Error creando checkout tienda:", error.message);
+      if (!(error.message?.includes("no encontrado") || error.message?.includes("no disponible"))) {
+        await registrarIncidencia({
+          origen: "crearCheckoutTienda", tipo: "error_checkout", detalle: String(error.message), empresaId,
+        });
+      }
       res.status(error.message?.includes("no encontrado") || error.message?.includes("no disponible") ? 404 : 500)
         .json({ error: error.message || "Error creando sesión de pago" });
     }
@@ -5999,6 +6010,7 @@ export const crearLinkPackNazari = onRequest(
       res.status(200).json({ url: paymentLink.url, precio_pack: precioPackStr, precio_original: precioOriginalStr, libros_count: libros.length });
     } catch (e: any) {
       console.error("❌ crearLinkPackNazari:", e.message);
+      await registrarIncidencia({ origen: "crearLinkPackNazari", tipo: "error_checkout", detalle: String(e.message) });
       res.status(500).json({ error: e.message || "Error interno" });
     }
   }

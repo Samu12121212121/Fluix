@@ -674,6 +674,10 @@ export const crearCheckoutNazari = onRequest(
       res.json({ url: session.url });
     } catch (err: any) {
       console.error("crearCheckoutNazari error:", err.message);
+      // Un cliente no ha podido pagar: que llegue al informe diario.
+      await registrarIncidencia({
+        origen: "crearCheckoutNazari", tipo: "error_checkout", detalle: String(err.message), empresaId: EID,
+      });
       res.status(500).json({ error: err.message });
     }
   }
