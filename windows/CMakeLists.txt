@@ -47,6 +47,12 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_options(${TARGET} PRIVATE /EHsc)
   target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
+  # Visual Studio 2026 (MSVC 14.5x) rompe plugins antiguos:
+  #  - audioplayers / local_auth / permission_handler usan <experimental/coroutine>
+  #    (STL1011 ahora es error salvo que se silencie).
+  #  - firebase_auth dispara el aviso C4238, que con /WX pasa a ser error.
+  target_compile_definitions(${TARGET} PRIVATE "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
+  target_compile_options(${TARGET} PRIVATE /wd"4238")
 endfunction()
 
 # Flutter library and tool build rules.

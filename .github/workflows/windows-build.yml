@@ -5,13 +5,13 @@ name: Windows — Build
 # Solo compila: no publica ni despliega nada.
 #
 # Se lanza a mano (Actions → «Windows — Build» → Run workflow) o al cambiar
-# este fichero en una rama claude/**.
+# este fichero o el CMake de Windows en una rama claude/**.
 
 on:
   workflow_dispatch:
   push:
     branches: ['claude/**']
-    paths: ['.github/workflows/windows-build.yml']
+    paths: ['.github/workflows/windows-build.yml', 'windows/CMakeLists.txt']
 
 jobs:
   build:
