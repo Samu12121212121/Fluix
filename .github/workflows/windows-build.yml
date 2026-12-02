@@ -1,0 +1,56 @@
+name: Windows — Build
+
+# Compila la app de escritorio para Windows y la deja como artefacto .zip
+# (carpeta lista para descomprimir y abrir Fluix.exe).
+# Solo compila: no publica ni despliega nada.
+#
+# Se lanza a mano (Actions → «Windows — Build» → Run workflow) o al cambiar
+# este fichero en una rama claude/**.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/windows-build.yml']
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.3'
+          channel: 'stable'
+          cache: true
+
+      - name: Dependencias
+        run: flutter pub get
+
+      - name: Compilar Windows (release)
+        run: flutter build windows --release
+
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value -replace '\+', '_build'
+          $release = "build/windows/x64/runner/Release"
+          # Runtime de Visual C++: sin estas DLL la app no arranca en PCs que no lo tengan instalado.
+          foreach ($dll in 'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            Copy-Item "C:\Windows\System32\$dll" $release -ErrorAction SilentlyContinue
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zip = "dist/FluixCRM-Windows-$version.zip"
+          Compress-Archive -Path "$release/*" -DestinationPath $zip
+          "ZIP_NAME=FluixCRM-Windows-$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: dist/*.zip
+          retention-days: 14
