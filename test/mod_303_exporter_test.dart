@@ -83,18 +83,22 @@ void main() {
     // Base general: 1000.00€ -> 100000 céntimos, campo 31-45 (15)
     expect(tipo2.substring(30, 45), '000000000100000');
 
-    // Cuota repercutida total: 210.00€ -> 21000 céntimos, campo 46-60 (15)
+    // Casilla 02 — Cuota al 21%: 210.00€ -> 21000 céntimos, campo 46-60 (15)
     expect(tipo2.substring(45, 60), '000000000021000');
 
-    // Base soportada deducible: 500.00€ -> 50000 céntimos, campo 61-75 (15)
-    expect(tipo2.substring(60, 75), '000000000050000');
+    // Casillas 03-08 (10%, 4% y exento) a cero: no hay ventas a esos tipos.
+    // Antes el signo y el resultado se escribían encima de la casilla 05.
+    expect(tipo2.substring(60, 150), '0' * 90);
 
-    // Cuota soportada deducible: 105.00€ -> 10500 céntimos, campo 76-90 (15)
-    expect(tipo2.substring(75, 90), '000000000010500');
+    // Base soportada deducible: 500.00€ -> 50000 céntimos, campo 151-165 (15)
+    expect(tipo2.substring(150, 165), '000000000050000');
 
-    // Resultado: 210 - 105 = +105€; signo en pos 91, valor en 92-106
-    expect(tipo2.substring(90, 91), '+');
-    expect(tipo2.substring(91, 106), '000000000010500');
+    // Cuota soportada deducible: 105.00€ -> 10500 céntimos, campo 166-180 (15)
+    expect(tipo2.substring(165, 180), '000000000010500');
+
+    // Resultado: 210 - 105 = +105€; signo en pos 181, valor en 182-196
+    expect(tipo2.substring(180, 181), '+');
+    expect(tipo2.substring(181, 196), '000000000010500');
   });
 }
 

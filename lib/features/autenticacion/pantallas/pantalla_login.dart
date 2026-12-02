@@ -91,7 +91,12 @@ class _PantallaLoginState extends State<PantallaLogin> {
     return Container(
       color: _darkBg,
       padding: const EdgeInsets.all(56),
-      child: Column(
+      // En ventanas bajas (p. ej. 800×600 en Windows) el contenido no cabía y
+      // se desbordaba: ahora se desplaza, y si cabe se reparte como antes.
+      child: LayoutBuilder(builder: (context, c) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: c.maxHeight),
+          child: IntrinsicHeight(child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -140,7 +145,9 @@ class _PantallaLoginState extends State<PantallaLogin> {
             style: TextStyle(fontSize: 13, color: Color(0xFF9AA7BF)),
           ),
         ],
-      ),
+      )),
+        ),
+      )),
     );
   }
 
@@ -242,8 +249,12 @@ class _PantallaLoginState extends State<PantallaLogin> {
             },
           ),
           const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          // Wrap: en paneles estrechos el enlace baja de línea en vez de desbordar.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 2,
             children: [
               const Text('Contraseña', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _textDark)),
               TextButton(
@@ -293,7 +304,8 @@ class _PantallaLoginState extends State<PantallaLogin> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Iniciar sesión', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                        Flexible(child: Text('Iniciar sesión', overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
                         SizedBox(width: 10),
                         Icon(Icons.arrow_forward, size: 18, color: _green),
                       ],
@@ -307,10 +319,11 @@ class _PantallaLoginState extends State<PantallaLogin> {
 
   Widget _buildDivisor() => const Row(children: [
     Expanded(child: Divider(color: Color(0xFFE3E6EB))),
-    Padding(
+    Flexible(child: Padding(
       padding: EdgeInsets.symmetric(horizontal: 12),
-      child: Text('¿Aún no tienes cuenta?', style: TextStyle(fontSize: 13, color: _textMuted)),
-    ),
+      child: Text('¿Aún no tienes cuenta?', textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: _textMuted)),
+    )),
     Expanded(child: Divider(color: Color(0xFFE3E6EB))),
   ]);
 

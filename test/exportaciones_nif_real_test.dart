@@ -60,11 +60,9 @@ void main() {
         Operacion347(
           nifTercero: 'B22222222',
           nombreTercero: 'Cliente 347',
-          tipo: TipoOperacion347.venta,
-          baseImponibleAnual: 3000,
-          ivaAnual: 630,
+          clave: ClaveOperacion347.entregas,
           totalAnual: 3630,
-          numOperaciones: 2,
+          trimestres: ImportesTrimestral(t1: 3630),
           superaUmbral: true,
         ),
       ],
@@ -74,7 +72,7 @@ void main() {
       numDeclaraciones: 1,
     );
 
-    final txt = Mod347Exporter.generarFichero(
+    final txt = Mod347Exporter.generarFicheroTexto(
       nifDeclarante: 'B76543210',
       nombreDeclarante: 'Empresa Real SL',
       resumen: resumen,

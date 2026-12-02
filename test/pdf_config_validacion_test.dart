@@ -36,7 +36,8 @@ void main() {
   group('ConfigTipoDocPdf — mostrarPago por tipo', () {
     test('factura muestra pago', () => expect(ConfigTipoDocPdf.factura.mostrarPago, isTrue));
     test('rectificativa NO muestra pago', () => expect(ConfigTipoDocPdf.rectificativa.mostrarPago, isFalse));
-    test('presupuesto NO muestra pago', () => expect(ConfigTipoDocPdf.presupuesto.mostrarPago, isFalse));
+    // Desde la v1.0.30 el presupuesto muestra la forma de pago (IBAN).
+    test('presupuesto muestra pago', () => expect(ConfigTipoDocPdf.presupuesto.mostrarPago, isTrue));
     test('albarán NO muestra pago', () => expect(ConfigTipoDocPdf.albaran.mostrarPago, isFalse));
     test('fichajes NO muestra pago', () => expect(ConfigTipoDocPdf.fichajes.mostrarPago, isFalse));
   });

@@ -243,6 +243,10 @@ class Mod303Service {
   }
 
   /// Genera MOD 303 en formato AEAT descargable (legacy, compatibilidad)
+  /// OBSOLETO: formato propio que no sigue el diseño de registro de la AEAT
+  /// y pisa casillas (signo/resultado sobre la base al 4 %). Usar
+  /// [generarMod303Dr303e26v101].
+  @Deprecated('Usar generarMod303Dr303e26v101 (diseño oficial AEAT)')
   Future<String> generarMod303Descargable({
     required String empresaId,
     required String nifEmpresa,

@@ -268,6 +268,8 @@ class AntiguedadCalculator {
   static DateTime? calcularProximoCambio({
     required DateTime fechaInicioContrato,
     required String convenio,
+    /// Fecha de referencia (por defecto, hoy). Permite fijarla en los tests.
+    DateTime? hoy,
   }) {
     int periodoAnios;
     int? maxTramos;
@@ -290,7 +292,7 @@ class AntiguedadCalculator {
     }
 
     // Calcular cuántos tramos ya tiene
-    final ahora = DateTime.now();
+    final ahora = hoy ?? DateTime.now();
     final anios = aniosCompletos(fechaInicioContrato, ahora);
     final tramosActuales = (anios / periodoAnios).floor();
 

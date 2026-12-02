@@ -101,9 +101,9 @@ void main() {
 
       final hashOriginal = registro1.hash;
 
-      // Simular cambio en descripción (lo que cambiaría el hash)
-      // En realidad, no podemos cambiar el registro una vez creado,
-      // pero podemos crear uno con datos distintos y verificar hash diferente
+      // La huella (Orden HAC/1177/2024) cubre emisor, serie/número, fecha,
+      // tipo, cuota, importe total, huella anterior y fecha/hora de
+      // generación; la descripción NO forma parte. Se altera el importe.
 
       final registro2 = RegistroFacturacionAlta(
         nifEmisor: 'B76543210',
@@ -111,8 +111,8 @@ void main() {
         numeroFactura: '0001',
         fechaExpedicion: DateTime(2026, 1, 15),
         tipoFactura: TipoFacturaVeri.f1,
-        descripcion: 'Operación MODIFICADA', // Cambio
-        importeTotal: 1000.00,
+        descripcion: 'Operación MODIFICADA',
+        importeTotal: 1100.00, // Cambio en un campo de la huella
         cuotaTotal: 210.00,
         desglosePorTipo: {'21': 1000.00},
         claveRegimen: ClaveRegimen.general,

@@ -1028,8 +1028,10 @@ class _TabModelosFiscalesState extends State<TabModelosFiscales> {
 
       final mod303Service = Mod303Service();
 
-      // Generar fichero MOD 303
-      final contenido = await mod303Service.generarMod303Descargable(
+      // Generar fichero MOD 303 con el diseño oficial de la AEAT (DR303e26v101),
+      // el mismo que la pantalla Fiscal → Modelo 303. El exportador antiguo
+      // (generarMod303Descargable) mezclaba dos formatos y pisaba casillas.
+      final contenido = await mod303Service.generarMod303Dr303e26v101(
         empresaId: widget.empresaId,
         nifEmpresa: empresaConfig.nifNormalizado,
         anio: widget.anio,

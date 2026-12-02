@@ -262,16 +262,12 @@ class Mod303Exporter {
     r.setImporteCentimos(121, 135, d.baseExenta);   // Casilla 07 — Base 0%
     r.setImporteCentimos(136, 150, 0.0);            // Casilla 08 — Cuota 0% = 0
 
-    // Pos 91-91 (len 1): Signo resultado (+/-)
-    r.setAlpha(91, 91, d.resultado < 0 ? '-' : '+');
     // ── IVA SOPORTADO ────────────────────────────────────────────────────────
     // Base imponible soportada deducible
     r.setImporteCentimos(151, 165, d.baseSoportadaDeducible);
     // Cuota soportada deducible
     r.setImporteCentimos(166, 180, d.cuotaSoportadaDeducible);
 
-    // Pos 92-106 (len 15): Resultado en céntimos (valor absoluto)
-    r.setImporteCentimos(92, 106, d.resultado.abs());
     // ── RESULTADO ────────────────────────────────────────────────────────────
     // Signo resultado (+/-)
     r.setAlpha(181, 181, d.resultado < 0 ? '-' : '+');

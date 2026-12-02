@@ -139,9 +139,14 @@ void main() {
       // En España, el mínimo por descendientes se aplica al año completo
       final irpfAnualCorrecto = 30000 * pctConHijo / 100;
 
+      // Diciembre sin regularizar se habría retenido al tipo viejo.
+      final retencionDiciembreTipoViejo = (30000 / 12) * pctSinHijos / 100;
+      // Ajuste de diciembre respecto a esa retención: lo que falta (o sobra)
+      // para que el total del año sea el correcto.
+      final ajuste = irpfAnualCorrecto - totalRetenido - retencionDiciembreTipoViejo;
+
       // Se habrá retenido de más → ajuste negativo (devolver al trabajador)
-      // Se habrá retenido de más
-      expect(ajuste, lessThan(0)); // devolver al trabajador
+      expect(ajuste, lessThan(0));
     });
   });
 
