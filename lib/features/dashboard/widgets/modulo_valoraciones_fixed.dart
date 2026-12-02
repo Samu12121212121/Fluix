@@ -47,7 +47,8 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
     await _leerRatingCache();
     await _svc.borrarResenasDePrueba(widget.empresaId);
     await _cargarPagina(reset: true);
-    _sincronizarEnBackground();
+    // Sin sincronización automática con Google Places: cada apertura del
+    // módulo costaba una llamada de pago. Se sincroniza solo con el botón.
   }
 
   Future<void> _leerRatingCache() async {
