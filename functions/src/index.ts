@@ -1228,7 +1228,8 @@ export const onNuevoPedido = onDocumentCreated(
  * 4b. PEDIDO ENVIADO → email al cliente con resumen de envío
  */
 export const onPedidoEstadoCambiado = onDocumentUpdated(
-  { document: "empresas/{empresaId}/pedidos/{pedidoId}", region: REGION },
+  // RESEND_API_KEY: sin ella no se podía enviar ningún email desde aquí.
+  { document: "empresas/{empresaId}/pedidos/{pedidoId}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes  = event.data?.before.data();
     const despues = event.data?.after.data();
