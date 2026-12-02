@@ -74,6 +74,7 @@ jobs:
       - name: Tests de reservas, webhooks de Stripe y remitente de emails
         working-directory: functions
         run: |
+          npm run check:secretos
           npm run test:reservas
           npm run test:stripe
           npm run test:email

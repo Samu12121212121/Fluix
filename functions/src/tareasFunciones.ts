@@ -433,7 +433,7 @@ export const onNuevaSugerencia = onDocumentCreated(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const onNuevoContactoSoporte = onDocumentCreated(
-  { document: "contacto_soporte/{id}", region: REGION },
+  { document: "contacto_soporte/{id}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;

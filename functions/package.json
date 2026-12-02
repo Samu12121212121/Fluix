@@ -16,7 +16,8 @@
     "migrate:profesionales": "ts-node --project scripts/tsconfig.scripts.json scripts/generar_profesionales_publicos.ts",
     "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts test/disponibilidad.test.ts",
     "test:stripe": "node --test --require ts-node/register test/stripe_webhook.test.ts",
-    "test:email": "node --test --require ts-node/register test/email_remitente.test.ts"
+    "test:email": "node --test --require ts-node/register test/email_remitente.test.ts",
+    "check:secretos": "node scripts/comprobar_secretos.js"
   },
   "engines": {
     "node": "22"

@@ -584,7 +584,7 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
 // 3. Actualiza estado → 'enviada' | 'fallida' + total_enviados
 
 export const enviarCampanaEmail = onDocumentUpdated(
-  { document: "empresas/{empresaId}/campanas_email/{campanaId}", region: REGION },
+  { document: "empresas/{empresaId}/campanas_email/{campanaId}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes   = event.data?.before.data();
     const despues = event.data?.after.data();
@@ -916,7 +916,7 @@ export const onNuevoPedido = onDocumentCreated(
  * 4b. PEDIDO ENVIADO → email al cliente con resumen de envío
  */
 export const onPedidoEstadoCambiado = onDocumentUpdated(
-  { document: "empresas/{empresaId}/pedidos/{pedidoId}", region: REGION },
+  { document: "empresas/{empresaId}/pedidos/{pedidoId}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes  = event.data?.before.data();
     const despues = event.data?.after.data();
@@ -1800,11 +1800,11 @@ export const stripeWebhook = onRequest(
  * 12. ENVIAR EMAIL — Envía factura/nómina en PDF por email
  *
  * CONFIGURACIÓN REQUERIDA:
- *   RESEND_API_KEY en functions/.env
+ *   Secreto RESEND_API_KEY (Secret Manager, declarado en la función)
  *   Dominio verificado en https://resend.com/domains
  */
 export const enviarEmailConPdf = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { destinatario, asunto, cuerpoHtml, pdfBase64, nombreArchivo, empresaId } = request.data;
 
@@ -2466,7 +2466,7 @@ export const catalogoPublico = onRequest(
 // Se ignora si stock_minimo es 0 (sin control de stock configurado).
 //
 export const alertaStockBajo = onDocumentUpdated(
-  "empresas/{empresaId}/catalogo/{productoId}",
+  { document: "empresas/{empresaId}/catalogo/{productoId}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const before = event.data?.before.data();
     const after  = event.data?.after.data();
@@ -3262,7 +3262,7 @@ async function descargarArchivo(url: string): Promise<Buffer> {
  * documentos puede incluir: 'finiquito', 'carta_cese', 'certificado_sepe', 'ultima_nomina'
  */
 export const enviarDocumentacionFiniquito = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { finiquitoId, empresaId, emailDestino, documentos } = request.data;
 
@@ -4182,7 +4182,7 @@ function _calcularOpcionesEnvioNazariES(
 async function getNazariStripeConfig(isTest: boolean) {
   const key  = isTest ? stripeSecretKeyTest.value() : stripeSecretKey.value();
   const mode = isTest ? "TEST" : "LIVE";
-  if (!key) throw new Error(`STRIPE_SECRET_KEY${isTest ? "_TEST" : ""} no configurada — añádela a functions/.env`);
+  if (!key) throw new Error(`STRIPE_SECRET_KEY${isTest ? "_TEST" : ""} no configurada — créala con firebase functions:secrets:set`);
 
   const stripe = new Stripe(key, { apiVersion: "2024-06-20" });
 
@@ -4553,7 +4553,7 @@ const _crearCheckoutNazari_REMOVED = onRequest(
 // Respuesta: { url: "https://checkout.stripe.com/..." }
 // ─────────────────────────────────────────────────────────────────────────────
 export const crearCheckoutTienda = onRequest(
-  { region: REGION, cors: true },
+  { region: REGION, cors: true, secrets: ["STRIPE_SECRET_KEY"] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method Not Allowed" });
@@ -4661,7 +4661,7 @@ const _STRIPE_SYNC_FIELDS = new Set([
 ]);
 
 export const sincronizarLibroStripe = onDocumentWritten(
-  "empresas/{empresaId}/catalogo_web/{itemId}",
+  { document: "empresas/{empresaId}/catalogo_web/{itemId}", secrets: ["STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY_TEST"] },
   async (event) => {
     if (event.params.empresaId !== NAZARI_EMPRESA_ID) return;
     if (!stripeSecretKey.value()) return;
@@ -4841,7 +4841,7 @@ export const sincronizarLibroStripe = onDocumentWritten(
 //   "full"           → limpiar + crear_faltantes
 // ─────────────────────────────────────────────────────────────────────────────
 export const auditarStripeCatalogo = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["STRIPE_SECRET_KEY"] },
   async (request) => {
     // Solo permite usuarios autenticados de la empresa Nazarí
     if (!request.auth) throw new HttpsError("unauthenticated", "Autenticación requerida");
@@ -5000,7 +5000,7 @@ export const auditarStripeCatalogo = onCall(
 // =============================================================================
 
 export const crearLinkPackNazari = onRequest(
-  { region: REGION, timeoutSeconds: 120, memory: "256MiB", cors: false, invoker: "public" },
+  { region: REGION, timeoutSeconds: 120, memory: "256MiB", cors: false, invoker: "public", secrets: ["STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY_TEST"] },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).json({ error: "Method Not Allowed" }); return; }
 
@@ -5449,7 +5449,7 @@ export const enviarMensajePedidoWebNazari = onCall(
 // enviarInformeFichajes — envía el PDF de horas mensual por email (Resend)
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarInformeFichajes = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { empresaId, email, asunto, mes, año, pdfBase64, nombreArchivo } =
       request.data as {

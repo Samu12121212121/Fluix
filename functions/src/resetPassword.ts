@@ -21,7 +21,7 @@ import { enviarResetPassword } from "./resend_service";
 const REGION = "europe-west1";
 
 export const sendResetPasswordEmail = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { email } = request.data as { email?: string };
 

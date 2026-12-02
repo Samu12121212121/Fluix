@@ -401,7 +401,7 @@ export const recalcularStatsCliente = functions.https.onCall(
 // H. ENVIAR EMAIL DE BIENVENIDA A NUEVO CLIENTE — callable
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarEmailBienvenidaCliente = functions.https.onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     if (!request.auth?.uid) {
       throw new functions.https.HttpsError("unauthenticated", "No autenticado");

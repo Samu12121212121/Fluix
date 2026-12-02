@@ -117,7 +117,7 @@ async function llamarApiGmbRespuesta(
  * Publica la respuesta a una reseña directamente en Google Maps.
  */
 export const publicarRespuestaGoogle = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async (request) => {
     const { empresaId, valoracionId, texto } = request.data as {
       empresaId: string;
@@ -273,7 +273,7 @@ export const publicarRespuestaGoogle = onCall(
  * Se ejecuta cada 5 minutos para reintentar respuestas fallidas.
  */
 export const procesarRespuestasPendientes = onSchedule(
-  { schedule: "every 5 minutes", region: REGION },
+  { schedule: "every 5 minutes", secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async () => {
     const ahora = admin.firestore.Timestamp.now();
 
@@ -376,6 +376,7 @@ export const scheduledSincronizarResenas = onSchedule(
     schedule: "every 30 minutes",
     region: REGION,
     timeoutSeconds: 300,
+    secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
   },
   async () => {
     console.log("🔄 Iniciando sincronización periódica de reseñas GMB...");

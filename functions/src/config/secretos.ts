@@ -69,3 +69,5 @@ export const CORREO_CONTACTO_FLUIX = defineString("CORREO_CONTACTO_FLUIX", {
   default: "hola@fluixtech.com",
   description: "reply_to de los emails propios de Fluix (bienvenida, facturas de Fluix, reset de contraseña)",
 });
+/** Id del procesador de Document AI (ya estaba en Secret Manager). */
+export const DOCAI_PROCESSOR_ID = defineSecret("DOCAI_PROCESSOR_ID");

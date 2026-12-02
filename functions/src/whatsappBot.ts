@@ -2,6 +2,7 @@ import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Anthropic from "@anthropic-ai/sdk";
 import fetch from "node-fetch";
+import { ANTHROPIC_API_KEY } from "./config/secretos";
 import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { credencialesWhatsApp, empresaPorNumeroWhatsApp, verifyTokenValido } from "./whatsappCredenciales";
 
@@ -69,6 +70,7 @@ export const whatsappWebhook = onRequest(
     memory: "512MiB",
     timeoutSeconds: 30,
     cors: true,
+    secrets: ["ANTHROPIC_API_KEY"],
   },
   async (req, res) => {
     // ── GET: Verificación de Meta ──────────────────────────────────────────
@@ -308,7 +310,7 @@ Reglas:
     },
   }];
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = ANTHROPIC_API_KEY.value();
   if (!apiKey) { console.error("❌ ANTHROPIC_API_KEY no configurada"); return; }
 
   const anthropic = new Anthropic({ apiKey });

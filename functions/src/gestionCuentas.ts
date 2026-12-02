@@ -15,6 +15,8 @@
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { enviarEmail, NOMBRE_FLUIX, replyToFluix } from "./resend_service";
+import { FLUIX_WEBHOOK_SECRET, RESEND_API_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
 if (!admin.apps.length) admin.initializeApp();
@@ -199,7 +201,7 @@ async function enviarEmailBienvenida(
  * }
  */
 export const crearCuentaConPlan = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;
@@ -639,7 +641,7 @@ export const obtenerStatsPlataforma = onCall(
  * }
  */
 export const webhookPagoWeb = onRequest(
-  { region: REGION, cors: false },
+  { region: REGION, cors: false, secrets: [FLUIX_WEBHOOK_SECRET, RESEND_API_KEY] },
   async (req, res) => {
     // Solo POST
     if (req.method !== "POST") {
@@ -648,10 +650,9 @@ export const webhookPagoWeb = onRequest(
     }
 
     // Validar token secreto
-    const secretEnv = process.env.FLUIX_WEBHOOK_SECRET ?? "";
     const secretHeader = req.headers["x-fluix-secret"] as string | undefined;
 
-    if (!secretEnv || secretHeader !== secretEnv) {
+    if (!claveValida(secretHeader, FLUIX_WEBHOOK_SECRET.value())) {
       console.warn("🔒 Webhook rechazado: token inválido");
       res.status(401).json({ error: "No autorizado" });
       return;
@@ -868,7 +869,7 @@ export const webhookPagoWeb = onRequest(
  * }
  */
 export const vincularPropietarioAEmpresaExistente = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;

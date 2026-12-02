@@ -6,6 +6,7 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import fetch from "node-fetch";
+import { GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET } from "./config/secretos";
 import { verificarAuth, verificarAuthYEmpresa } from "./utils/authGuard";
 
 const REGION = "europe-west1";
@@ -83,8 +84,8 @@ export async function getValidGmbAccessToken(
     return tokens.access_token;
   }
 
-  const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID ?? "";
-  const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? "";
+  const clientId = GOOGLE_OAUTH_CLIENT_ID.value();
+  const clientSecret = GOOGLE_OAUTH_CLIENT_SECRET.value();
 
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -121,7 +122,7 @@ export async function getValidGmbAccessToken(
  * y los guarda cifrados en Secret Manager.
  */
 export const storeGmbToken = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async (request) => {
     const { empresaId, serverAuthCode } = request.data as {
       empresaId: string;
@@ -138,8 +139,8 @@ export const storeGmbToken = onCall(
       );
     }
 
-    const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID ?? "";
-    const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET ?? "";
+    const clientId = GOOGLE_OAUTH_CLIENT_ID.value();
+    const clientSecret = GOOGLE_OAUTH_CLIENT_SECRET.value();
 
     if (!clientId || !clientSecret) {
       throw new HttpsError(
@@ -205,7 +206,7 @@ export const storeGmbToken = onCall(
  * Lista todas las fichas de Google Business Profile del usuario.
  */
 export const obtenerFichasNegocio = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async (request) => {
     // ── AUTH GUARD ──
     verificarAuth(request);

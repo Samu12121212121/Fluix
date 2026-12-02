@@ -6,6 +6,7 @@ import pdfParse from "pdf-parse";
 import sharp from "sharp";
 import * as crypto from "crypto";
 import fetch from "node-fetch";
+import { ANTHROPIC_API_KEY, DOCAI_PROCESSOR_ID } from "../config/secretos";
 import {
   SYSTEM_PROMPT_INVOICE_ES,
   PROMPT_VERSION,
@@ -95,7 +96,7 @@ async function callDocumentAI(
   mimeType: string
 ): Promise<string> {
   const client = new DocumentProcessorServiceClient();
-  const processorId = process.env.DOCAI_PROCESSOR_ID!;
+  const processorId = DOCAI_PROCESSOR_ID.value();
   const encodedFile = fileBuffer.toString("base64");
 
   const [result] = await client.processDocument({
@@ -115,7 +116,7 @@ async function extractWithClaude(
   docaiEntities: Record<string, any>
 ): Promise<{ data: any; promptVersion: string }> {
   const anthropic = new Anthropic({
-    apiKey: process.env.ANTHROPIC_API_KEY!,
+    apiKey: ANTHROPIC_API_KEY.value(),
   });
 
   const today = new Date().toISOString().split("T")[0];
@@ -328,7 +329,7 @@ export const processInvoice = onCall(
     region: "europe-west1",
     memory: "1GiB",
     timeoutSeconds: 180,
-    secrets: ["ANTHROPIC_API_KEY", "DOCAI_PROCESSOR_ID"],
+    secrets: [ANTHROPIC_API_KEY, DOCAI_PROCESSOR_ID],
     cors: true,
   },
   async (request) => {

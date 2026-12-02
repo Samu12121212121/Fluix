@@ -24,7 +24,7 @@ const REGION = "europe-west1";
 // ── CLOUD FUNCTION ───────────────────────────────────────────────────────────
 
 export const onInvitacionCreada = onDocumentCreated(
-  { document: "invitaciones/{token}", region: REGION },
+  { document: "invitaciones/{token}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;
