@@ -177,7 +177,8 @@ async function revisarEmpresas(desde: admin.firestore.Timestamp, avisos: string[
       const correo = r.email_cliente || r.correo_cliente || r.usuario_email || r.cliente_email || r.email;
       if (!correo) continue;
       const estado = minus(r.estado);
-      const notificada = r.email_cliente_notificado === true;
+      // Notificada por la vía antigua o, si es cliente de la app, por push.
+      const notificada = r.email_cliente_notificado === true || r.clienteNotificadoPush === true;
       if (estado === "confirmada" && !notificada && r.emailConfirmacionEnviado !== true) {
         reservas.push(`${nombre} · reserva ${d.id} (${correo}): confirmada sin email al cliente` +
           (r.emailConfirmacionError ? ` (${r.emailConfirmacionError})` : " (no se intentó)"));

@@ -129,6 +129,14 @@ async function actividadNegocio(
 }
 
 /** Avisa al cliente por el canal que le corresponde (cuenta → app; si no → email). */
+/** Prefijo de los campos de estado del email al cliente, el mismo que revisa
+ *  el informe de salud diario (emailConfirmacionEnviado, emailCancelacionEnviado…). */
+export function campoEmailCliente(tipo: string): string {
+  if (tipo === "reserva_confirmada") return "emailConfirmacion";
+  if (tipo === "reserva_cancelada") return "emailCancelacion";
+  return "emailAvisoCliente";
+}
+
 async function avisarCliente(opts: {
   r: ReservaNormalizada;
   empresaId: string;
@@ -141,6 +149,9 @@ async function avisarCliente(opts: {
 }): Promise<void> {
   const { r } = opts;
   if (r.clienteUid) {
+    // Cliente de la app: se le avisa por push, no por email. Se deja marcado
+    // para que el informe de salud no lo cuente como «sin email».
+    await opts.ref?.update({ clienteNotificadoPush: true }).catch(() => undefined);
     await enviarNotifCliente({
       uid: r.clienteUid,
       titulo: opts.titulo,
@@ -156,7 +167,7 @@ async function avisarCliente(opts: {
     const resultado = await opts.email().catch(resultadoDeError);
     await registrarEnvioEmail({
       funcion: "notificarReserva", tipo: opts.tipo, destinatario: r.email,
-      resultado, empresaId: opts.empresaId, ref: opts.ref, campo: "emailCliente",
+      resultado, empresaId: opts.empresaId, ref: opts.ref, campo: campoEmailCliente(opts.tipo),
     });
   }
 }
