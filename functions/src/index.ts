@@ -1254,18 +1254,27 @@ export const onPedidoEstadoCambiado = onDocumentUpdated(
     }));
 
     try {
-      await enviarNotificacionPedidoEnviado({
+      // Remitente verificado en Resend (noreply@fluixtech.com); las respuestas
+      // van al correo de la empresa. Con el correo de la empresa como remitente
+      // Resend rechazaba el envío si su dominio no estaba verificado.
+      const r = await enviarNotificacionPedidoEnviado({
         to:            correo,
         clienteNombre: String(despues.cliente_nombre || "Cliente"),
         empresaNombre: empresa.nombre,
-        fromEmail:     empresa.email || undefined,
+        replyTo:       empresa.email || undefined,
         numeroTicket:  Number(despues.numero_ticket || 0),
         lineas,
         total:         Number(despues.total || 0),
         direccionEnvio: (despues.direccion_envio as string | null) || null,
         notasEnvio:    String(despues.notas_envio || ""),
       });
-      console.log(`📧 Email de envío enviado a ${correo} (pedido ${event.params.pedidoId})`);
+      if (r.exito) {
+        console.log(`📧 Email de envío enviado a ${correo} (pedido ${event.params.pedidoId})`);
+        await event.data!.after.ref.update({ emailEnvioEnviado: true, emailEnvioId: r.id || null }).catch(() => undefined);
+      } else {
+        console.error(`❌ Email de envío a ${correo} fallido (pedido ${event.params.pedidoId}):`, r.error);
+        await event.data!.after.ref.update({ emailEnvioEnviado: false, emailEnvioError: r.error || "Error de Resend" }).catch(() => undefined);
+      }
     } catch (e) {
       console.warn("⚠️ Error enviando email de envío:", e);
     }
