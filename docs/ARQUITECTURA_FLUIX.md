@@ -598,7 +598,7 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
   pendientes** cada 5 min (`procesarRespuestasPendientes`), `publicarRespuestaGoogle`
   (con botón «responder en Google»), **alerta de reseñas negativas acumuladas** (24 h),
   **resumen semanal** (lunes 09:00), histórico de rating (`rating_historial`), KPIs y gráficos.
-* También Google Places (`google_reviews_service`).
+* Google Places API **eliminada** (coste sin valor): `google_reviews_service` solo gestiona las reseñas ya guardadas en Firestore.
 
 ### 7.18 Perfil, cuentas y configuración (`perfil`, `propietario`, `suscripcion`, `soporte`)
 * **`perfil`** (7 / 10.241): datos de empresa, **certificado digital** (`gestion_certificado_screen`),
@@ -920,7 +920,7 @@ backend común, con IDs de empresa fijos en el código.
 | **Anthropic Claude** | OCR de facturas (`claude-sonnet-4-20250514`), chatbot de WhatsApp, y `ia_service` (`claude-haiku-4-5-20251001`) | Backend y app |
 | **OpenAI** | Alternativa en `ia_service` (`gpt-4o-mini`) con clave del propio usuario | App |
 | **Google Document AI** | OCR de facturas | `processInvoice` |
-| **Google Business Profile / Places API** | Reseñas y respuestas | `gmb*`, `google_reviews_service` |
+| **Google Business Profile** | Reseñas y respuestas (Places API eliminada) | `gmb*` |
 | **Google Calendar** | Sincronizar agenda | `google_calendar_service` |
 | **Google Secret Manager** | Tokens de Google Business | `gmbTokens.ts` |
 | **Google/Apple Sign-In** | Login | `google_sign_in`, `sign_in_with_apple` |

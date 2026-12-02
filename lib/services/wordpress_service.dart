@@ -1,15 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'google_reviews_service.dart';
 
-/// Servicio para integración con WordPress vía Firebase + Google Reviews
-/// Los datos de web vienen del script JavaScript del footer, las reseñas de Google
+/// Servicio para integración con WordPress vía Firebase.
+/// Los datos de web vienen del script JavaScript del footer.
 class WordPressService {
   static final WordPressService _instance = WordPressService._internal();
   factory WordPressService() => _instance;
   WordPressService._internal();
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final GoogleReviewsService _googleService = GoogleReviewsService();
 
   /// Configura el sitio WordPress específico
   void configurarWordPressSitio({
@@ -19,27 +17,11 @@ class WordPressService {
     print('🌐 WordPress configurado para: $urlSitio (Empresa: $empresaId)');
   }
 
-  /// Configura integración con Google Reviews (Place ID para la empresa)
-  void configurarGoogleReviews({
-    required String placeId,
-    required String apiKey,
-  }) {
-    print('✅ Google Reviews configurado para Place ID: $placeId');
-  }
-
-  /// Sincroniza datos de WordPress con Firebase + Google Reviews
-  /// Los datos de web ya vienen del script JavaScript, añadimos reseñas de Google
+  /// Comprueba los datos de WordPress en Firebase.
+  /// Los datos de web ya vienen del script JavaScript.
   Future<void> sincronizarConFirebase(String empresaId) async {
     try {
-      print('🔄 Sincronizando datos desde Firebase + Google Reviews...');
-
-      // 1. Las estadísticas de web ya vienen del script JS
       await _verificarEstadisticasFirebase(empresaId);
-
-      // 2. Sincronizar reseñas de Google (en lugar de WordPress)
-      await _sincronizarResenasGoogle(empresaId);
-
-      print('✅ Sincronización completada (web + Google Reviews)');
     } catch (e) {
       print('❌ Error en sincronización: $e');
     }
@@ -63,16 +45,6 @@ class WordPressService {
       }
     } catch (e) {
       print('❌ Error verificando estadísticas: $e');
-    }
-  }
-
-  /// Sincroniza reseñas de Google My Business
-  Future<void> _sincronizarResenasGoogle(String empresaId) async {
-    try {
-      print('🔍 Sincronizando reseñas de Google My Business...');
-      await _googleService.sincronizarDesdeGoogle(empresaId);
-    } catch (e) {
-      print('❌ Error sincronizando reseñas de Google: $e');
     }
   }
 

@@ -8022,6 +8022,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
   }
 
   Widget _buildWidgetItem(WidgetConfig widgetConfig, int index) {
+    // Eliminado: dependía de Google Places API (de pago).
+    if (widgetConfig.id == 'valoraciones_recientes') return const SizedBox.shrink();
     // Widgets con altura dinámica (sin restricción de height)
     if (widgetConfig.id == 'briefing_matutino' ||
         widgetConfig.id == 'alertas_fiscales' ||
@@ -8031,8 +8033,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           child: _safeBuildWidget(widgetConfig),
         );
     }
-    if (widgetConfig.id == 'reservas_hoy' ||
-        widgetConfig.id == 'valoraciones_recientes') {
+    if (widgetConfig.id == 'reservas_hoy') {
         return Container(
           height: 280,
           margin: const EdgeInsets.only(bottom: 16),

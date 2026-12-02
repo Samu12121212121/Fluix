@@ -78,7 +78,6 @@
  * │ empresas/{id}/configuracion/fiscal                                      │
  * │ empresas/{id}/configuracion/general                                     │
  * │ empresas/{id}/configuracion/bot                                         │
- * │ empresas/{id}/configuracion/google_reviews                              │
  * │ empresas/{id}/configuracion/alertas_resenas                             │
  * │ empresas/{id}/estadisticas/resumen                                      │
  * │ empresas/{id}/estadisticas/web_resumen                                  │
@@ -388,13 +387,6 @@ async function crearConfiguracionEmpresa(): Promise<void> {
     mensaje_bienvenida: "¡Hola! Soy el asistente virtual. ¿En qué puedo ayudarte?",
     mensaje_fallback: "No he entendido tu consulta. ¿Puedes reformularla?",
     horario_atencion: { inicio: "09:00", fin: "21:00" },
-  });
-
-  // 3.8 — Google Reviews
-  await crearSiNoExiste(`empresas/${e}/configuracion/google_reviews`, {
-    api_key: "",
-    place_id: "",
-    activo: false,
   });
 
   // 3.9 — Alertas de reseñas

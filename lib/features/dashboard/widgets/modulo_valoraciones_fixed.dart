@@ -30,8 +30,6 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
   bool    _hayMas         = false;
   bool    _cargando       = true;
   bool    _cargandoMas    = false;
-  bool    _sincronizando  = false;
-  String? _errorSync;
   bool    _mostrarAnaliticas = false;
 
   static const int _porPagina = 10;
@@ -47,7 +45,6 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
     await _leerRatingCache();
     await _svc.borrarResenasDePrueba(widget.empresaId);
     await _cargarPagina(reset: true);
-    _sincronizarEnBackground();
   }
 
   Future<void> _leerRatingCache() async {
@@ -88,29 +85,6 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
     if (mounted) setState(() => _cargandoMas = false);
   }
 
-  Future<void> _sincronizarManual() => _sincronizarEnBackground(
-      intervaloMinimo: GoogleReviewsService.intervaloSyncManual);
-
-  Future<void> _sincronizarEnBackground({
-    Duration intervaloMinimo = GoogleReviewsService.intervaloSyncAutomatico,
-  }) async {
-    if (!mounted) return;
-    setState(() => _sincronizando = true);
-
-    final resultado = await _svc.sincronizarDesdeGoogle(widget.empresaId,
-        intervaloMinimo: intervaloMinimo);
-
-    if (!mounted) return;
-    setState(() {
-      if (resultado.rating > 0) _ratingGoogle = resultado.rating;
-      if (resultado.total  > 0) _totalGoogle  = resultado.total;
-      _errorSync    = resultado.error;
-      _sincronizando = false;
-    });
-
-    await _cargarPagina(reset: true);
-  }
-
   @override
   Widget build(BuildContext context) {
     final email = FirebaseAuth.instance.currentUser?.email;
@@ -125,10 +99,7 @@ class _ModuloValoracionesState extends State<ModuloValoraciones> {
             resenas:            _resenas,
             ratingGoogle:       _ratingGoogle,
             totalGoogle:        _totalGoogle,
-            sincronizando:      _sincronizando,
-            errorSync:          _errorSync,
             mostrarAnaliticas:  _mostrarAnaliticas,
-            onSincronizar:      _sincronizarManual,
             onToggleAnaliticas: () => setState(() => _mostrarAnaliticas = !_mostrarAnaliticas),
           ),
         ),
@@ -358,10 +329,7 @@ class _CabeceraCompleta extends StatelessWidget {
   final List<Map<String, dynamic>> resenas;
   final double ratingGoogle;
   final int totalGoogle;
-  final bool sincronizando;
-  final String? errorSync;
   final bool mostrarAnaliticas;
-  final VoidCallback onSincronizar;
   final VoidCallback onToggleAnaliticas;
 
   const _CabeceraCompleta({
@@ -369,10 +337,7 @@ class _CabeceraCompleta extends StatelessWidget {
     required this.resenas,
     required this.ratingGoogle,
     required this.totalGoogle,
-    required this.sincronizando,
-    required this.errorSync,
     required this.mostrarAnaliticas,
-    required this.onSincronizar,
     required this.onToggleAnaliticas,
   });
 
@@ -384,18 +349,6 @@ class _CabeceraCompleta extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-
-        // ── Sync status row ───────────────────────────────────────────────
-        if (sincronizando)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Row(children: [
-              const SizedBox(width: 14, height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 6),
-              Text('Sincronizando...', style: TextStyle(fontSize: 11, color: Colors.grey[600])),
-            ]),
-          ),
 
         // ── Rating + histogram ────────────────────────────────────────────
         Row(children: [
@@ -443,37 +396,6 @@ class _CabeceraCompleta extends StatelessWidget {
                 ]));
           })))
         ]),
-
-        // ── Google limitation notice ──────────────────────────────────────
-        if (totalGoogle > 5) ...[
-          const SizedBox(height: 8),
-          Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                  color: const Color(0xFF4285F4).withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFF4285F4).withValues(alpha: 0.2))),
-              child: Text(
-                  'Google solo devuelve las 5 reseñas más recientes al sincronizar. '
-                      'Aquí se van acumulando hasta un máximo de 50.',
-                  style: TextStyle(fontSize: 10, color: Colors.grey[700], height: 1.5))),
-        ],
-
-        // ── Sync error ────────────────────────────────────────────────────
-        if (errorSync != null && !errorSync!.contains('último')) ...[
-          const SizedBox(height: 6),
-          Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                  color: Colors.orange.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(8)),
-              child: Row(children: [
-                Icon(Icons.error_outline, size: 13, color: Colors.red[700]),
-                const SizedBox(width: 6),
-                Expanded(child: Text('Error de sincronización: $errorSync',
-                    style: const TextStyle(fontSize: 10, color: Colors.orange))),
-              ])),
-        ],
 
         // ── Analytics toggle ──────────────────────────────────────────────
         Row(children: [
