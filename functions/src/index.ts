@@ -290,15 +290,14 @@ export {
   resumenSemanalResenas,
 } from "./gmbRespuestas";
 
-// ── SECRETS via variables de entorno (.env o Firebase env config) ─────────
-// Valores reales: edita functions/.env (no subir a git)
-const stripeSecretKey             = { value: () => process.env.STRIPE_SECRET_KEY          ?? "" };
-const stripeSecretKeyTest         = { value: () => process.env.STRIPE_SECRET_KEY_TEST     ?? "" };
-const stripeWebhookSecret         = { value: () => process.env.STRIPE_WEBHOOK_SECRET      ?? "" };
-const stripeWebhookSecretTest     = { value: () => process.env.STRIPE_WEBHOOK_SECRET_TEST ?? "" };
-// Secret para webhooks de tiendas de clientes — puede ser el mismo o uno propio
-const stripeTiendaWebhookSecret   = { value: () => process.env.STRIPE_TIENDA_WEBHOOK_SECRET ?? process.env.STRIPE_WEBHOOK_SECRET ?? "" };
-// Resend API key — configurado en functions/.env como RESEND_API_KEY
+// ── SECRETOS (Secret Manager, declarados por función) ───────────────────────
+import {
+  RESEND_API_KEY, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, STRIPE_WEBHOOK_SECRET,
+  STRIPE_WEBHOOK_SECRET_TIENDA,
+} from "./config/secretos";
+import { listaSecretos, verificarEvento, responderEvento, API_VERSION } from "./stripe/webhookComun";
+const stripeSecretKey     = STRIPE_SECRET_KEY;
+const stripeSecretKeyTest = STRIPE_SECRET_KEY_TEST;
 
 // ── UTILIDADES ────────────────────────────────────────────────────────────────
 import { enviarNotificacionEmpresa } from "./utils/notificaciones";
@@ -1727,76 +1726,32 @@ export const crearEmpresaHTTP = onRequest(
 
 // ── STRIPE WEBHOOK (v2 onRequest) ─────────────────────────────────────────────
 
+// Destino en Stripe (cuenta de Fluix):
+//   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhook
+// Eventos: checkout.session.completed, payment_intent.succeeded, invoice.paid,
+//          customer.subscription.updated, customer.subscription.deleted
+// Secreto de firma: STRIPE_WEBHOOK_SECRET ("whsec_live[,whsec_test]").
 export const stripeWebhook = onRequest(
-  { region: REGION },
+  {
+    region: REGION,
+    secrets: [STRIPE_WEBHOOK_SECRET, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, RESEND_API_KEY],
+  },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
       return;
     }
 
-    const liveKey: string  = stripeSecretKey.value()         || "";
-    const testKey: string  = stripeSecretKeyTest.value()     || "";
-    const liveSec: string  = stripeWebhookSecret.value()     || "";
-    const testSec: string  = stripeWebhookSecretTest.value() || "";
-
-    if (!liveKey && !testKey) {
-      console.error("❌ STRIPE_SECRET_KEY no configurada");
-      res.status(500).json({ error: "Stripe no configurado en el servidor" });
-      return;
-    }
-
-    const sig     = req.headers["stripe-signature"] as string;
-    const rawBody = (req as unknown as { rawBody: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body));
-
-    if (!sig) {
-      res.status(400).json({ error: "Firma de Stripe ausente" });
-      return;
-    }
-
-    // Intentar verificar con LIVE secret primero, luego con TEST secret
-    let event!: Stripe.Event;
-    let isTestEvent = false;
-    const stripeVerifier = new Stripe(liveKey || testKey, { apiVersion: "2024-06-20" });
-    let verified = false;
-    if (liveSec) {
-      try {
-        event = stripeVerifier.webhooks.constructEvent(rawBody, sig, liveSec);
-        verified = true;
-      } catch (_) { /* probar con TEST */ }
-    }
-    if (!verified && testSec) {
-      try {
-        event = stripeVerifier.webhooks.constructEvent(rawBody, sig, testSec);
-        verified = true;
-        isTestEvent = true;
-      } catch (_) { /* ninguno funcionó */ }
-    }
-    if (!verified) {
-      console.error("❌ Firma Stripe inválida — comprueba STRIPE_WEBHOOK_SECRET y STRIPE_WEBHOOK_SECRET_TEST");
+    const event = verificarEvento(req, listaSecretos(STRIPE_WEBHOOK_SECRET.value()));
+    if (!event) {
+      console.error("❌ [stripeWebhook] Firma ausente o inválida (revisa STRIPE_WEBHOOK_SECRET)");
       res.status(400).json({ error: "Firma inválida" });
       return;
     }
+    console.log(`📥 [stripeWebhook] ${event.type} [${event.id}] modo=${event.livemode ? "LIVE" : "TEST"}`);
 
-    console.log(`📥 Stripe evento: ${event.type} [${event.id}] modo=${isTestEvent ? "TEST" : "LIVE"}`);
-
-    // ── IDEMPOTENCIA: evitar procesar el mismo evento dos veces ──────────────
-    // Stripe puede reenviar eventos ante timeouts o fallos de red.
-    const eventDocRef = db.collection("stripe_processed_events").doc(event.id);
-    const eventDoc = await eventDocRef.get();
-    if (eventDoc.exists) {
-      console.log(`⏭️ Evento Stripe ${event.id} ya procesado. Ignorando duplicado.`);
-      res.status(200).json({ received: true, skipped: true, reason: "already_processed" });
-      return;
-    }
-    // Marcar como procesado ANTES de ejecutar la lógica (evita race conditions)
-    await eventDocRef.set({
-      event_id: event.id,
-      event_type: event.type,
-      processed_at: new Date().toISOString(),
-    });
-
-    try {
+    // Sin prefijo: compatible con los documentos que ya existen de este webhook.
+    await responderEvento(res, "stripeWebhook", event.id, event, async () => {
       switch (event.type) {
         case "checkout.session.completed": {
           const session = event.data.object as Stripe.Checkout.Session;
@@ -1814,33 +1769,19 @@ export const stripeWebhook = onRequest(
           }
           break;
         }
-        case "invoice.paid": {
-          // Renovación de suscripción pagada — marcar empresa como activa
-          const invoice = event.data.object as Stripe.Invoice;
-          await _procesarInvoicePagado(invoice, db);
+        case "invoice.paid":
+          await _procesarInvoicePagado(event.data.object as Stripe.Invoice, db, event.created);
           break;
-        }
-        case "customer.subscription.deleted": {
-          // Suscripción cancelada o impagada — desactivar empresa
-          const subscription = event.data.object as Stripe.Subscription;
-          await _procesarSuscripcionCancelada(subscription, db);
+        case "customer.subscription.deleted":
+          await _procesarSuscripcionCancelada(event.data.object as Stripe.Subscription, db, event.created);
           break;
-        }
-        case "customer.subscription.updated": {
-          // Cambio de plan, renovación, etc.
-          const subscription = event.data.object as Stripe.Subscription;
-          await _procesarSuscripcionActualizada(subscription, db);
+        case "customer.subscription.updated":
+          await _procesarSuscripcionActualizada(event.data.object as Stripe.Subscription, db, event.created);
           break;
-        }
         default:
           console.log(`ℹ️ Evento Stripe ignorado: ${event.type}`);
       }
-
-      res.status(200).json({ received: true, tipo: event.type });
-    } catch (error) {
-      console.error(`❌ Error procesando evento Stripe ${event.type}:`, error);
-      res.status(500).json({ error: "Error interno procesando evento" });
-    }
+    });
   }
 );
 
@@ -1968,17 +1909,9 @@ async function _procesarPedidoNazari(
   // importeIva solo sobre los libros (IVA 4% superreducido); no incluye el envío
   const importeIva    = parseFloat((totalProductosEuros - baseImponible).toFixed(2));
 
-  // ── Número de ticket correlativo ──────────────────────────────────────────
-  const contadorRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("contadores").doc("tickets");
-  let numTicket = 1;
-  const contSnap = await contadorRef.get();
-  numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-  await contadorRef.set({ ultimo: numTicket }, { merge: true });
-
   // ── Crear pedido ──────────────────────────────────────────────────────────
   const pedidoData = {
     empresa_id:            NAZARI_EMPRESA_ID,
-    numero_ticket:         numTicket,
     cliente_nombre:        clienteNombre,
     cliente_correo:        clienteEmail,
     cliente_telefono:      clienteTelefono,
@@ -2006,9 +1939,31 @@ async function _procesarPedidoNazari(
     fecha_actualizacion:   admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  const pedidoRef = await db
-    .collection("empresas").doc(NAZARI_EMPRESA_ID)
-    .collection("pedidos").add(pedidoData);
+  // Id determinista: si Stripe reenvía el evento (o lo recibe otro webhook)
+  // no se duplica el pedido ni se vuelve a descontar stock, y un pedido ya
+  // existente (p. ej. "enviado") no se toca.
+  const empresaRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID);
+  const pedidoRef  = empresaRef.collection("pedidos").doc(`stripe_${session.id}`);
+  const contadorRef = empresaRef.collection("contadores").doc("tickets");
+  const numTicket = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, contSnap] = await Promise.all([tx.get(pedidoRef), tx.get(contadorRef)]);
+    if (pedidoSnap.exists) return null;
+    const libros = lineas.filter((l) => l.libro_id).map((l) => ({ l, ref: empresaRef.collection("libros").doc(l.libro_id) }));
+    const librosSnap = await Promise.all(libros.map((x) => tx.get(x.ref)));
+    const n = ((contSnap.data()?.ultimo as number) ?? 0) + 1;
+    tx.set(contadorRef, { ultimo: n }, { merge: true });
+    tx.create(pedidoRef, { ...pedidoData, numero_ticket: n });
+    libros.forEach((x, i) => {
+      if (librosSnap[i].exists && typeof librosSnap[i].get("stock") === "number") {
+        tx.update(x.ref, { stock: admin.firestore.FieldValue.increment(-x.l.cantidad) });
+      }
+    });
+    return n;
+  });
+  if (numTicket === null) {
+    console.log(`⏭️ [NAZARI-${modoLabel}] Pedido de la sesión ${session.id} ya existía; no se toca`);
+    return;
+  }
 
   console.log(`✅ [NAZARI-${modoLabel}] Pedido #${numTicket} (${pedidoRef.id}) — ${clienteNombre} — €${totalEuros}`);
 
@@ -2034,17 +1989,6 @@ async function _procesarPedidoNazari(
     );
   } catch (e) {
     console.warn(`⚠️ [NAZARI-${modoLabel}] Error enviando notificación:`, e);
-  }
-
-  // ── Descontar stock en colección libros ───────────────────────────────────
-  for (const linea of lineas) {
-    if (!linea.libro_id) continue;
-    try {
-      await db.collection("empresas").doc(NAZARI_EMPRESA_ID)
-        .collection("libros").doc(linea.libro_id)
-        .update({ stock: admin.firestore.FieldValue.increment(-linea.cantidad) });
-      console.log(`📦 [NAZARI-${modoLabel}] Stock decrementado: ${linea.producto_nombre} -${linea.cantidad}`);
-    } catch (_) { /* libro sin campo stock — ignorar */ }
   }
 
   // ── Email de confirmación al cliente ──────────────────────────────────────
@@ -2078,340 +2022,246 @@ async function _procesarCheckoutCompletado(
   session: Stripe.Checkout.Session,
   db: admin.firestore.Firestore
 ): Promise<void> {
-  const empresaClienteId: string = session.metadata?.empresa_id || "";
   const paquete: string = session.metadata?.paquete || "Paquete Fluix";
-  const FLUIXTECH_ID = "fluixtech";
-
-  const clienteNombre = session.customer_details?.name || "Cliente Web";
-  const clienteEmail  = session.customer_details?.email || null;
-  const clienteTelefono = session.customer_details?.phone || null;
-
-  const totalEuros   = (session.amount_total ?? 0) / 100;
-  const baseImponible = parseFloat((totalEuros / 1.21).toFixed(2));
-  const importeIva    = parseFloat((totalEuros - baseImponible).toFixed(2));
-
-  const lineasIngreso = [
-    {
-      producto_nombre: paquete,
-      descripcion: `${paquete} — Pago online vía Stripe`,
-      cantidad: 1,
-      precio_unitario: baseImponible,
-      porcentaje_iva: 21,
-      referencia: session.id,
-    },
-  ];
-
-  const pedidoFluixtech = {
-    empresa_id: FLUIXTECH_ID,
-    cliente_nombre: clienteNombre,
-    cliente_correo: clienteEmail,
-    cliente_telefono: clienteTelefono,
-    empresa_cliente_id: empresaClienteId || null,
-    origen: "web",
-    estado: "confirmado",
-    estado_pago: "pagado",
-    metodo_pago: "tarjeta",
-    lineas: lineasIngreso,
-    subtotal: baseImponible,
-    total: totalEuros,
-    notas_cliente: `Venta de "${paquete}" a ${clienteNombre}. Stripe Session: ${session.id}`,
-    stripe_session_id: session.id,
-    stripe_payment_intent: session.payment_intent,
-    fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  };
-
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(FLUIXTECH_ID)
-    .collection("pedidos")
-    .add(pedidoFluixtech);
-
-  console.log(
-    `✅ [INGRESO] Pedido ${pedidoRef.id} creado en fluixtech — ${clienteNombre} — €${totalEuros}`
-  );
-  console.log(`   ➡️  Factura de ingreso se generará automáticamente via onNuevoPedidoGenerarFactura`);
-
-  if (empresaClienteId && empresaClienteId !== FLUIXTECH_ID) {
-    const configRef = db
-      .collection("empresas")
-      .doc(FLUIXTECH_ID)
-      .collection("configuracion")
-      .doc("facturacion");
-
-    let numeroFactura = "";
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(configRef);
-      // NOTA: onNuevoPedidoGenerarFactura incrementará este contador más tarde.
-      // Aquí solo leemos el valor ACTUAL + 1 para que el numero_factura_proveedor
-      // coincida con la factura que se generará automáticamente.
-      const contador = ((snap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
-      const anio = new Date().getFullYear();
-      numeroFactura = `FAC-${anio}-${String(contador).padStart(4, "0")}`;
-    });
-
-    const gastoData = {
-      empresa_id: empresaClienteId,
-      concepto: `Suscripción Fluix CRM — ${paquete}`,
-      categoria: "software",
-      proveedor_nombre: "FluxTech",
-      proveedor_id: null,
-      numero_factura_proveedor: numeroFactura || `STRIPE-${session.id.substring(3, 11).toUpperCase()}`,
-      stripe_session_id: session.id,
-      base_imponible: baseImponible,
-      porcentaje_iva: 21,
-      importe_iva: importeIva,
-      total: totalEuros,
-      iva_deducible: true,
-      estado: "pagado",
-      fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
-      metodo_pago: "tarjeta",
-      notas: `Pago automático vía Stripe. Paquete: "${paquete}". Proveedor: FluxTech (fluixtech.com)`,
-      creado_por: "sistema_stripe",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-    };
-
-    const gastoRef = await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("gastos")
-      .add(gastoData);
-
-    const ahora = new Date();
-    const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
-    await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("cache_contable")
-      .doc(cacheId)
-      .set({
-        gastos_base: admin.firestore.FieldValue.increment(baseImponible),
-        gastos_iva_soportado: admin.firestore.FieldValue.increment(importeIva),
-        gastos_total: admin.firestore.FieldValue.increment(totalEuros),
-        num_gastos: admin.firestore.FieldValue.increment(1),
-        ultima_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-
-    console.log(
-      `✅ [GASTO] Gasto ${gastoRef.id} creado en empresa "${empresaClienteId}" — €${totalEuros} — "${paquete}"`
-    );
-  } else if (!empresaClienteId) {
-    console.log(`ℹ️  Sin empresa_id en metadata de Stripe → no se crea gasto en empresa cliente`);
-  }
+  const pi = typeof session.payment_intent === "string" ? session.payment_intent : null;
+  await _registrarVentaFluix(db, {
+    // El mismo cobro llega también como payment_intent.succeeded: misma clave.
+    clavePago: pi ? `pi_${pi}` : `cs_${session.id}`,
+    empresaClienteId: session.metadata?.empresa_id || "",
+    paquete,
+    totalEuros: (session.amount_total ?? 0) / 100,
+    clienteNombre: session.customer_details?.name || "Cliente Web",
+    clienteEmail: session.customer_details?.email || null,
+    clienteTelefono: session.customer_details?.phone || null,
+    referencia: session.id,
+    notas: `Venta de "${paquete}" a ${session.customer_details?.name || "Cliente Web"}. Stripe Session: ${session.id}`,
+    stripeSessionId: session.id,
+    stripePaymentIntent: pi,
+  });
 }
 
 async function _procesarPaymentIntentExitoso(
   pi: Stripe.PaymentIntent,
   db: admin.firestore.Firestore
 ): Promise<void> {
-  const empresaClienteId: string = pi.metadata?.empresa_id || "";
-  const paquete: string = pi.metadata?.paquete || "Pago directo Stripe";
+  await _registrarVentaFluix(db, {
+    clavePago: `pi_${pi.id}`,
+    empresaClienteId: pi.metadata?.empresa_id || "",
+    paquete: pi.metadata?.paquete || "Pago directo Stripe",
+    totalEuros: pi.amount / 100,
+    clienteNombre: pi.metadata?.cliente_nombre || "Cliente",
+    clienteEmail: pi.receipt_email || null,
+    clienteTelefono: null,
+    referencia: pi.id,
+    notas: `Pago directo Stripe. PaymentIntent: ${pi.id}`,
+    stripeSessionId: null,
+    stripePaymentIntent: pi.id,
+  });
+}
+
+/**
+ * Registra una venta de Fluix: pedido en `fluixtech` (su factura la genera
+ * onNuevoPedidoGenerarFactura) y, si se conoce la empresa cliente, el gasto en
+ * su contabilidad. Todo en una transacción con ids deterministas: un evento
+ * reenviado (o el par checkout + payment_intent del mismo cobro) no duplica
+ * pedido, gasto ni totales contables.
+ */
+async function _registrarVentaFluix(
+  db: admin.firestore.Firestore,
+  v: {
+    clavePago: string; empresaClienteId: string; paquete: string; totalEuros: number;
+    clienteNombre: string; clienteEmail: string | null; clienteTelefono: string | null;
+    referencia: string; notas: string; stripeSessionId: string | null; stripePaymentIntent: string | null;
+  },
+): Promise<void> {
   const FLUIXTECH_ID = "fluixtech";
+  const baseImponible = parseFloat((v.totalEuros / 1.21).toFixed(2));
+  const importeIva    = parseFloat((v.totalEuros - baseImponible).toFixed(2));
+  const docId = `stripe_${v.clavePago}`;
+  const conGasto = !!v.empresaClienteId && v.empresaClienteId !== FLUIXTECH_ID;
 
-  const totalEuros    = pi.amount / 100;
-  const baseImponible = parseFloat((totalEuros / 1.21).toFixed(2));
-  const importeIva    = parseFloat((totalEuros - baseImponible).toFixed(2));
+  const pedidoRef = db.collection("empresas").doc(FLUIXTECH_ID).collection("pedidos").doc(docId);
+  const configRef = db.collection("empresas").doc(FLUIXTECH_ID).collection("configuracion").doc("facturacion");
+  const gastoRef  = conGasto
+    ? db.collection("empresas").doc(v.empresaClienteId).collection("gastos").doc(docId)
+    : null;
+  const ahora = new Date();
+  const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
 
-  const pedidoData = {
-    empresa_id: FLUIXTECH_ID,
-    cliente_nombre: pi.metadata?.cliente_nombre || "Cliente",
-    cliente_correo: pi.receipt_email || null,
-    empresa_cliente_id: empresaClienteId || null,
-    origen: "web",
-    estado: "confirmado",
-    estado_pago: "pagado",
-    metodo_pago: "tarjeta",
-    lineas: [
-      {
-        producto_nombre: paquete,
-        cantidad: 1,
-        precio_unitario: baseImponible,
+  const creado = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, configSnap] = await Promise.all([tx.get(pedidoRef), tx.get(configRef)]);
+    const gastoSnap = gastoRef ? await tx.get(gastoRef) : null;
+    if (pedidoSnap.exists && (!gastoSnap || gastoSnap.exists)) return false;
+
+    if (!pedidoSnap.exists) {
+      tx.create(pedidoRef, {
+        empresa_id: FLUIXTECH_ID,
+        cliente_nombre: v.clienteNombre,
+        cliente_correo: v.clienteEmail,
+        cliente_telefono: v.clienteTelefono,
+        empresa_cliente_id: v.empresaClienteId || null,
+        origen: "web",
+        estado: "confirmado",
+        estado_pago: "pagado",
+        metodo_pago: "tarjeta",
+        lineas: [{
+          producto_nombre: v.paquete,
+          descripcion: `${v.paquete} — Pago online vía Stripe`,
+          cantidad: 1,
+          precio_unitario: baseImponible,
+          porcentaje_iva: 21,
+          referencia: v.referencia,
+        }],
+        subtotal: baseImponible,
+        total: v.totalEuros,
+        notas_cliente: v.notas,
+        stripe_session_id: v.stripeSessionId,
+        stripe_payment_intent: v.stripePaymentIntent,
+        fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
+        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (gastoRef && gastoSnap && !gastoSnap.exists) {
+      // onNuevoPedidoGenerarFactura incrementará el contador: aquí solo se
+      // anticipa el número para que coincida con la factura que se generará.
+      const contador = ((configSnap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
+      const numeroFactura = `FAC-${ahora.getFullYear()}-${String(contador).padStart(4, "0")}`;
+      tx.create(gastoRef, {
+        empresa_id: v.empresaClienteId,
+        concepto: `Suscripción Fluix CRM — ${v.paquete}`,
+        categoria: "software",
+        proveedor_nombre: "FluxTech",
+        proveedor_id: null,
+        numero_factura_proveedor: numeroFactura,
+        stripe_session_id: v.stripeSessionId,
+        stripe_payment_intent: v.stripePaymentIntent,
+        base_imponible: baseImponible,
         porcentaje_iva: 21,
-        referencia: pi.id,
-      },
-    ],
-    subtotal: baseImponible,
-    total: totalEuros,
-    notas_cliente: `Pago directo Stripe. PaymentIntent: ${pi.id}`,
-    stripe_payment_intent: pi.id,
-    fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  };
-
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(FLUIXTECH_ID)
-    .collection("pedidos")
-    .add(pedidoData);
-
-  console.log(`✅ [INGRESO] Pedido ${pedidoRef.id} creado en fluixtech via PaymentIntent — €${totalEuros}`);
-
-  if (empresaClienteId && empresaClienteId !== FLUIXTECH_ID) {
-    const gastoData = {
-      empresa_id: empresaClienteId,
-      concepto: `Suscripción Fluix CRM — ${paquete}`,
-      categoria: "software",
-      proveedor_nombre: "FluxTech",
-      proveedor_id: null,
-      numero_factura_proveedor: `STRIPE-${pi.id.substring(3, 11).toUpperCase()}`,
-      stripe_payment_intent: pi.id,
-      base_imponible: baseImponible,
-      porcentaje_iva: 21,
-      importe_iva: importeIva,
-      total: totalEuros,
-      iva_deducible: true,
-      estado: "pagado",
-      fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
-      metodo_pago: "tarjeta",
-      notas: `Pago automático vía Stripe. Paquete: "${paquete}". PaymentIntent: ${pi.id}`,
-      creado_por: "sistema_stripe",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-    };
-
-    const gastoRef = await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("gastos")
-      .add(gastoData);
-
-    const ahora = new Date();
-    const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
-    await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("cache_contable")
-      .doc(cacheId)
-      .set({
+        importe_iva: importeIva,
+        total: v.totalEuros,
+        iva_deducible: true,
+        estado: "pagado",
+        fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
+        fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
+        metodo_pago: "tarjeta",
+        notas: `Pago automático vía Stripe. Paquete: "${v.paquete}". Ref: ${v.referencia}`,
+        creado_por: "sistema_stripe",
+        fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.set(db.collection("empresas").doc(v.empresaClienteId).collection("cache_contable").doc(cacheId), {
         gastos_base: admin.firestore.FieldValue.increment(baseImponible),
         gastos_iva_soportado: admin.firestore.FieldValue.increment(importeIva),
-        gastos_total: admin.firestore.FieldValue.increment(totalEuros),
+        gastos_total: admin.firestore.FieldValue.increment(v.totalEuros),
         num_gastos: admin.firestore.FieldValue.increment(1),
         ultima_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
+    }
+    return true;
+  });
 
-    console.log(`✅ [GASTO] Gasto ${gastoRef.id} creado en empresa "${empresaClienteId}" — €${totalEuros}`);
+  if (!creado) {
+    console.log(`⏭️ [INGRESO] Cobro ${v.clavePago} ya registrado; no se duplica`);
+    return;
   }
+  console.log(`✅ [INGRESO] Pedido ${docId} en fluixtech — ${v.clienteNombre} — €${v.totalEuros}` +
+    (conGasto ? ` · gasto en ${v.empresaClienteId}` : " · sin empresa_id: no se crea gasto"));
 }
 
 // ── HELPERS STRIPE: SUSCRIPCIONES ────────────────────────────────────────────
 
-/**
- * invoice.paid — Se dispara en cada renovación de suscripción pagada con éxito.
- * Actualiza la empresa en Firestore como activa y registra la fecha de próximo vencimiento.
- */
-async function _procesarInvoicePagado(
-  invoice: Stripe.Invoice,
-  db: admin.firestore.Firestore
-): Promise<void> {
-  const customerId = invoice.customer as string;
-  if (!customerId) return;
-
-  // Buscar empresa por stripe_customer_id
-  const snap = await db
-    .collectionGroup("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  // Si no está en collectionGroup, buscar en raíz
-  const rootSnap = snap.empty
-    ? await db.collection("empresas").where("stripe_customer_id", "==", customerId).limit(1).get()
-    : snap;
-
-  if (rootSnap.empty) {
-    console.warn(`⚠️ invoice.paid: No se encontró empresa con stripe_customer_id=${customerId}`);
-    return;
-  }
-
-  const empresaRef = rootSnap.docs[0].ref;
-  const empresaId = rootSnap.docs[0].id;
-
-  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  const proximoVencimiento = periodEnd
-    ? admin.firestore.Timestamp.fromDate(new Date(periodEnd * 1000))
-    : null;
-
-  await empresaRef.update({
-    suscripcion_activa: true,
-    suscripcion_estado: "active",
-    suscripcion_proximo_pago: proximoVencimiento,
-    suscripcion_ultima_factura_stripe: invoice.id,
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`✅ [SUSCRIPCIÓN] invoice.paid — empresa ${empresaId} renovada hasta ${proximoVencimiento?.toDate()?.toISOString() ?? "—"}`);
+/** Empresa por stripe_customer_id (null si no hay ninguna). */
+async function _empresaPorCustomer(
+  db: admin.firestore.Firestore, customer: string | Stripe.Customer | Stripe.DeletedCustomer | null,
+): Promise<admin.firestore.DocumentReference | null> {
+  const customerId = typeof customer === "string" ? customer : customer?.id;
+  if (!customerId) return null;
+  const snap = await db.collection("empresas").where("stripe_customer_id", "==", customerId).limit(1).get();
+  return snap.empty ? null : snap.docs[0].ref;
 }
 
 /**
- * customer.subscription.deleted — Suscripción cancelada por impago o por el usuario.
- * Marca la empresa como inactiva en Firestore.
+ * Aplica un cambio de suscripción solo si el evento no es más antiguo que el
+ * último aplicado: Stripe no garantiza el orden de entrega, y un
+ * subscription.updated atrasado no debe reactivar una cancelación.
  */
-async function _procesarSuscripcionCancelada(
-  subscription: Stripe.Subscription,
-  db: admin.firestore.Firestore
+async function _aplicarCambioSuscripcion(
+  db: admin.firestore.Firestore,
+  empresaRef: admin.firestore.DocumentReference,
+  eventoCreado: number,
+  cambios: Record<string, unknown>,
+  etiqueta: string,
 ): Promise<void> {
-  const customerId = subscription.customer as string;
-  if (!customerId) return;
+  const aplicado = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(empresaRef);
+    const ultimo = (snap.get("suscripcion_evento_ts") as number | undefined) ?? 0;
+    if (eventoCreado < ultimo) return false;
+    tx.update(empresaRef, {
+      ...cambios,
+      suscripcion_evento_ts: eventoCreado,
+      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  console.log(aplicado
+    ? `✅ [SUSCRIPCIÓN] ${etiqueta} — empresa ${empresaRef.id}`
+    : `⏭️ [SUSCRIPCIÓN] ${etiqueta} — empresa ${empresaRef.id}: evento atrasado, ignorado`);
+}
 
-  const snap = await db
-    .collection("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  if (snap.empty) {
-    console.warn(`⚠️ subscription.deleted: No se encontró empresa con stripe_customer_id=${customerId}`);
+/** invoice.paid — renovación pagada: empresa activa y próximo vencimiento. */
+async function _procesarInvoicePagado(
+  invoice: Stripe.Invoice,
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
+): Promise<void> {
+  const empresaRef = await _empresaPorCustomer(db, invoice.customer);
+  if (!empresaRef) {
+    console.warn(`⚠️ invoice.paid: ninguna empresa con stripe_customer_id=${invoice.customer}`);
     return;
   }
+  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
+    suscripcion_activa: true,
+    suscripcion_estado: "active",
+    suscripcion_proximo_pago: periodEnd ? admin.firestore.Timestamp.fromMillis(periodEnd * 1000) : null,
+    suscripcion_ultima_factura_stripe: invoice.id,
+  }, "invoice.paid");
+}
 
-  const empresaRef = snap.docs[0].ref;
-  const empresaId = snap.docs[0].id;
-
-  await empresaRef.update({
+/** customer.subscription.deleted — cancelada por impago o por el cliente. */
+async function _procesarSuscripcionCancelada(
+  subscription: Stripe.Subscription,
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
+): Promise<void> {
+  const empresaRef = await _empresaPorCustomer(db, subscription.customer);
+  if (!empresaRef) {
+    console.warn(`⚠️ subscription.deleted: ninguna empresa con stripe_customer_id=${subscription.customer}`);
+    return;
+  }
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
     suscripcion_activa: false,
     suscripcion_estado: "canceled",
     suscripcion_cancelada_en: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`🔴 [SUSCRIPCIÓN] subscription.deleted — empresa ${empresaId} DESACTIVADA`);
+  }, "subscription.deleted");
 }
 
-/**
- * customer.subscription.updated — Cambio de plan, pausa, renovación automática.
- * Sincroniza el estado de la suscripción con Firestore.
- */
+/** customer.subscription.updated — cambio de plan, pausa, renovación. */
 async function _procesarSuscripcionActualizada(
   subscription: Stripe.Subscription,
-  db: admin.firestore.Firestore
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
 ): Promise<void> {
-  const customerId = subscription.customer as string;
-  if (!customerId) return;
-
-  const snap = await db
-    .collection("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  if (snap.empty) return;
-
-  const empresaRef = snap.docs[0].ref;
-  const empresaId = snap.docs[0].id;
-  const estado = subscription.status; // "active" | "past_due" | "canceled" | "trialing" | etc.
-
-  await empresaRef.update({
+  const empresaRef = await _empresaPorCustomer(db, subscription.customer);
+  if (!empresaRef) return;
+  const estado = subscription.status;
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
     suscripcion_activa: estado === "active" || estado === "trialing",
     suscripcion_estado: estado,
     suscripcion_proximo_pago: subscription.current_period_end
-      ? admin.firestore.Timestamp.fromDate(new Date(subscription.current_period_end * 1000))
+      ? admin.firestore.Timestamp.fromMillis(subscription.current_period_end * 1000)
       : null,
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`🔄 [SUSCRIPCIÓN] subscription.updated — empresa ${empresaId} estado=${estado}`);
+  }, `subscription.updated (${estado})`);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2678,102 +2528,52 @@ export const alertaStockBajo = onDocumentUpdated(
 
 // ── STRIPE WEBHOOK — PEDIDOS DE TIENDA DE CLIENTES ────────────────────────────
 //
-// Cómo funciona:
-//  1. La web del cliente (ej: Editorial Nazari) crea un Stripe Checkout Session
-//     incluyendo en metadata: { empresa_id: "ID_EN_PLANEAG", tipo: "pedido_tienda" }
-//  2. Stripe llama a este endpoint al completarse el pago
-//  3. La función crea el pedido en Firestore y descuenta el stock del catálogo
+//  1. La web del cliente crea un Checkout Session con
+//     metadata: { empresa_id: "ID_EN_FLUIX", tipo: "pedido_tienda" }
+//     (crearCheckoutTienda ya lo hace).
+//  2. Stripe llama a este endpoint al completarse el pago y se crea el pedido.
 //
-// Configuración (una sola vez por cliente):
-//  a) En el dashboard de Stripe del cliente: Developers → Webhooks → Add endpoint
-//     URL: https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookTienda
-//     Events: checkout.session.completed
-//  b) Copiar el "Signing secret" del webhook y guardarlo en functions/.env como
-//     STRIPE_TIENDA_WEBHOOK_SECRET (o reutilizar STRIPE_WEBHOOK_SECRET)
-//  c) En la web del cliente añadir empresa_id y tipo a los metadatos del session:
-//     metadata: { empresa_id: "XXXXX", tipo: "pedido_tienda" }
-//
+// Destino en Stripe (cuenta de Fluix):
+//   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookTienda
+//   Evento: checkout.session.completed
+// Secreto de firma: STRIPE_WEBHOOK_SECRET_TIENDA ("whsec_live[,whsec_test]").
 export const stripeWebhookTienda = onRequest(
-  { region: REGION },
+  {
+    region: REGION,
+    secrets: [STRIPE_WEBHOOK_SECRET_TIENDA, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, RESEND_API_KEY],
+  },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
       return;
     }
 
-    const liveKey: string  = stripeSecretKey.value()         || "";
-    const testKey: string  = stripeSecretKeyTest.value()     || "";
-    const liveSec: string  = stripeTiendaWebhookSecret.value() || "";
-    const testSec: string  = stripeWebhookSecretTest.value() || "";
-
-    const sig     = req.headers["stripe-signature"] as string;
-    const rawBody = (req as unknown as { rawBody: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body));
-
-    if (!sig) { res.status(400).json({ error: "Firma ausente" }); return; }
-
-    let event!: Stripe.Event;
-    let isTestEvent = false;
-    const verifier = new Stripe(liveKey || testKey, { apiVersion: "2024-06-20" });
-    let verified = false;
-    if (liveSec) { try { event = verifier.webhooks.constructEvent(rawBody, sig, liveSec); verified = true; } catch (_) {} }
-    if (!verified && testSec) { try { event = verifier.webhooks.constructEvent(rawBody, sig, testSec); verified = true; isTestEvent = true; } catch (_) {} }
-    if (!verified) {
-      console.error("❌ Firma inválida en stripeWebhookTienda");
-      res.status(400).json({ error: "Firma inválida" }); return;
-    }
-
-    const stripe = new Stripe(isTestEvent ? (testKey || liveKey) : liveKey, { apiVersion: "2024-06-20" });
-    console.log(`📥 [stripeWebhookTienda] ${event.type} modo=${isTestEvent ? "TEST" : "LIVE"}`);
-
-    // ── IDEMPOTENCIA ATÓMICA ───────────────────────────────────────────────────
-    // Usamos create() (no set/get) para "reclamar" el evento. Firestore garantiza
-    // que solo UNA petición concurrente puede crear el documento; las demás reciben
-    // ALREADY_EXISTS (código gRPC 6) y terminan sin crear pedido duplicado.
-    const eventDocRef = db.collection("stripe_processed_events").doc(`tienda_${event.id}`);
-    try {
-      await eventDocRef.create({
-        event_id:      event.id,
-        event_type:    event.type,
-        claimed_at:    new Date().toISOString(),
-      });
-    } catch (claimErr: any) {
-      if (claimErr?.code === 6) {
-        // ALREADY_EXISTS — otro proceso ya reclamó este evento
-        console.log(`⏭️ Evento tienda ${event.id} ya reclamado/procesado`);
-        res.status(200).json({ received: true, duplicado: true });
-        return;
-      }
-      // Error inesperado al reclamar — dejar que Stripe reintente
-      console.error("❌ Error reclamando evento tienda:", claimErr);
-      res.status(500).json({ error: "Error interno" });
+    const event = verificarEvento(req, listaSecretos(STRIPE_WEBHOOK_SECRET_TIENDA.value()));
+    if (!event) {
+      console.error("❌ [stripeWebhookTienda] Firma ausente o inválida (revisa STRIPE_WEBHOOK_SECRET_TIENDA)");
+      res.status(400).json({ error: "Firma inválida" });
       return;
     }
+    console.log(`📥 [stripeWebhookTienda] ${event.type} [${event.id}] modo=${event.livemode ? "LIVE" : "TEST"}`);
 
-    try {
-      if (event.type === "checkout.session.completed") {
-        const session = event.data.object as Stripe.Checkout.Session;
-        const empresaId: string = session.metadata?.empresa_id || "";
-        const tipo: string      = session.metadata?.tipo        || "";
+    await responderEvento(res, "stripeWebhookTienda", `tienda_${event.id}`, event, async () => {
+      if (event.type !== "checkout.session.completed") return;
+      const session = event.data.object as Stripe.Checkout.Session;
+      const empresaId: string = session.metadata?.empresa_id || "";
+      const tipo: string      = session.metadata?.tipo        || "";
 
-        if (tipo === "pedido_nazari" || empresaId === NAZARI_EMPRESA_ID) {
-          await _procesarPedidoNazari(session, db);
-        } else if (empresaId && tipo === "pedido_tienda") {
-          await _procesarPedidoTienda(session, stripe, empresaId, db);
-        } else {
-          // Sin metadata → Payment Link de Nazarí sin tipo configurado.
-          // Este webhook es exclusivo de Nazarí, por lo que tratamos la sesión como suya.
-          console.log(`ℹ️ [stripeWebhookTienda] Sin metadata tipo/empresa — procesando como pedido Nazarí. Session: ${session.id}`);
-          await _procesarPedidoNazari(session, db);
+      if (empresaId && tipo === "pedido_tienda" && empresaId !== NAZARI_EMPRESA_ID) {
+        const key = event.livemode ? STRIPE_SECRET_KEY.value() : STRIPE_SECRET_KEY_TEST.value();
+        await _procesarPedidoTienda(session, new Stripe(key, { apiVersion: API_VERSION }), empresaId, db);
+      } else {
+        // Pedido de Nazarí (metadata explícita, o Payment Link sin metadata:
+        // históricamente este destino solo recibía Payment Links de Nazarí).
+        if (!tipo && !empresaId) {
+          console.log(`ℹ️ [stripeWebhookTienda] Sin metadata — se procesa como pedido Nazarí. Session: ${session.id}`);
         }
+        await _procesarPedidoNazari(session, db);
       }
-
-      // Marcar como completado (el claim ya existe; update para añadir ts de fin)
-      await eventDocRef.update({ procesado: true, ts: admin.firestore.FieldValue.serverTimestamp() });
-      res.status(200).json({ received: true, tipo: event.type });
-    } catch (error) {
-      console.error("❌ Error en stripeWebhookTienda:", error);
-      res.status(500).json({ error: "Error interno procesando pedido de tienda" });
-    }
+    });
   }
 );
 
@@ -2821,17 +2621,9 @@ async function _procesarPedidoTienda(
     }];
   }
 
-  // ── Calcular número de ticket correlativo ─────────────────────────────────
-  const contadorRef = db.collection("empresas").doc(empresaId).collection("contadores").doc("tickets");
-  let numTicket = 1;
-  const contSnap = await contadorRef.get();
-  numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-  await contadorRef.set({ ultimo: numTicket }, { merge: true });
-
   // ── Crear pedido en Firestore ─────────────────────────────────────────────
   const pedidoData = {
     empresa_id: empresaId,
-    numero_ticket: numTicket,
     cliente_nombre: clienteNombre,
     cliente_email: clienteEmail,
     cliente_telefono: clienteTelefono,
@@ -2857,11 +2649,33 @@ async function _procesarPedidoTienda(
     fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(empresaId)
-    .collection("pedidos")
-    .add(pedidoData);
+  // Id determinista + transacción: contador, pedido y stock juntos. Un evento
+  // reenviado no duplica el pedido ni el descuento de stock, y no toca un
+  // pedido existente (su estado, p. ej. "enviado", se respeta).
+  const empresaRef  = db.collection("empresas").doc(empresaId);
+  const pedidoRef   = empresaRef.collection("pedidos").doc(`stripe_${session.id}`);
+  const contadorRef = empresaRef.collection("contadores").doc("tickets");
+  const numTicket = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, contSnap] = await Promise.all([tx.get(pedidoRef), tx.get(contadorRef)]);
+    if (pedidoSnap.exists) return null;
+    const stockRefs = lineas
+      .filter((l) => l.productoId && !l.productoId.startsWith("stripe_"))
+      .flatMap((l) => ["catalogo", "catalogo_web", "libros"].map((col) => ({ l, ref: empresaRef.collection(col).doc(l.productoId) })));
+    const stockSnaps = await Promise.all(stockRefs.map((x) => tx.get(x.ref)));
+    const n = ((contSnap.data()?.ultimo as number) ?? 0) + 1;
+    tx.set(contadorRef, { ultimo: n }, { merge: true });
+    tx.create(pedidoRef, { ...pedidoData, numero_ticket: n });
+    stockRefs.forEach((x, i) => {
+      if (stockSnaps[i].exists && typeof stockSnaps[i].get("stock") === "number") {
+        tx.update(x.ref, { stock: admin.firestore.FieldValue.increment(-x.l.cantidad) });
+      }
+    });
+    return n;
+  });
+  if (numTicket === null) {
+    console.log(`⏭️ [TIENDA] Pedido de la sesión ${session.id} ya existía en ${empresaId}; no se toca`);
+    return;
+  }
 
   console.log(`✅ [TIENDA] Pedido #${numTicket} creado para empresa ${empresaId} — ${clienteNombre} — €${totalEuros} — id: ${pedidoRef.id}`);
 
@@ -2887,20 +2701,6 @@ async function _procesarPedidoTienda(
     );
   } catch (e) {
     console.warn("⚠️ [TIENDA] Error enviando notificación:", e);
-  }
-
-  // ── Descontar stock (catalogo, catalogo_web y libros) ────────────────────
-  for (const linea of lineas) {
-    if (!linea.productoId || linea.productoId.startsWith("stripe_")) continue;
-    const decremento = admin.firestore.FieldValue.increment(-linea.cantidad);
-    const base = db.collection("empresas").doc(empresaId);
-    // Intentar en las tres colecciones posibles; cada una puede o no existir
-    for (const col of ["catalogo", "catalogo_web", "libros"]) {
-      try {
-        await base.collection(col).doc(linea.productoId).update({ stock: decremento });
-        console.log(`📦 Stock ${col} decrementado: ${linea.nombre} -${linea.cantidad}`);
-      } catch (_) { /* no existe en esta colección — silencioso */ }
-    }
   }
 
   // ── Email de confirmación al cliente ─────────────────────────────────────
