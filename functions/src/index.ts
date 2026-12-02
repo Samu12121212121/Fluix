@@ -1726,6 +1726,9 @@ export const crearEmpresaHTTP = onRequest(
 
 // ── STRIPE WEBHOOK (v2 onRequest) ─────────────────────────────────────────────
 
+/** Cobros de la cuenta de Fluix que son pedidos de Editorial Nazarí. */
+const TIPOS_NAZARI = new Set(["pedido_nazari", "pack_nazari"]);
+
 // Destino en Stripe (cuenta de Fluix):
 //   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhook
 // Eventos: checkout.session.completed, payment_intent.succeeded, invoice.paid,
@@ -1755,8 +1758,13 @@ export const stripeWebhook = onRequest(
       switch (event.type) {
         case "checkout.session.completed": {
           const session = event.data.object as Stripe.Checkout.Session;
-          if (session.metadata?.tipo === "pedido_nazari") {
+          const tipo = session.metadata?.tipo ?? "";
+          if (TIPOS_NAZARI.has(tipo)) {
             await _procesarPedidoNazari(session, db);
+          } else if (tipo === "pedido_tienda") {
+            // Si este destino está en la misma cuenta que stripeWebhookTienda,
+            // también recibe los pedidos de tienda: los crea ese webhook.
+            console.log(`ℹ️ [stripeWebhook] pedido_tienda ${session.id}: lo gestiona stripeWebhookTienda`);
           } else {
             await _procesarCheckoutCompletado(session, db);
           }
@@ -2562,16 +2570,21 @@ export const stripeWebhookTienda = onRequest(
       const empresaId: string = session.metadata?.empresa_id || "";
       const tipo: string      = session.metadata?.tipo        || "";
 
-      if (empresaId && tipo === "pedido_tienda" && empresaId !== NAZARI_EMPRESA_ID) {
+      const sinMetadata = Object.keys(session.metadata ?? {}).length === 0;
+      if (tipo === "pedido_tienda" && empresaId && empresaId !== NAZARI_EMPRESA_ID) {
         const key = event.livemode ? STRIPE_SECRET_KEY.value() : STRIPE_SECRET_KEY_TEST.value();
         await _procesarPedidoTienda(session, new Stripe(key, { apiVersion: API_VERSION }), empresaId, db);
-      } else {
-        // Pedido de Nazarí (metadata explícita, o Payment Link sin metadata:
-        // históricamente este destino solo recibía Payment Links de Nazarí).
-        if (!tipo && !empresaId) {
+      } else if (TIPOS_NAZARI.has(tipo) || empresaId === NAZARI_EMPRESA_ID || sinMetadata) {
+        // Pedido de Nazarí (metadata explícita, o Payment Link antiguo sin
+        // metadata: históricamente este destino solo recibía los de Nazarí).
+        // Si stripeWebhook también lo recibe, el id del pedido evita duplicarlo.
+        if (sinMetadata) {
           console.log(`ℹ️ [stripeWebhookTienda] Sin metadata — se procesa como pedido Nazarí. Session: ${session.id}`);
         }
         await _procesarPedidoNazari(session, db);
+      } else {
+        // Venta de Fluix u otro cobro de la cuenta: no es de este webhook.
+        console.log(`ℹ️ [stripeWebhookTienda] ${session.id} (tipo="${tipo}") no es un pedido de tienda: ignorado`);
       }
     });
   }
