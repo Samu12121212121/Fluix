@@ -137,6 +137,10 @@ export { onJuanitaReservaEstadoCambiado } from "./juanitaReservasEmail";
 export { onNuevoPedidoWebNazariEmail } from "./nazariPedidoEmail";
 export { enviarResumenNazari } from "./nazariResumenEmail";
 
+// ── SALUD: detectar fallos silenciosos (emails, webhooks) ─────────────────────
+export { resendWebhook } from "./resendWebhook";
+export { informeSaludDiario } from "./informeSaludDiario";
+
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
 const messaging = admin.messaging();

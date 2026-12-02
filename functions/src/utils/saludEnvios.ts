@@ -86,7 +86,8 @@ export async function registrarEnvioEmail(r: RegistroEmail): Promise<boolean> {
     try {
       await r.ref.update(campos);
     } catch (e) {
-      console.error(`[email] No se pudo guardar el estado en ${docPath}:`, e);
+      const msg = e instanceof Error ? e.message.split("\n")[0] : String(e);
+      console.error(`[email] No se pudo guardar el estado en ${docPath}: ${msg}`);
     }
   }
 
