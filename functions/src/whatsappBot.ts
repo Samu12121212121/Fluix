@@ -2,7 +2,7 @@ import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Anthropic from "@anthropic-ai/sdk";
 import fetch from "node-fetch";
-import { ANTHROPIC_API_KEY } from "./config/secretos";
+import { ANTHROPIC_API_KEY, WHATSAPP_ACTIVO } from "./config/secretos";
 import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { credencialesWhatsApp, empresaPorNumeroWhatsApp, verifyTokenValido } from "./whatsappCredenciales";
 
@@ -61,6 +61,12 @@ async function checkRateLimit(telefono: string, empresaId: string): Promise<bool
 // MEJORA 7 — Webhook con configuración optimizada de instancias
 // ═══════════════════════════════════════════════════════════════════════════════
 
+function exigirWhatsAppActivo(): void {
+  if (!WHATSAPP_ACTIVO.value()) {
+    throw new HttpsError("failed-precondition", "WhatsApp está desactivado en Fluix por ahora.");
+  }
+}
+
 export const whatsappWebhook = onRequest(
   {
     region: REGION,
@@ -73,6 +79,13 @@ export const whatsappWebhook = onRequest(
     secrets: ["ANTHROPIC_API_KEY"],
   },
   async (req, res) => {
+    // Apagado: no se conecta nada con Meta y no se procesa ningún mensaje
+    // (200 para que Meta no reintente; no se llama a la IA).
+    if (!WHATSAPP_ACTIVO.value()) {
+      res.status(req.method === "GET" ? 403 : 200).send(req.method === "GET" ? "WhatsApp desactivado" : "OK");
+      return;
+    }
+
     // ── GET: Verificación de Meta ──────────────────────────────────────────
     if (req.method === "GET") {
       const mode = req.query["hub.mode"];
@@ -454,6 +467,7 @@ export const enviarPlantillaWhatsApp = onCall(
   { region: REGION },
   async (req) => {
     if (!req.auth) throw new HttpsError("unauthenticated", "Debes estar autenticado");
+    exigirWhatsAppActivo();
 
     const { empresaId, telefono, plantilla, variables } = req.data as {
       empresaId: string;
@@ -515,6 +529,7 @@ export const enviarMensajeAdminWhatsApp = onCall(
   { region: REGION },
   async (req) => {
     if (!req.auth) throw new HttpsError("unauthenticated", "Debes estar autenticado");
+    exigirWhatsAppActivo();
 
     const { empresaId, telefonoCliente, chatId, texto } = req.data as {
       empresaId: string;
@@ -560,6 +575,7 @@ export const cambiarEstadoChatBot = onCall(
   { region: REGION },
   async (req) => {
     if (!req.auth) throw new HttpsError("unauthenticated", "Debes estar autenticado");
+    exigirWhatsAppActivo();
 
     const { empresaId, chatId, estado } = req.data as {
       empresaId: string;

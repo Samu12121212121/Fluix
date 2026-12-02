@@ -11,6 +11,7 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { verificarAdminEmpresa } from "./utils/authGuard";
+import { WHATSAPP_ACTIVO } from "./config/secretos";
 import { guardarSecreto, idSecreto, leerSecreto, sha256 } from "./utils/secretos";
 
 const REGION = "europe-west1";
@@ -64,6 +65,9 @@ export const guardarCredencialesWhatsApp = onCall({ region: REGION }, async (req
     throw new HttpsError("invalid-argument", "Falta la empresa o el Phone Number ID no es válido");
   }
   await verificarAdminEmpresa(request, empresaId);
+  if (!WHATSAPP_ACTIVO.value()) {
+    throw new HttpsError("failed-precondition", "WhatsApp está desactivado en Fluix por ahora.");
+  }
 
   const otro = await empresaPorNumeroWhatsApp(phoneNumberId);
   if (otro && otro !== empresaId) {

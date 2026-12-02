@@ -14,7 +14,7 @@
  * functions/.env (el despliegue falla por conflicto): bórralo de ese fichero.
  */
 
-import { defineSecret, defineString } from "firebase-functions/params";
+import { defineBoolean, defineSecret, defineString } from "firebase-functions/params";
 
 // ── Email ────────────────────────────────────────────────────────────────────
 export const RESEND_API_KEY = defineSecret("RESEND_API_KEY");
@@ -68,6 +68,16 @@ export const TWILIO_FROM_NUMBER = defineString("TWILIO_FROM_NUMBER", {
 export const CORREO_CONTACTO_FLUIX = defineString("CORREO_CONTACTO_FLUIX", {
   default: "hola@fluixtech.com",
   description: "reply_to de los emails propios de Fluix (bienvenida, facturas de Fluix, reset de contraseña)",
+});
+/**
+ * Interruptor del bot y los envíos de WhatsApp. Apagado por defecto: el
+ * webhook responde 200 sin leer los mensajes (no se llama a la IA) y las
+ * funciones de envío se niegan. Para encenderlo: WHATSAPP_ACTIVO=true en
+ * functions/.env (o al desplegar) y volver a desplegar.
+ */
+export const WHATSAPP_ACTIVO = defineBoolean("WHATSAPP_ACTIVO", {
+  default: false,
+  description: "Activa el bot y los envíos de WhatsApp (gastan IA y mensajes de Meta)",
 });
 /** Id del procesador de Document AI (ya estaba en Secret Manager). */
 export const DOCAI_PROCESSOR_ID = defineSecret("DOCAI_PROCESSOR_ID");
