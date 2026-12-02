@@ -464,6 +464,28 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
     if (mounted && snap.exists) setState(() => _data = snap.data() as Map<String, dynamic>);
   }
 
+  Future<void> _reenviarEmailEnvio() async {
+    setState(() => _enviandoAccion = true);
+    try {
+      final r = await _callCF('marcarPedidoWebNazariEnviado', {
+        'pedidoId': widget.docId,
+        'empresaId': widget.empresaId,
+        'soloReenviarEmail': true,
+      });
+      await _actualizarLocal();
+      if (!mounted) return;
+      if (r['emailEnviado'] == true) {
+        _dialogo('✅ Email enviado', 'Se ha enviado al comprador el aviso de que su pedido está en camino.');
+      } else {
+        _dialogo('No se pudo enviar', 'Motivo: ${r['error'] ?? 'desconocido'}');
+      }
+    } catch (e) {
+      if (mounted) _dialogo('Error', 'No se pudo enviar el email: $e');
+    } finally {
+      if (mounted) setState(() => _enviandoAccion = false);
+    }
+  }
+
   Future<void> _reenviarConfirmacion() async {
     setState(() => _enviandoAccion = true);
     try {
@@ -947,8 +969,20 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
                   onTap: _enviandoAccion ? null : _marcarEnviado,
                   loading: _enviandoAccion,
                 )
-              else
+              else ...[
                 _enviadoNotice(),
+                if (email.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  _accionBtn(
+                    label: 'Reenviar email de envío',
+                    icon: Icons.forward_to_inbox_outlined,
+                    color: const Color(0xFF0EA5E9),
+                    onTap: _enviandoAccion ? null : _reenviarEmailEnvio,
+                    loading: false,
+                    outlined: true,
+                  ),
+                ],
+              ],
               // Confirmación al cliente: se puede reenviar si no salió
               // (p. ej. el aviso de Stripe no llegó).
               if (estadoPago == 'pagado' && email.isNotEmpty) ...[

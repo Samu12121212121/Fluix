@@ -6038,7 +6038,8 @@ export const ogProxy = onRequest(
 export const marcarPedidoWebNazariEnviado = onCall(
   { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
-    const { pedidoId, empresaId } = request.data as { pedidoId: string; empresaId: string };
+    const { pedidoId, empresaId, soloReenviarEmail } =
+      request.data as { pedidoId: string; empresaId: string; soloReenviarEmail?: boolean };
     if (!pedidoId || !empresaId) throw new HttpsError("invalid-argument", "Faltan parámetros");
     // Antes no se comprobaba quién llamaba: cualquiera podía disparar emails.
     await verificarAuthYEmpresa(request, empresaId);
@@ -6051,11 +6052,13 @@ export const marcarPedidoWebNazariEnviado = onCall(
     if (!snap.exists) throw new HttpsError("not-found", "Pedido no encontrado");
     const pedido = snap.data()!;
 
-    // Actualizar estado
-    await pedidoRef.update({
-      estado: "enviado",
-      fecha_envio: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    // Actualizar estado (al reenviar solo el email se conserva la fecha de envío)
+    if (!soloReenviarEmail) {
+      await pedidoRef.update({
+        estado: "enviado",
+        fecha_envio: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
 
     // Enviar email al comprador
     const correo = ((pedido["email"] || pedido["cliente_email"] || "") as string).trim();
