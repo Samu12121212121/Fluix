@@ -20,6 +20,7 @@ import {
 } from "./tareasFunciones";
 import { scheduledAlertaCertificado } from "./alertaCertificado";
 export { onNuevaAlertaDespacho, enviarAlertaPruebaDespacho } from "./despachoEmergencias";
+import { escapeHtml } from "./utils/html";
 import { verificarAdminEmpresa, verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
 import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
@@ -295,7 +296,7 @@ import {
   RESEND_API_KEY, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, STRIPE_WEBHOOK_SECRET,
   STRIPE_WEBHOOK_SECRET_TIENDA,
 } from "./config/secretos";
-import { listaSecretos, verificarEvento, responderEvento, API_VERSION } from "./stripe/webhookComun";
+import { listaSecretos, verificarEvento, responderEvento, API_VERSION, sesionCobrada } from "./stripe/webhookComun";
 const stripeSecretKey     = STRIPE_SECRET_KEY;
 const stripeSecretKeyTest = STRIPE_SECRET_KEY_TEST;
 
@@ -1732,7 +1733,8 @@ const TIPOS_NAZARI = new Set(["pedido_nazari", "pack_nazari"]);
 
 // Destino en Stripe (cuenta de Fluix):
 //   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhook
-// Eventos: checkout.session.completed, payment_intent.succeeded, invoice.paid,
+// Eventos: checkout.session.completed, checkout.session.async_payment_succeeded,
+//          payment_intent.succeeded, invoice.paid,
 //          customer.subscription.updated, customer.subscription.deleted
 // Secreto de firma: STRIPE_WEBHOOK_SECRET ("whsec_live[,whsec_test]").
 export const stripeWebhook = onRequest(
@@ -1757,8 +1759,13 @@ export const stripeWebhook = onRequest(
     // Sin prefijo: compatible con los documentos que ya existen de este webhook.
     await responderEvento(res, "stripeWebhook", event.id, event, async () => {
       switch (event.type) {
-        case "checkout.session.completed": {
+        case "checkout.session.completed":
+        case "checkout.session.async_payment_succeeded": {
           const session = event.data.object as Stripe.Checkout.Session;
+          if (!sesionCobrada(session)) {
+            console.log(`⏳ [stripeWebhook] ${session.id} aún sin cobrar (${session.payment_status}); se espera a async_payment_succeeded`);
+            break;
+          }
           const tipo = session.metadata?.tipo ?? "";
           if (TIPOS_NAZARI.has(tipo)) {
             await _procesarPedidoNazari(session, db);
@@ -2006,7 +2013,7 @@ async function _procesarPedidoNazari(
   if (clienteEmail) {
     try {
       const lineasHtml = lineas.map(l =>
-        `<tr><td style="padding:6px 0;">${l.producto_nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
+        `<tr><td style="padding:6px 0;">${escapeHtml(l.producto_nombre)}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
       ).join("");
       await enviarPdfGenerico({
         from: "Editorial Nazarí",
@@ -2016,7 +2023,7 @@ async function _procesarPedidoNazari(
         html: `
           <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
             <h2 style="color:#1B5E20;">¡Pedido recibido!</h2>
-            <p>Hola ${clienteNombre}, hemos recibido tu pedido correctamente.</p>
+            <p>Hola ${escapeHtml(clienteNombre)}, hemos recibido tu pedido correctamente.</p>
             <table style="width:100%;border-collapse:collapse;margin:16px 0;">${lineasHtml}</table>
             <p style="font-size:18px;font-weight:bold;text-align:right;">Total: ${totalEuros.toFixed(2)} €</p>
             <p style="color:#555;">IVA incluido (4% libros). Te enviaremos el libro a la dirección indicada.</p>
@@ -2548,7 +2555,7 @@ export const alertaStockBajo = onDocumentUpdated(
 //
 // Destino en Stripe (cuenta de Fluix):
 //   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookTienda
-//   Evento: checkout.session.completed
+//   Eventos: checkout.session.completed, checkout.session.async_payment_succeeded
 // Secreto de firma: STRIPE_WEBHOOK_SECRET_TIENDA ("whsec_live[,whsec_test]").
 export const stripeWebhookTienda = onRequest(
   {
@@ -2570,8 +2577,13 @@ export const stripeWebhookTienda = onRequest(
     console.log(`📥 [stripeWebhookTienda] ${event.type} [${event.id}] modo=${event.livemode ? "LIVE" : "TEST"}`);
 
     await responderEvento(res, "stripeWebhookTienda", `tienda_${event.id}`, event, async () => {
-      if (event.type !== "checkout.session.completed") return;
+      if (event.type !== "checkout.session.completed" &&
+          event.type !== "checkout.session.async_payment_succeeded") return;
       const session = event.data.object as Stripe.Checkout.Session;
+      if (!sesionCobrada(session)) {
+        console.log(`⏳ [stripeWebhookTienda] ${session.id} aún sin cobrar (${session.payment_status}); se espera a async_payment_succeeded`);
+        return;
+      }
       const empresaId: string = session.metadata?.empresa_id || "";
       const tipo: string      = session.metadata?.tipo        || "";
 
@@ -2727,7 +2739,7 @@ async function _procesarPedidoTienda(
       const empresaDoc = await db.collection("empresas").doc(empresaId).get();
       const nombreEmpresa = empresaDoc.data()?.nombre || "La tienda";
       const lineasHtml = lineas.map((l) =>
-        `<tr><td style="padding:6px 0;">${l.nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
+        `<tr><td style="padding:6px 0;">${escapeHtml(l.nombre)}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
       ).join("");
       await enviarPdfGenerico({
         from: nombreEmpresa,
@@ -2737,12 +2749,12 @@ async function _procesarPedidoTienda(
         html: `
           <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
             <h2 style="color:#1B5E20;">¡Pedido recibido!</h2>
-            <p>Hola ${clienteNombre}, hemos recibido tu pedido correctamente.</p>
+            <p>Hola ${escapeHtml(clienteNombre)}, hemos recibido tu pedido correctamente.</p>
             <table style="width:100%;border-collapse:collapse;margin:16px 0;">${lineasHtml}</table>
             <p style="font-size:18px;font-weight:bold;">Total: ${totalEuros.toFixed(2)} €</p>
-            ${direccionEnvio ? `<p>📦 Envío a: ${direccionEnvio}</p>` : ""}
+            ${direccionEnvio ? `<p>📦 Envío a: ${escapeHtml(direccionEnvio)}</p>` : ""}
             <p>Te avisaremos cuando tu pedido esté preparado.</p>
-            <p style="color:#999;font-size:12px;">Pedido #${numTicket} · ${nombreEmpresa}</p>
+            <p style="color:#999;font-size:12px;">Pedido #${numTicket} · ${escapeHtml(nombreEmpresa)}</p>
           </div>
         `,
       });

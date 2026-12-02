@@ -46,6 +46,16 @@ export function verificarEvento(req: Request, secretos: string[]): Stripe.Event 
   return null;
 }
 
+/**
+ * Una sesión de Checkout está cobrada cuando su pago se ha completado. Con
+ * métodos diferidos (SEPA, transferencia…) `checkout.session.completed` llega
+ * con `payment_status: "unpaid"` y el cobro se confirma después con
+ * `checkout.session.async_payment_succeeded`.
+ */
+export function sesionCobrada(session: Stripe.Checkout.Session): boolean {
+  return session.payment_status === "paid" || session.payment_status === "no_payment_required";
+}
+
 export type ResultadoEvento = "ok" | "duplicado" | "en_curso";
 
 /**
