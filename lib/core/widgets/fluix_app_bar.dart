@@ -82,9 +82,9 @@ class FluixAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bg        = isDark ? const Color(0xFF0A0F23) : Colors.white;
 
     // Mostrar "cambiar empresa" siempre para propietario_plataforma
-    final mostrarSelectorEmpresa =
-        esPropietarioPlatforma &&
-        onCambiarEmpresa != null;
+    // El llamador decide quién puede cambiar (propietario o usuario con
+    // varias empresas): si pasa callback, se muestra.
+    final mostrarSelectorEmpresa = onCambiarEmpresa != null;
 
     final VoidCallback? backFn = (showLeading || titleNavigatesBack)
         ? (onLeadingPressed ?? () => Navigator.of(context).pop())

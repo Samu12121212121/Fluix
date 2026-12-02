@@ -1572,7 +1572,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     return FluixAppBar(
       esPropietarioPlatforma: esProp,
       empresaActiva:          _empresaId != _empresaIdPropia,
-      onCambiarEmpresa:       esProp ? () => _abrirSelectorEmpresa(dark) : null,
+      onCambiarEmpresa:       (esProp || _esMultiSede) ? () => _abrirSelectorEmpresa(dark) : null,
       onManejarMenu:          _manejarMenu,
       extraActions:           extraActions,
       notifWidget:            notifWidget,
@@ -7398,7 +7398,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       case 'web':            screen = PantallaContenidoWeb(
                                empresaId: eid,
                                esPropietarioPlatforma: ses?.esPropietarioPlatforma ?? false,
-                               onCambiarEmpresa: ses?.esPropietarioPlatforma == true ? () => _abrirSelectorEmpresa(_darkMode) : null,
+                               onCambiarEmpresa: (ses?.esPropietarioPlatforma == true || _esMultiSede) ? () => _abrirSelectorEmpresa(_darkMode) : null,
                              ); break;
       case 'tpv':            screen = _LanzadorTpv(
                                empresaId: eid,
@@ -8444,9 +8444,13 @@ class _PantallaDashboardState extends State<PantallaDashboard>
         final snap = await FirebaseFirestore.instance.collection('empresas').get();
         todas = snap.docs;
       } else if (idsPermitidos.isNotEmpty) {
-        // Admin con array de empresas: carga solo las de su lista
+        // Admin con array de empresas: su empresa principal + las de su lista
+        final ids = <String>{
+          if ((_sesion?.empresaId ?? '').isNotEmpty) _sesion!.empresaId,
+          ...idsPermitidos,
+        };
         final snaps = await Future.wait(
-          idsPermitidos.map((id) =>
+          ids.map((id) =>
               FirebaseFirestore.instance.collection('empresas').doc(id).get()),
         );
         todas = snaps.where((d) => d.exists).toList();
