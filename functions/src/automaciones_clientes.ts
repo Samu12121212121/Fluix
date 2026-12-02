@@ -22,6 +22,8 @@ import * as functions from "firebase-functions/v2";
 import * as admin from "firebase-admin";
 import { enviarNotificacionEmpresa } from "./utils/notificaciones";
 import { enviarBienvenida } from "./resend_service";
+import { registrarEnvioEmail } from "./utils/saludEnvios";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 
 const db     = admin.firestore();
 const REGION = "europe-west1";
@@ -459,7 +461,8 @@ export const recalcularStatsCliente = functions.https.onCall(
 // H. ENVIAR EMAIL DE BIENVENIDA A NUEVO CLIENTE — callable
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarEmailBienvenidaCliente = functions.https.onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     if (!request.auth?.uid) {
       throw new functions.https.HttpsError("unauthenticated", "No autenticado");
@@ -468,6 +471,8 @@ export const enviarEmailBienvenidaCliente = functions.https.onCall(
     if (!empresaId || !clienteId) {
       throw new functions.https.HttpsError("invalid-argument", "empresaId y clienteId son obligatorios");
     }
+    // Solo usuarios de la empresa (o admins de plataforma).
+    await verificarAuthYEmpresa(request, empresaId);
 
     const [clienteDoc, empresaDoc] = await Promise.all([
       db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId).get(),
@@ -488,11 +493,19 @@ export const enviarEmailBienvenidaCliente = functions.https.onCall(
     const perfil = (e.perfil ?? {}) as Record<string, string>;
     const empresaNombre = (e.nombre_empresa ?? perfil.nombre_empresa ?? e.nombre ?? "Tu empresa") as string;
 
-    await enviarBienvenida({
+    const envio = await enviarBienvenida({
       to: correo,
       clienteNombre: (c.nombre ?? "Cliente") as string,
       empresaNombre,
     });
+    const ok = await registrarEnvioEmail({
+      funcion: "enviarEmailBienvenidaCliente", tipo: "bienvenida_cliente", destinatario: correo,
+      resultado: envio, empresaId, ref: clienteDoc.ref, campo: "emailBienvenida",
+    });
+    // Antes se marcaba como enviado y se devolvía éxito aunque Resend fallara.
+    if (!ok) {
+      throw new functions.https.HttpsError("internal", `No se pudo enviar el email: ${envio.error || "error de Resend"}`);
+    }
 
     await db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId)
       .update({ email_bienvenida_enviado: true, email_bienvenida_enviado_en: admin.firestore.FieldValue.serverTimestamp() });

@@ -95,6 +95,9 @@ export {
   onFacturaCRM,
   onFacturaAnuladaCRM,
   recalcularStatsCliente,
+  // La app la llama (Clientes → email de bienvenida) pero no se exportaba,
+  // así que no estaba desplegada y el email nunca salía.
+  enviarEmailBienvenidaCliente,
 } from "./automaciones_clientes";
 export {
   purgeEventoCdn,

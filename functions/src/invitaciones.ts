@@ -17,13 +17,15 @@
 import * as admin from "firebase-admin";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { enviarInvitacion } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 
 // ── CLOUD FUNCTION ───────────────────────────────────────────────────────────
 
 export const onInvitacionCreada = onDocumentCreated(
-  { document: "invitaciones/{token}", region: REGION },
+  // RESEND_API_KEY: sin declararla ninguna invitación llegaba a enviarse.
+  { document: "invitaciones/{token}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;
@@ -38,8 +40,9 @@ export const onInvitacionCreada = onDocumentCreated(
     const rolLabel = rol === "admin" ? "Administrador" : "Empleado";
     const deepLink = `fluixcrm://invite?token=${token}`;
 
+    let resultado = resultadoDeError("sin enviar");
     try {
-      const resultado = await enviarInvitacion({
+      resultado = await enviarInvitacion({
         to: email,
         empresaNombre,
         rolLabel,
@@ -65,6 +68,10 @@ export const onInvitacionCreada = onDocumentCreated(
         .doc(token)
         .update({ email_error: String(e) });
     }
+    await registrarEnvioEmail({
+      funcion: "onInvitacionCreada", tipo: "invitacion", destinatario: email,
+      resultado, empresaId: (data.empresa_id as string) || null,
+    });
   }
 );
 

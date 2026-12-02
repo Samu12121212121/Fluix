@@ -12,6 +12,7 @@ import * as admin from "firebase-admin";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { enviarContactoSoporte } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 const TZ = "Europe/Madrid";
@@ -433,7 +434,8 @@ export const onNuevaSugerencia = onDocumentCreated(
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const onNuevoContactoSoporte = onDocumentCreated(
-  { document: "contacto_soporte/{id}", region: REGION },
+  // RESEND_API_KEY: sin declararla el email a soporte nunca salía.
+  { document: "contacto_soporte/{id}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;
@@ -446,11 +448,12 @@ export const onNuevoContactoSoporte = onDocumentCreated(
     const mensaje        = (data.mensaje         as string) ?? "";
 
     // ── 1. Email a sacoor80@gmail.com ────────────────────────────────────────
-    try {
-      await enviarContactoSoporte({ empresaNombre, empresaId, nombreContacto, emailContacto, asunto, mensaje });
-    } catch (e) {
-      console.error("❌ Error enviando email contacto soporte:", e);
-    }
+    const envio = await enviarContactoSoporte({ empresaNombre, empresaId, nombreContacto, emailContacto, asunto, mensaje })
+      .catch(resultadoDeError);
+    await registrarEnvioEmail({
+      funcion: "onNuevoContactoSoporte", tipo: "contacto_soporte", destinatario: "soporte",
+      resultado: envio, empresaId: empresaId || null, ref: event.data?.ref, campo: "emailSoporte",
+    });
 
     // ── 2. Notificación in-app para todos los admins de plataforma ───────────
     const adminsSnap = await admin.firestore()

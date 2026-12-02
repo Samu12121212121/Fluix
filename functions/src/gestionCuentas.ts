@@ -14,6 +14,8 @@
 
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
+import { enviarEmail } from "./resend_service";
+import { registrarEnvioEmail, registrarIncidencia } from "./utils/saludEnvios";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
 if (!admin.apps.length) admin.initializeApp();
@@ -119,15 +121,18 @@ async function verificarPropietarioPlatforma(uid: string): Promise<void> {
   }
 }
 
-/** Envía email de bienvenida con credenciales usando Resend */
+/**
+ * Envía email de bienvenida con credenciales usando Resend. No lanza: deja
+ * constancia en empresas/{empresaId} (emailBienvenidaEnviado/Error) y en
+ * registro_emails, y devuelve si salió.
+ */
 async function enviarEmailBienvenida(
   email: string,
   nombreEmpresa: string,
   tempPassword: string,
-  planNombre: string
-): Promise<void> {
-  const { Resend } = await import("resend");
-  const resend = new Resend(process.env.RESEND_API_KEY);
+  planNombre: string,
+  ctx: { funcion: string; empresaId: string }
+): Promise<boolean> {
 
   const html = `<!DOCTYPE html>
 <html lang="es">
@@ -174,14 +179,17 @@ async function enviarEmailBienvenida(
 </body>
 </html>`;
 
-  const { error } = await resend.emails.send({
+  const resultado = await enviarEmail({
     from: "Fluix CRM <hola@fluixtech.com>",
     to: email,
     subject: `🚀 Tu cuenta Fluix CRM está lista — ${planNombre}`,
     html,
   });
-
-  if (error) throw new Error(error.message);
+  return registrarEnvioEmail({
+    funcion: ctx.funcion, tipo: "bienvenida_cuenta", destinatario: email, resultado,
+    empresaId: ctx.empresaId,
+    ref: admin.firestore().collection("empresas").doc(ctx.empresaId), campo: "emailBienvenida",
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -200,7 +208,8 @@ async function enviarEmailBienvenida(
  * }
  */
 export const crearCuentaConPlan = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla el email de bienvenida nunca salía.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;
@@ -359,16 +368,15 @@ export const crearCuentaConPlan = onCall(
       );
     }
 
-    // 7. Enviar email de bienvenida (no bloquea si falla)
-    try {
-      await enviarEmailBienvenida(email, nombreEmpresa, tempPassword, plan.nombre);
-      console.log(`📧 Email de bienvenida enviado a ${email}`);
-    } catch (emailErr) {
-      console.warn("⚠️ Email de bienvenida no enviado:", emailErr);
-    }
+    // 7. Enviar email de bienvenida (no bloquea si falla, pero se informa)
+    const emailBienvenidaEnviado = await enviarEmailBienvenida(
+      email, nombreEmpresa, tempPassword, plan.nombre,
+      { funcion: "crearCuentaConPlan", empresaId }
+    );
 
     return {
       ok: true,
+      emailBienvenidaEnviado,
       empresaId,
       uid,
       email,
@@ -640,7 +648,8 @@ export const obtenerStatsPlataforma = onCall(
  * }
  */
 export const webhookPagoWeb = onRequest(
-  { region: REGION, cors: false },
+  // RESEND_API_KEY: email de bienvenida al crear la cuenta automáticamente.
+  { region: REGION, cors: false, secrets: ["RESEND_API_KEY"] },
   async (req, res) => {
     // Solo POST
     if (req.method !== "POST") {
@@ -654,6 +663,13 @@ export const webhookPagoWeb = onRequest(
 
     if (!secretEnv || secretHeader !== secretEnv) {
       console.warn("🔒 Webhook rechazado: token inválido");
+      await registrarIncidencia({
+        origen: "webhookPagoWeb",
+        tipo: secretEnv ? "token_invalido" : "sin_clave",
+        detalle: secretEnv
+          ? "Petición con X-Fluix-Secret ausente o incorrecto"
+          : "FLUIX_WEBHOOK_SECRET vacío: se rechazan todos los avisos de pago",
+      });
       res.status(401).json({ error: "No autorizado" });
       return;
     }
@@ -830,8 +846,9 @@ export const webhookPagoWeb = onRequest(
             email,
             nombreEmpresa ?? email,
             tempPassword,
-            plan.nombre
-          ).catch((e) => console.warn("⚠️ Email bienvenida no enviado:", e));
+            plan.nombre,
+            { funcion: "webhookPagoWeb", empresaId }
+          );
 
           console.log(`✅ [webhookPago] Cuenta creada automáticamente: ${empresaId}`);
         } catch (autoErr) {
@@ -869,7 +886,8 @@ export const webhookPagoWeb = onRequest(
  * }
  */
 export const vincularPropietarioAEmpresaExistente = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: email de bienvenida si la cuenta es nueva.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;
@@ -945,17 +963,13 @@ export const vincularPropietarioAEmpresaExistente = onCall(
     if (cuentaNueva) {
       const planId = empresaData.plan_id ?? "profesional";
       const planNombre = PLANES_CONFIG[planId]?.nombre ?? "Plan Profesional";
-      try {
-        await enviarEmailBienvenida(
-          email.toLowerCase().trim(),
-          empresaData.nombre || "Tu negocio",
-          tempPassword,
-          planNombre
-        );
-        console.log(`📧 Email de bienvenida enviado a ${email}`);
-      } catch (emailErr) {
-        console.warn("⚠️ Email de bienvenida no enviado:", emailErr);
-      }
+      await enviarEmailBienvenida(
+        email.toLowerCase().trim(),
+        empresaData.nombre || "Tu negocio",
+        tempPassword,
+        planNombre,
+        { funcion: "vincularPropietarioAEmpresaExistente", empresaId }
+      );
     }
 
     return {

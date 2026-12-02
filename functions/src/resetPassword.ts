@@ -17,11 +17,13 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { enviarResetPassword } from "./resend_service";
+import { registrarEnvioEmail } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 
 export const sendResetPasswordEmail = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { email } = request.data as { email?: string };
 
@@ -63,6 +65,9 @@ export const sendResetPasswordEmail = onCall(
       resetLink,
     });
 
+    await registrarEnvioEmail({
+      funcion: "sendResetPasswordEmail", tipo: "reset_password", destinatario: emailNormalizado, resultado,
+    });
     if (!resultado.exito) {
       console.error(`❌ Error enviando reset email a ${emailNormalizado}:`, resultado.error);
       throw new HttpsError("internal", `Error enviando el email: ${resultado.error}`);
