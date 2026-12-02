@@ -21,7 +21,20 @@ function rootDecl(sym) {
   const d = sym.declarations && sym.declarations[0];
   if (!d) return null;
   if (d.getSourceFile().isDeclarationFile) return null;
-  return d;
+  return importDinamico(d) || d;
+}
+// `const { x } = await import("./modulo")`: x apunta a la exportación del módulo.
+function importDinamico(d) {
+  if (!ts.isBindingElement(d) || !ts.isObjectBindingPattern(d.parent)) return null;
+  const vd = d.parent.parent;
+  let init = vd && ts.isVariableDeclaration(vd) ? vd.initializer : null;
+  if (init && ts.isAwaitExpression(init)) init = init.expression;
+  if (!init || !ts.isCallExpression(init) || init.expression.kind !== ts.SyntaxKind.ImportKeyword) return null;
+  const arg = init.arguments[0];
+  const mod = arg && chk.getSymbolAtLocation(arg);
+  const nombre = (d.propertyName || d.name).getText();
+  const exp = mod && chk.getExportsOfModule(mod).find((e) => e.name === nombre);
+  return exp ? rootDecl(exp) : null;
 }
 function keyOf(d) {
   // normaliza a la declaración de nivel superior
