@@ -69,7 +69,7 @@ class _ConfigurarAccesoStaffScreenState
       final activos = modulosEmpresaSnap
           .where((m) => m.activo)
           .map((m) => m.id)
-          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia'}.contains(id))
+          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia', 'whatsapp', 'tpv', 'clientes'}.contains(id))
           .where((id) =>
               activosPorDefecto.contains(id) ||
               modulosEnPlan.contains(id) ||

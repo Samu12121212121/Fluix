@@ -541,7 +541,8 @@ class _PantallaRutaState extends State<_PantallaRuta> {
                     empresaId: empresaId,
                     estado: estado,
                     fechaFin: fechaFin,
-                    esPropietario: (userData?['rol'] as String?) == 'propietario',
+                    // Quien paga es quien dirige la empresa (admin), o el propietario de Fluix
+                    esPropietario: const ['admin', 'propietario'].contains(userData?['rol'] as String?),
                   );
                 }
 

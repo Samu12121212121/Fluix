@@ -2491,7 +2491,7 @@ class _ModulosEmpleadoSheetState extends State<_ModulosEmpleadoSheet> {
       final activos = modulosEmpresaSnap
           .where((m) => m.activo)
           .map((m) => m.id)
-          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia'}.contains(id))
+          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia', 'whatsapp'}.contains(id))
           .where((id) => activosPorDefecto.contains(id) || modulosEnPlan.contains(id)
               || (id == 'web' && modulosEnPlan.contains('contenido_web')))
           .toList();
@@ -2525,7 +2525,7 @@ class _ModulosEmpleadoSheetState extends State<_ModulosEmpleadoSheet> {
     'propietario' => List.from(_modulosEmpresa),
     'admin'       => [
       'dashboard', 'reservas', 'citas', 'clientes', 'valoraciones',
-      'estadisticas', 'servicios', 'pedidos', 'whatsapp', 'tareas', 'nominas',
+      'estadisticas', 'servicios', 'pedidos', 'tareas', 'nominas',
     ],
     'staff'       => ['reservas', 'citas', 'clientes', 'valoraciones'],
     _             => ['reservas', 'citas'],

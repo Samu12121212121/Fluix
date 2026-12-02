@@ -793,52 +793,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
         final empresaId =
             await MultisedeService().obtenerEmpresaActiva() ?? empresaIdPrincipal;
 
-        // Asegurar que el dueño de fluixtech siempre sea propietario.
-        // Solo aplica a cuentas sin rol explícito de staff/admin en esa empresa.
-        if (empresaId == ConstantesApp.empresaPropietariaId &&
-            data['rol'] != 'propietario' &&
-            data['rol'] != 'admin' &&
-            data['rol'] != 'staff' &&
-            !uid.startsWith('emp_fluix_')) {
-          try {
-            await FirebaseFirestore.instance
-                .collection('usuarios').doc(uid)
-                .update({'rol': 'propietario'});
-            debugPrint(' Rol forzado a propietario en _cargarDatosUsuario');
-          } catch (_) {}
-        }
-
-        // Si no hay admin/propietario en la empresa, promover al usuario actual.
-        // IMPORTANTE: 'propietario' es EXCLUSIVO de la empresa FluixTech.
-        // Para cualquier otra empresa el rol de fallback es 'admin'.
-        // Las cuentas demo NUNCA se promueven.
-        final esDemoAccount = (data['correo'] as String? ?? '')
-            .toLowerCase()
-            .contains('demo');
-        if (data['rol'] != 'propietario' && data['rol'] != 'admin' &&
-            data['rol'] != 'clienteFinal' &&
-            empresaId != null && empresaId.isNotEmpty && !esDemoAccount) {
-          try {
-            final adminSnap = await FirebaseFirestore.instance
-                .collection('usuarios')
-                .where('empresa_id', isEqualTo: empresaId)
-                .where('rol', whereIn: ['propietario', 'admin'])
-                .limit(1)
-                .get();
-            if (adminSnap.docs.isEmpty) {
-              // Solo FluixTech puede tener rol 'propietario'
-              final rolFallback = empresaId == ConstantesApp.empresaPropietariaId
-                  ? 'propietario'
-                  : 'admin';
-              await FirebaseFirestore.instance
-                  .collection('usuarios').doc(uid)
-                  .update({'rol': rolFallback});
-              debugPrint(' Promovido a $rolFallback (empresa sin dueño) uid=$uid');
-            }
-          } catch (e) {
-            debugPrint('ℹ️ Check admin/propietario omitido (permisos): $e');
-          }
-        }
+        // Los roles los asigna la plataforma (y las reglas impiden cambiarse
+        // el propio rol): aquí ya no se fuerza ni se promueve a nadie.
 
         // Cargar sesión con permisos
         final sesion = await PermisosService().cargarSesion();
@@ -1089,8 +1045,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           ? StreamBuilder<List<ModuloConfig>>(
               stream: _widgetService.obtenerModulosActivos(_empresaId!),
               builder: (context, snapshot) {
-                final esPropietario = _sesion?.esPropietario == true ||
-                    _empresaId == ConstantesApp.empresaPropietariaId;
+                // Propietario = el dueño de Fluix (cuenta de plataforma), nadie más.
+                final esPropietario = _sesion?.esPropietario == true;
 
                 final modulosActivos = snapshot.data ??
                     ModulosDisponibles.todos
@@ -1103,6 +1059,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 final esStaff = _sesion != null && !(_sesion!.esAdmin);
                 var modulosFiltrados = modulosActivos.where((m) {
                   if (m.id == 'propietario') return esPropietario;
+                  // Módulos aún no disponibles (p. ej. WhatsApp): solo el propietario
+                  if (modulosOcultosApp.contains(m.id)) return esPropietario;
+                  // TPV, clientes…: nunca para el staff
+                  if (esStaff && modulosVetadosStaff.contains(m.id)) return false;
                   // Nóminas: solo visible para staff (como "Mis Nóminas")
                   // Admin/propietario lo acceden desde el módulo de empleados
                   if (m.id == 'nominas') return esStaff;
@@ -1283,7 +1243,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                             if (_empresaId != null)
                               BannerSuscripcion(
                                 empresaId: _empresaId!,
-                                esPropietario: _sesion?.esPropietario ?? false,
+                                esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
                               ),
                             if (_sesion?.esPropietario == true)
                               _buildBotonesVistaPropietario(),
@@ -1314,7 +1274,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                       if (_empresaId != null)
                         BannerSuscripcion(
                           empresaId: _empresaId!,
-                          esPropietario: _sesion?.esPropietario ?? false,
+                          esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
                         ),
                       // Botones de cambio de vista: solo visibles para el Propietario (FluixTech)
                       if (_sesion?.esPropietario == true)
@@ -1508,7 +1468,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             if (_empresaId != null)
               BannerSuscripcion(
                 empresaId: _empresaId!,
-                esPropietario: _sesion?.esPropietario ?? false,
+                esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
               ),
             Expanded(
               child: isPortraitMobile
@@ -9052,10 +9012,8 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
   String? _tipoActivo;
   bool _haLanzadoLegacy = false;
 
-  // Solo sacoor80 puede ver el panel selector de todos los TPV
-  bool get _esSuperAdminTpv =>
-      widget.esPropietarioPlatforma &&
-      (FirebaseAuth.instance.currentUser?.email ?? '').startsWith('sacoor80');
+  // El selector de todos los TPV es solo para el propietario de Fluix
+  bool get _esSuperAdminTpv => widget.esPropietario;
 
   @override
   void initState() {
