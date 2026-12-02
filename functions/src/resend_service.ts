@@ -21,7 +21,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { Resend } from "resend";
+import { Resend, type CreateEmailOptions } from "resend";
 import * as fs from "fs";
 import * as path from "path";
 import * as admin from "firebase-admin";
@@ -149,6 +149,32 @@ export interface OpcionesEnvio {
   attachments?: AttachmentResend[];
 }
 
+/**
+ * Mensaje tal y como lo espera el SDK de Resend (v4: claves en camelCase; el
+ * SDK traduce `replyTo` a `reply_to`. Una clave `reply_to` aquí se ignora).
+ */
+export function payloadResend(
+  opts: Pick<OpcionesEnvio, "to" | "subject" | "html" | "attachments">,
+  from: string | undefined,
+  replyTo: string | null | undefined,
+): CreateEmailOptions {
+  const payload: CreateEmailOptions = {
+    from: cabeceraFrom(from),
+    to: opts.to,
+    subject: opts.subject.replace(/[\r\n]+/g, " "),
+    html: opts.html,
+  };
+  const rt = emailValido(replyTo);
+  if (rt) payload.replyTo = rt;
+  if (opts.attachments && opts.attachments.length > 0) {
+    payload.attachments = opts.attachments.map((a) => ({
+      filename: a.filename,
+      content: a.content.toString("base64"),
+    }));
+  }
+  return payload;
+}
+
 async function enviar(opts: OpcionesEnvio): Promise<EmailResult> {
   try {
     const resend = getResend();
@@ -159,20 +185,7 @@ async function enviar(opts: OpcionesEnvio): Promise<EmailResult> {
       from = from || r.nombre;
       replyTo = replyTo || r.replyTo;
     }
-    const payload: any = {
-      from: cabeceraFrom(from),
-      to: opts.to,
-      subject: opts.subject.replace(/[\r\n]+/g, " "),
-      html: opts.html,
-    };
-    const rt = emailValido(replyTo);
-    if (rt) payload.reply_to = rt;
-    if (opts.attachments && opts.attachments.length > 0) {
-      payload.attachments = opts.attachments.map((a) => ({
-        filename: a.filename,
-        content: a.content.toString("base64"),
-      }));
-    }
+    const payload = payloadResend(opts, from, replyTo);
     const { data, error } = await resend.emails.send(payload);
     if (error) {
       console.error("❌ Resend error:", error);
