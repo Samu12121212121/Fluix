@@ -1478,7 +1478,7 @@ class _PantallaEditorItemCatalogoState
       _precioCtrl.text      = it['precio']?.toString() ?? '';
       _precioDigCtrl.text   = it['precio_digital']?.toString() ?? '';
       _stripeLinkCtrl.text  = it['stripe_link'] ?? '';
-      _descCtrl.text        = it['descripcion'] ?? '';
+      _descCtrl.text        = it['descripcion'] ?? it['sinopsis'] ?? '';
       // Cargar autores (array nuevo o campo único legacy)
       final _autArr = it['autores'] as List<dynamic>? ?? [];
       if (_autArr.isNotEmpty) {
@@ -1508,9 +1508,9 @@ class _PantallaEditorItemCatalogoState
             nombre: n, id: it['campo_ilustrador_id'] as String? ?? '',
             genero: it['campo_ilustrador_genero'] as String? ?? ''));
       }
-      _isbnCtrl.text        = it['campo_isbn'] ?? '';
+      _isbnCtrl.text        = it['campo_isbn'] ?? it['isbn'] ?? it['isbn13'] ?? '';
       _paginasCtrl.text     = it['campo_paginas'] ?? '';
-      _formatoCtrl.text     = it['campo_formato'] ?? '';
+      _formatoCtrl.text     = it['campo_formato'] ?? it['formato'] ?? '';
       _dimensionesCtrl.text = it['campo_dimensiones'] ?? '';
       _mesCtrl.text         = it['campo_mes'] ?? '';
       _diaCtrl.text         = it['campo_dia']?.toString() ?? '';
@@ -1592,7 +1592,11 @@ class _PantallaEditorItemCatalogoState
           const SizedBox(height: 10),
           _card(TextFormField(
             controller: _descCtrl,
-            maxLines: 5,
+            // Crece con el texto: sin tope de líneas y con Intro = nuevo párrafo.
+            minLines: 5,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
             decoration: const InputDecoration(
               hintText: 'Descripción / sinopsis… (cursiva: _texto_)',
               border: InputBorder.none, contentPadding: EdgeInsets.zero),
@@ -1917,8 +1921,10 @@ class _PantallaEditorItemCatalogoState
     opt('campo_coleccion',   _coleccionCtrl.text.trim());
     opt('coleccion',         _coleccionCtrl.text.trim()); // alias canónico para web
     opt('campo_isbn',        _isbnCtrl.text.trim());
+    opt('isbn',              _isbnCtrl.text.trim());    // alias raíz para web
     opt('campo_paginas',     _paginasCtrl.text.trim());
     opt('campo_formato',     _formatoCtrl.text.trim());
+    opt('formato',           _formatoCtrl.text.trim()); // alias raíz para web
     opt('campo_peso',        _pesoCtrl.text.trim());
     opt('peso',              _pesoCtrl.text.trim());    // alias raíz para web y envío
     opt('campo_dimensiones', _dimensionesCtrl.text.trim());

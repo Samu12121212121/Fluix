@@ -66,7 +66,12 @@ async function regenerar(): Promise<Record<string, number>> {
   const booksRaw = libSnap.docs
     .map(d => serDoc(d.data(), d.id))
     .filter(l => l.activo !== false && l.eliminado !== true)
+    // Mismo orden que en la app (arrastrar en Catálogo guarda `orden`);
+    // los libros sin orden van al final, por título.
     .sort((a, b) => {
+      const oa = typeof a.orden === "number" ? a.orden : 9999;
+      const ob = typeof b.orden === "number" ? b.orden : 9999;
+      if (oa !== ob) return oa - ob;
       const ta = String(a.titulo ?? a.nombre ?? "");
       const tb = String(b.titulo ?? b.nombre ?? "");
       return ta.localeCompare(tb, "es");
@@ -77,13 +82,13 @@ async function regenerar(): Promise<Record<string, number>> {
     name:           l.titulo ?? l.nombre ?? "",
     author:         l.autor  ?? l.campo_autor ?? "",
     image:          l.imagen ?? l.imagen_url  ?? "",
-    desc:           l.sinopsis ?? l.descripcion ?? "",
-    isbn:           l.isbn ?? l.isbn13 ?? "",
+    desc:           l.descripcion ?? l.sinopsis ?? "",
+    isbn:           l.campo_isbn ?? l.isbn ?? l.isbn13 ?? "",
     precio:         l.precio ?? "",
     genero:         l.genero ?? l.categoria ?? "",
     coleccion:      l.coleccion ?? l.campo_coleccion ?? "",
     encuadernacion: l.encuadernacion ?? "",
-    formato:        l.formato ?? "",
+    formato:        l.campo_formato ?? l.formato ?? "",
     slug:           l.slug ?? l.id,
   }));
 
