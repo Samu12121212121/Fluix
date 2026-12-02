@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import * as forge from "node-forge";
 import { leerCertificadoVerifactu } from "./certificadoVerifactu";
 import * as https from "https";
@@ -37,6 +38,8 @@ export const remitirVerifactu = onCall(
         "Parámetros requeridos: xmlFirmado, empresaId, facturaId"
       );
     }
+    // Sin esto, cualquiera con sesión enviaba a la AEAT con el certificado de otra empresa.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const db = admin.firestore();
 

@@ -5,6 +5,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import fetch from "node-fetch";
 import { getValidGmbAccessToken } from "./gmbTokens";
@@ -131,6 +132,7 @@ export const publicarRespuestaGoogle = onCall(
         "empresaId, valoracionId y texto son requeridos"
       );
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const valoracionRef = db
       .collection("empresas")

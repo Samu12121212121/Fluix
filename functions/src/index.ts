@@ -20,7 +20,7 @@ import {
 } from "./tareasFunciones";
 import { scheduledAlertaCertificado } from "./alertaCertificado";
 export { onNuevaAlertaDespacho, enviarAlertaPruebaDespacho } from "./despachoEmergencias";
-import { verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
+import { verificarAdminEmpresa, verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
 import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
 import fetch from "node-fetch";
@@ -3925,9 +3925,29 @@ function _bcsvFecha(val: unknown): string {
 // ──────────────────────────────────────────────────────────────────────────────
 
 export const enviarEmailsContactoInteres = onCall(
-  { region: REGION },
+  { region: REGION, secrets: [RESEND_API_KEY] },
   async (request) => {
-    const data = request.data;
+    const data = (request.data ?? {}) as Record<string, string>;
+
+    // Formulario público: solo se envía para un lead recién guardado en
+    // contactos_interesados, al mismo correo y una sola vez. Antes servía
+    // para mandar correos a cualquier dirección.
+    const leadId = String(data.leadId ?? "");
+    if (!leadId || leadId.length > 100 || leadId.includes("/")) {
+      throw new HttpsError("invalid-argument", "Falta leadId");
+    }
+    const leadRef = db.collection("contactos_interesados").doc(leadId);
+    await db.runTransaction(async (tx) => {
+      const lead = (await tx.get(leadRef)).data();
+      if (!lead) throw new HttpsError("not-found", "Solicitud no encontrada");
+      if (lead.emails_enviados_at) throw new HttpsError("already-exists", "Ya se envió");
+      const ts = (lead.timestamp as admin.firestore.Timestamp | undefined)?.toMillis() ?? 0;
+      if (Date.now() - ts > 60 * 60 * 1000) throw new HttpsError("deadline-exceeded", "Solicitud caducada");
+      if (String(lead.correo ?? "").trim().toLowerCase() !== String(data.correo ?? "").trim().toLowerCase()) {
+        throw new HttpsError("permission-denied", "Los datos no coinciden");
+      }
+      tx.update(leadRef, { emails_enviados_at: admin.firestore.FieldValue.serverTimestamp() });
+    });
 
     // Importar funciones de Resend
     const {
@@ -4843,8 +4863,8 @@ export const sincronizarLibroStripe = onDocumentWritten(
 export const auditarStripeCatalogo = onCall(
   { region: REGION, secrets: ["STRIPE_SECRET_KEY"] },
   async (request) => {
-    // Solo permite usuarios autenticados de la empresa Nazarí
-    if (!request.auth) throw new HttpsError("unauthenticated", "Autenticación requerida");
+    // Solo administradores de Nazarí (o de la plataforma): puede archivar productos en Stripe
+    await verificarAdminEmpresa(request, NAZARI_EMPRESA_ID);
 
     const modo: string = (request.data?.modo as string) || "diagnostico";
     const limpiar         = modo === "limpiar"   || modo === "full";
@@ -5264,6 +5284,7 @@ export const marcarPedidoWebNazariEnviado = onCall(
   async (request) => {
     const { pedidoId, empresaId } = request.data as { pedidoId: string; empresaId: string };
     if (!pedidoId || !empresaId) throw new HttpsError("invalid-argument", "Faltan parámetros");
+    await verificarAuthYEmpresa(request, empresaId);
 
     const pedidoRef = db
       .collection("empresas").doc(empresaId)
@@ -5332,6 +5353,7 @@ export const enviarMensajePedidoWebNazari = onCall(
     if (!pedidoId || !empresaId || !mensaje?.trim()) {
       throw new HttpsError("invalid-argument", "Faltan parámetros");
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const snap = await db
       .collection("empresas").doc(empresaId)
@@ -5465,6 +5487,7 @@ export const enviarInformeFichajes = onCall(
     if (!empresaId || !email || !pdfBase64) {
       throw new HttpsError("invalid-argument", "Faltan parámetros obligatorios");
     }
+    await verificarAdminEmpresa(request, empresaId);
 
     // Obtener nombre de la empresa
     const empSnap = await admin.firestore().collection("empresas").doc(empresaId).get();

@@ -7,7 +7,7 @@ import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import fetch from "node-fetch";
 import { GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET } from "./config/secretos";
-import { verificarAuth, verificarAuthYEmpresa } from "./utils/authGuard";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 
 const REGION = "europe-west1";
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
@@ -209,12 +209,8 @@ export const obtenerFichasNegocio = onCall(
   { region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async (request) => {
     // ── AUTH GUARD ──
-    verificarAuth(request);
-
-    const { empresaId } = request.data as { empresaId: string };
-    if (!empresaId) {
-      throw new HttpsError("invalid-argument", "empresaId es requerido");
-    }
+    const { empresaId } = (request.data ?? {}) as { empresaId: string };
+    await verificarAuthYEmpresa(request, empresaId);
 
     const accessToken = await getValidGmbAccessToken(empresaId);
 

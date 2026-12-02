@@ -5,7 +5,10 @@
  *
  * Uso:
  *   firebase deploy --only functions:enviarResumenNazari
- *   curl -X POST https://europe-west1-planeaapp-4bea4.cloudfunctions.net/enviarResumenNazari
+ *   curl -X POST -H "x-api-key: $CACHE_REGEN_KEY" \
+ *     https://europe-west1-planeaapp-4bea4.cloudfunctions.net/enviarResumenNazari
+ *
+ * Siempre envía a info@editorialnazari.com (lleva datos personales de clientes).
  *
  * Eliminar tras el primer uso.
  */
@@ -13,6 +16,8 @@
 import * as admin from "firebase-admin";
 import { onRequest } from "firebase-functions/v2/https";
 import { enviarPdfGenerico } from "./resend_service";
+import { CACHE_REGEN_KEY, RESEND_API_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
 
 const REGION  = "europe-west1";
 const EID     = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
@@ -162,15 +167,19 @@ function _buildResumenHtml(
 // ── Cloud Function HTTP (one-shot) ────────────────────────────────────────────
 
 export const enviarResumenNazari = onRequest(
-  { region: REGION, cors: false, secrets: ["RESEND_API_KEY"] },
+  { region: REGION, cors: false, secrets: [RESEND_API_KEY, CACHE_REGEN_KEY] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("POST only");
       return;
     }
 
-    // Permite sobrescribir el destinatario desde el body: { "to": "otro@email.com" }
-    const destinatario: string = (req.body?.to as string) || NOTIFY;
+    if (!claveValida(req.header("x-api-key"), CACHE_REGEN_KEY.value())) {
+      res.status(401).send("No autorizado");
+      return;
+    }
+    // Destinatario fijo: antes cualquiera podía pedir el listado a su correo.
+    const destinatario = NOTIFY;
 
     console.log(`[enviarResumenNazari] Enviando a: ${destinatario}`);
 

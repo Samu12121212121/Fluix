@@ -20,6 +20,7 @@
 
 import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import Stripe from "stripe";
@@ -1182,6 +1183,10 @@ export const recuperarDireccionPedidoNazari = onCall(
     };
     if (!empresaId || (!pedidoId && !pedidoWebId))
       throw new HttpsError("invalid-argument", "Faltan parámetros");
+    // Devuelve direcciones de clientes: solo miembros de la empresa (y de Nazarí
+    // si se pide un pedido web, que siempre vive en Nazarí).
+    await verificarAuthYEmpresa(request, empresaId);
+    if (pedidoWebId && empresaId !== EID) await verificarAuthYEmpresa(request, EID);
 
     const db2 = admin.firestore();
     let stripeSessionId = "";
