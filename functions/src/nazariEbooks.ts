@@ -36,8 +36,10 @@ const stripeKey = () => process.env.STRIPE_SECRET_KEY_NAZARI ?? process.env.STRI
 // Clave de firma del webhook de la cuenta Stripe de Nazarí. Cada endpoint de
 // Stripe tiene la suya: antes se usaba STRIPE_WEBHOOK_SECRET, que es la del
 // webhook de Fluix (otra cuenta), y la firma de Nazarí nunca cuadraba.
+// .trim(): al pegar el secreto en Secret Manager se cuela a veces un salto de
+// línea o un espacio y entonces ninguna firma cuadra.
 const webhookSecret = () =>
-  process.env.STRIPE_WEBHOOK_SECRET_NAZARI ?? process.env.STRIPE_WEBHOOK_SECRET ?? "";
+  (process.env.STRIPE_WEBHOOK_SECRET_NAZARI ?? process.env.STRIPE_WEBHOOK_SECRET ?? "").trim();
 
 const IBAN_TRANSFERENCIA = (process.env.IBAN_TRANSFERENCIA ?? "ES86 3058 3007 1127 2030 7780") as string;
 const TITULAR_CUENTA     = (process.env.TITULAR_CUENTA    ?? "Editorial Nazarí") as string;
@@ -683,7 +685,8 @@ export const stripeWebhookNazari = onRequest(
       const rawBody = (req as any).rawBody as Buffer;
       event = stripe.webhooks.constructEvent(rawBody, sig, secret);
     } catch (err: any) {
-      console.error("Webhook signature error:", err.message);
+      console.error("Webhook signature error:", err.message,
+        `(secreto: ${secret.slice(0, 6)}…, longitud ${secret.length})`);
       res.status(400).send(`Webhook Error: ${err.message}`);
       return;
     }
