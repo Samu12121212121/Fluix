@@ -10,7 +10,8 @@
 
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import * as admin from "firebase-admin";
-import { enviarConfirmacionReserva, enviarCancelacionReserva } from "./resend_service";
+import { enviarConfirmacionReserva, enviarCancelacionReserva, EmailResult } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 const JUANITA_EMAIL = "juanitataberna@gmail.com";
@@ -59,6 +60,9 @@ export const onJuanitaReservaEstadoCambiado = onDocumentUpdated(
   {
     document: "empresas/{empresaId}/reservas/{reservaId}",
     region: REGION,
+    // Sin RESEND_API_KEY declarado ningún email llegaba a salir (y la reserva
+    // se marcaba igualmente como notificada).
+    secrets: ["RESEND_API_KEY"],
   },
   async (event) => {
     const antes = event.data?.before?.data();
@@ -114,9 +118,10 @@ export const onJuanitaReservaEstadoCambiado = onDocumentUpdated(
     const zona: string = despues.zona || despues.sala || despues.ubicacion || "";
     const notas: string = despues.notas || despues.nota || despues.nota_interna || despues.mensaje || "";
 
+    let r: EmailResult;
     try {
       if (esConfirmada) {
-        await enviarConfirmacionReserva({
+        r = await enviarConfirmacionReserva({
           to: emailCliente,
           clienteNombre: nombreCliente,
           empresaNombre: juanita.nombre,
@@ -126,10 +131,9 @@ export const onJuanitaReservaEstadoCambiado = onDocumentUpdated(
           zona,
           notas,
         });
-        console.log(`[juanita] Confirmación enviada a ${emailCliente}`);
       } else {
         const motivo: string = despues.motivo_cancelacion || "";
-        await enviarCancelacionReserva({
+        r = await enviarCancelacionReserva({
           to: emailCliente,
           clienteNombre: nombreCliente,
           empresaNombre: juanita.nombre,
@@ -138,13 +142,18 @@ export const onJuanitaReservaEstadoCambiado = onDocumentUpdated(
           personas,
           motivoCancelacion: motivo || "Sin motivo especificado",
         });
-        console.log(`[juanita] Cancelación enviada a ${emailCliente}`);
       }
-
-      // Marcar como notificado para que otros triggers no lo reenvíen
-      await event.data!.after.ref.update({ email_cliente_notificado: true });
     } catch (err) {
       console.error("[juanita] Error enviando email:", err);
+      r = resultadoDeError(err);
     }
+    const ok = await registrarEnvioEmail({
+      funcion: "onJuanitaReservaEstadoCambiado",
+      tipo: esConfirmada ? "confirmacion_reserva" : "cancelacion_reserva",
+      destinatario: emailCliente, resultado: r, empresaId,
+      ref: event.data!.after.ref, campo: esConfirmada ? "emailConfirmacion" : "emailCancelacion",
+    });
+    // Marcar como notificado SOLO si el email salió (antes se marcaba siempre).
+    if (ok) await event.data!.after.ref.update({ email_cliente_notificado: true }).catch(() => undefined);
   }
 );

@@ -2,7 +2,8 @@ import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/fire
 import { onRequest } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
-import { enviarConfirmacionReserva, enviarCancelacionReserva } from "./resend_service";
+import { enviarConfirmacionReserva, enviarCancelacionReserva, enviarEmail, EmailResult } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 const BASE_URL = "https://fluixtech.com";
@@ -114,6 +115,7 @@ export const onReservaEstadoCambiadoEmail = onDocumentUpdated(
       }
     } catch (_) {}
 
+    let r: EmailResult;
     try {
       const _servicio = despues.servicio_nombre || despues.servicio || "";
       const _personas =
@@ -124,7 +126,7 @@ export const onReservaEstadoCambiadoEmail = onDocumentUpdated(
       const _notas = despues.notas || despues.nota  || despues.nota_interna || despues.mensaje || "";
 
       if (esConfirmada) {
-        await enviarConfirmacionReserva({
+        r = await enviarConfirmacionReserva({
           to: emailCliente,
           clienteNombre: nombreCliente,
           empresaNombre,
@@ -134,9 +136,8 @@ export const onReservaEstadoCambiadoEmail = onDocumentUpdated(
           zona: _zona,
           notas: _notas,
         });
-        console.log(`[reservaEmail] Confirmación → ${emailCliente}`);
       } else {
-        await enviarCancelacionReserva({
+        r = await enviarCancelacionReserva({
           to: emailCliente,
           clienteNombre: nombreCliente,
           empresaNombre,
@@ -145,12 +146,19 @@ export const onReservaEstadoCambiadoEmail = onDocumentUpdated(
           personas: _personas,
           motivoCancelacion: despues.motivo_cancelacion || "Sin motivo especificado",
         });
-        console.log(`[reservaEmail] Cancelación → ${emailCliente}`);
       }
-      await event.data!.after.ref.update({ email_cliente_notificado: true });
     } catch (err) {
       console.error("[reservaEmail] Error:", err);
+      r = resultadoDeError(err);
     }
+    const ok = await registrarEnvioEmail({
+      funcion: "onReservaEstadoCambiadoEmail",
+      tipo: esConfirmada ? "confirmacion_reserva" : "cancelacion_reserva",
+      destinatario: emailCliente, resultado: r, empresaId,
+      ref: event.data!.after.ref, campo: esConfirmada ? "emailConfirmacion" : "emailCancelacion",
+    });
+    // Solo se marca como notificada si el email salió de verdad.
+    if (ok) await event.data!.after.ref.update({ email_cliente_notificado: true }).catch(() => undefined);
   }
 );
 
@@ -174,8 +182,9 @@ export const onNuevaReservaEmail = onDocumentCreated(
       const ta = generarToken(reservaId, empresaId, "aceptar"); const tr = generarToken(reservaId, empresaId, "rechazar");
       const ce = r.email_cliente || r.usuario_email || r.cliente_email || "";
       const html = buildEmailEmpresa({ negocioNombre: nn, clienteNombre: cn, clienteEmail: ce, fechaHora: ft || "No especificada", servicio: r.servicio_nombre || r.servicio || "", personas: r.numero_personas ? `${r.numero_personas} personas` : "", notas: r.notas || "", camposExtra: r.campos_extra || {}, urlAceptar: `${BASE_URL}/confirmar?id=${reservaId}&empresa=${empresaId}&token=${ta}`, urlRechazar: `${BASE_URL}/rechazar?id=${reservaId}&empresa=${empresaId}&token=${tr}` });
-      const { Resend } = await import("resend"); const c = new Resend(process.env.RESEND_API_KEY);
-      await c.emails.send({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `${nn} ha recibido una nueva reserva de ${cn}`, html });
+      const envio = await enviarEmail({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `${nn} ha recibido una nueva reserva de ${cn}`, html });
+      await registrarEnvioEmail({ funcion: "onNuevaReservaEmail", tipo: "aviso_nueva_reserva", destinatario: email, resultado: envio, empresaId, ref: snap.ref, campo: "emailAvisoEmpresa" });
+      if (!envio.exito) return;
       await db.collection("reservas_tokens").doc(reservaId).set({ token_aceptar: ta, token_rechazar: tr, empresa_id: empresaId, reserva_id: reservaId, expira_en: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 7 * 86400000)), creado_en: admin.firestore.FieldValue.serverTimestamp() });
       console.log(`[email] Enviado a ${email}`);
     } catch (err) { console.error("[email]", err); }
@@ -199,8 +208,9 @@ export const onNuevaNotificacionReserva = onDocumentCreated(
     const ta = generarToken(reservaId, empresaId, "aceptar"); const tr = generarToken(reservaId, empresaId, "rechazar");
     const html = buildEmailEmpresa({ negocioNombre: nn, clienteNombre: cn, fechaHora: ft || "No especificada", servicio: dr.servicio_nombre || "", personas: dr.numero_personas ? `${dr.numero_personas} personas` : "", notas: dr.notas || "", camposExtra: dr.campos_extra || {}, urlAceptar: `${BASE_URL}/confirmar?id=${reservaId}&empresa=${empresaId}&token=${ta}`, urlRechazar: `${BASE_URL}/rechazar?id=${reservaId}&empresa=${empresaId}&token=${tr}` });
     try {
-      const { Resend } = await import("resend"); const c = new Resend(process.env.RESEND_API_KEY);
-      await c.emails.send({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `🎉 Nueva reserva de ${cn} — ${ft}`, html });
+      const envio = await enviarEmail({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `🎉 Nueva reserva de ${cn} — ${ft}`, html });
+      await registrarEnvioEmail({ funcion: "onNuevaNotificacionReserva", tipo: "aviso_nueva_reserva", destinatario: email, resultado: envio, empresaId, ref: snap.ref, campo: "emailAvisoEmpresa" });
+      if (!envio.exito) return;
       await db.collection("reservas_tokens").doc(reservaId).set({ token_aceptar: ta, token_rechazar: tr, empresa_id: empresaId, reserva_id: reservaId, expira_en: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 7 * 86400000)), creado_en: admin.firestore.FieldValue.serverTimestamp() });
     } catch (err) { console.error("[notif_reserva]", err); }
   }
@@ -235,7 +245,8 @@ export const confirmarReserva = onRequest(
       if (ec) {
         const ns = await db.collection("negocios_publicos").where("empresaIdVinculada", "==", eid).limit(1).get();
         const nn = ns.empty ? "El negocio" : ns.docs[0].data().nombre;
-        await enviarConfirmacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, servicio: rd.servicio_nombre || "", notas: mensaje || undefined });
+        const envio = await enviarConfirmacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, servicio: rd.servicio_nombre || "", notas: mensaje || undefined });
+        await registrarEnvioEmail({ funcion: "confirmarReserva", tipo: "confirmacion_reserva", destinatario: ec, resultado: envio, empresaId: eid, ref, campo: "emailConfirmacion" });
       }
       res.send(_land("confirmada", "¡Reserva Confirmada!", "El cliente recibirá un email.", "green"));
     } catch (err) { console.error("[confirmar]", err); res.status(500).send(_land("error", "Error", String(err), "")); }
@@ -265,7 +276,8 @@ export const rechazarReserva = onRequest(
       if (ec) {
         const ns = await db.collection("negocios_publicos").where("empresaIdVinculada", "==", eid).limit(1).get();
         const nn = ns.empty ? "El negocio" : ns.docs[0].data().nombre;
-        await enviarCancelacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, motivoCancelacion: motivo || "Sin motivo especificado" });
+        const envio = await enviarCancelacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, motivoCancelacion: motivo || "Sin motivo especificado" });
+        await registrarEnvioEmail({ funcion: "rechazarReserva", tipo: "cancelacion_reserva", destinatario: ec, resultado: envio, empresaId: eid, ref, campo: "emailCancelacion" });
       }
       res.send(_land("rechazada", "Reserva No Aceptada", "Se ha notificado al cliente.", "orange"));
     } catch (err) { console.error("[rechazar]", err); res.status(500).send(_land("error", "Error", String(err), "")); }

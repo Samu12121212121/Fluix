@@ -23,7 +23,9 @@ import * as jwt from "jsonwebtoken";
 import {
   enviarConfirmacionReserva,
   enviarCancelacionReserva,
+  enviarEmail,
 } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 const ACTION_URL =
@@ -273,17 +275,16 @@ export const onReservaPublicaCreada = onDocumentCreated(
       urlReject: `${ACTION_URL}?token=${encodeURIComponent(rejectToken)}`,
     });
 
-    const { Resend } = await import("resend");
-    const resend = new Resend(process.env.RESEND_API_KEY);
-    await resend.emails.send({
+    const envio = await enviarEmail({
       from: `${negocioNombre} vía Fluix <noreply@fluixtech.com>`,
       to: email,
       subject: `🎉 Nueva solicitud de ${r.customerName || "un cliente"} — ${ft}`,
       html,
     });
-    console.log(
-      `[reservas_pub] Email → ${email} | negocio=${negocioId} | reserva=${reservationId}`
-    );
+    await registrarEnvioEmail({
+      funcion: "onReservaPublicaCreada", tipo: "aviso_nueva_reserva",
+      destinatario: email, resultado: envio, ref: snap.ref, campo: "emailAvisoNegocio",
+    });
   }
 );
 
@@ -403,17 +404,15 @@ export const gestionarReservaPublica = onRequest(
           servicio: (r.servicio as string) || "",
           personas: r.guests ? `${r.guests} personas` : undefined,
         };
-        if (action === "accept") {
-          await enviarConfirmacionReserva({
-            ...base,
-            notas: mensaje || undefined,
-          });
-        } else {
-          await enviarCancelacionReserva({
-            ...base,
-            motivoCancelacion: mensaje || "Sin motivo especificado",
-          });
-        }
+        const envio = action === "accept"
+          ? await enviarConfirmacionReserva({ ...base, notas: mensaje || undefined })
+          : await enviarCancelacionReserva({ ...base, motivoCancelacion: mensaje || "Sin motivo especificado" });
+        await registrarEnvioEmail({
+          funcion: "gestionarReservaPublica",
+          tipo: action === "accept" ? "confirmacion_reserva" : "cancelacion_reserva",
+          destinatario: customerEmail, resultado: envio, ref,
+          campo: action === "accept" ? "emailConfirmacion" : "emailCancelacion",
+        });
       }
 
       res.send(
@@ -498,14 +497,18 @@ export const expirarReservasPublicas = onSchedule(
             (r.date as string) || "",
             (r.time as string) || ""
           );
-          await enviarCancelacionReserva({
+          const envio = await enviarCancelacionReserva({
             to: customerEmail,
             clienteNombre: (r.customerName as string) || "Cliente",
             empresaNombre: negocioNombre,
             fechaHora: ft,
             motivoCancelacion:
               "El negocio no respondió en el tiempo establecido (60 minutos). Puedes volver a solicitarlo.",
-          }).catch((e) => console.error("[expire_email]", e));
+          }).catch(resultadoDeError);
+          await registrarEnvioEmail({
+            funcion: "expirarReservasPublicas", tipo: "reserva_expirada",
+            destinatario: customerEmail, resultado: envio, ref: doc.ref, campo: "emailCancelacion",
+          });
         })()
       );
     }
