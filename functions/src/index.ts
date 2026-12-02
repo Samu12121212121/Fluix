@@ -3950,11 +3950,13 @@ export const enviarEmailsContactoInteres = onCall(
     }
     const leadRef = db.collection("contactos_interesados").doc(leadId);
     await db.runTransaction(async (tx) => {
-      const lead = (await tx.get(leadRef)).data();
+      const snap = await tx.get(leadRef);
+      const lead = snap.data();
       if (!lead) throw new HttpsError("not-found", "Solicitud no encontrada");
       if (lead.emails_enviados_at) throw new HttpsError("already-exists", "Ya se envió");
-      const ts = (lead.timestamp as admin.firestore.Timestamp | undefined)?.toMillis() ?? 0;
-      if (Date.now() - ts > 60 * 60 * 1000) throw new HttpsError("deadline-exceeded", "Solicitud caducada");
+      // Hora de creación del servidor (no la del móvil, que puede ir desajustada)
+      const creado = snap.createTime?.toMillis() ?? 0;
+      if (Date.now() - creado > 60 * 60 * 1000) throw new HttpsError("deadline-exceeded", "Solicitud caducada");
       if (String(lead.correo ?? "").trim().toLowerCase() !== String(data.correo ?? "").trim().toLowerCase()) {
         throw new HttpsError("permission-denied", "Los datos no coinciden");
       }
