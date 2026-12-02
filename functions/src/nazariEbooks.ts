@@ -33,7 +33,11 @@ const EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3"; // Editorial Nazarí empresa ID
 const BASE_URL = "https://www.editorialnazari.com";
 
 const stripeKey = () => process.env.STRIPE_SECRET_KEY_NAZARI ?? process.env.STRIPE_SECRET_KEY ?? "";
-const webhookSecret = () => process.env.STRIPE_WEBHOOK_SECRET ?? "";
+// Clave de firma del webhook de la cuenta Stripe de Nazarí. Cada endpoint de
+// Stripe tiene la suya: antes se usaba STRIPE_WEBHOOK_SECRET, que es la del
+// webhook de Fluix (otra cuenta), y la firma de Nazarí nunca cuadraba.
+const webhookSecret = () =>
+  process.env.STRIPE_WEBHOOK_SECRET_NAZARI ?? process.env.STRIPE_WEBHOOK_SECRET ?? "";
 
 const IBAN_TRANSFERENCIA = (process.env.IBAN_TRANSFERENCIA ?? "ES86 3058 3007 1127 2030 7780") as string;
 const TITULAR_CUENTA     = (process.env.TITULAR_CUENTA    ?? "Editorial Nazarí") as string;
@@ -661,13 +665,16 @@ export const crearCheckoutNazari = onRequest(
 
 // ── 2. STRIPE WEBHOOK ──────────────────────────────────────────────────────────
 export const stripeWebhookNazari = onRequest(
-  { region: REGION, cors: false, secrets: ["RESEND_API_KEY", "STRIPE_SECRET_KEY_NAZARI"] },
+  { region: REGION, cors: false, secrets: ["RESEND_API_KEY", "STRIPE_SECRET_KEY_NAZARI", "STRIPE_WEBHOOK_SECRET_NAZARI"] },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).send("POST only"); return; }
 
     const sig = req.headers["stripe-signature"] as string;
     const secret = webhookSecret();
-    if (!secret || !sig) { res.status(400).send("Missing signature"); return; }
+    if (!secret || !sig) {
+      console.error(`[stripeWebhookNazari] Falta ${!secret ? "STRIPE_WEBHOOK_SECRET_NAZARI" : "cabecera stripe-signature"}`);
+      res.status(400).send("Missing signature"); return;
+    }
 
     const stripe = new Stripe(stripeKey());
     let event: Stripe.Event;
