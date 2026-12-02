@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
-import '../constantes/constantes_app.dart';
 import 'package:planeag_flutter/services/suscripcion_service.dart';
 import 'package:planeag_flutter/features/multisede/servicios/multisede_service.dart';
 
@@ -10,7 +9,26 @@ import 'package:planeag_flutter/features/multisede/servicios/multisede_service.d
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /// Roles disponibles en la app
+///
+/// * propietario: el dueño de Fluix (cuenta de plataforma). Solo hay uno: lo
+///   ve y lo puede todo, elige cualquier TPV y cambia de vista para probar.
+///   Un documento con `rol: propietario` sin `es_plataforma_admin` se trata
+///   como admin (cuentas de clientes creadas antes del cambio de roles).
+/// * admin: quien dirige una empresa cliente. Todos sus módulos, TPV incluido.
+/// * staff: empleados. Módulos de trabajo diario (reservas, web, fichaje…);
+///   nunca TPV ni datos de clientes.
 enum RolApp { propietario, admin, staff, clienteFinal, desconocido }
+
+/// Rol que se aplica en la app: `propietario` solo para la cuenta de
+/// plataforma (el dueño de Fluix); cualquier otra cuenta con ese rol es admin.
+String rolEfectivo(String rol, {required bool esPlataforma}) =>
+    rol == 'propietario' && !esPlataforma ? 'admin' : rol;
+
+/// Módulos ocultos para todos salvo el propietario (aún no disponibles).
+const modulosOcultosApp = {'whatsapp'};
+
+/// Módulos que el staff no puede ver aunque se le asignen.
+const modulosVetadosStaff = {'clientes', 'tpv', 'whatsapp'};
 
 /// Datos del usuario actual en sesión
 class SesionUsuario {
@@ -75,12 +93,13 @@ class SesionUsuario {
       case RolApp.admin:
         return [
           'dashboard', 'reservas', 'clientes', 'valoraciones', 'estadisticas',
-          'servicios', 'pedidos', 'tpv', 'whatsapp', 'tareas', 'empleados',
+          'servicios', 'pedidos', 'tpv', 'tareas', 'empleados',
           'facturacion', 'nominas', 'vacaciones', 'fichaje', 'web',
           'operaciones',
         ];
       case RolApp.staff:
-        return ['reservas', 'clientes', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas'];
+        // Sin «clientes»: los datos de clientes son solo para admin/propietario.
+        return ['reservas', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas'];
       case RolApp.clienteFinal:
         return ['explorar'];
       default:
@@ -93,7 +112,11 @@ class SesionUsuario {
       return _modulosPorRol;
     }
     if (modulosPersonalizados != null && modulosPersonalizados!.isNotEmpty) {
-      return modulosPersonalizados!;
+      // Aunque se le hubieran dado, el staff no ve Clientes ni TPV (lo
+      // bloquean también las reglas) ni los módulos ocultos.
+      return modulosPersonalizados!
+          .where((m) => !modulosVetadosStaff.contains(m) && !modulosOcultosApp.contains(m))
+          .toList();
     }
     return _modulosPorRol;
   }
@@ -162,93 +185,12 @@ class PermisosService {
         debugPrint('🔒 PermisosService: cuenta demo forzada a admin');
       }
 
-      // ── PROTECCIÓN 1: empresa propietaria de la plataforma ──
-      // Solo aplica a cuentas sin rol explícito (staff/admin son roles legítimos
-      // en la empresa propietaria para testers y empleados internos).
-      final esDocDePrueba = uid.startsWith('emp_fluix_');
-      if (empresaId == ConstantesApp.empresaPropietariaId &&
-          rolStr != 'propietario' &&
-          rolStr != 'admin' &&
-          rolStr != 'staff' &&
-          !esDocDePrueba) {
-        rolStr = 'propietario';
-        try {
-          await FirebaseFirestore.instance
-              .collection('usuarios')
-              .doc(uid)
-              .update({'rol': 'propietario', 'es_plataforma_admin': true});
-          debugPrint('👑 Rol corregido a propietario para $uid');
-        } catch (_) {}
-      }
-
-      if (empresaId == ConstantesApp.empresaPropietariaId &&
-          rolStr == 'propietario' &&
-          data['es_plataforma_admin'] != true) {
-        try {
-          await FirebaseFirestore.instance
-              .collection('usuarios')
-              .doc(uid)
-              .update({'es_plataforma_admin': true});
-        } catch (_) {}
-      }
-
-      // ── PROTECCIÓN 2: sin admin en la empresa ──
-      if (rolStr != 'propietario' && rolStr != 'admin' &&
-          rolStr != 'clienteFinal' && empresaId.isNotEmpty) {
-        try {
-          final propietariosSnap = await FirebaseFirestore.instance
-              .collection('usuarios')
-              .where('empresa_id', isEqualTo: empresaId)
-              .where('rol', whereIn: ['propietario', 'admin'])
-              .limit(1)
-              .get();
-
-          if (propietariosSnap.docs.isEmpty) {
-            final nuevoRol = empresaId == ConstantesApp.empresaPropietariaId
-                ? 'propietario'
-                : 'admin';
-            rolStr = nuevoRol;
-            await FirebaseFirestore.instance
-                .collection('usuarios')
-                .doc(uid)
-                .update({'rol': nuevoRol});
-            debugPrint('👑 Rol promovido a $nuevoRol para $uid');
-          }
-        } catch (e) {
-          debugPrint('ℹ️ Protección 2 omitida: $e');
-        }
-      }
-
-      // ── PROTECCIÓN 3: correo coincide con el de la empresa ──
-      if (rolStr != 'propietario' && rolStr != 'admin' &&
-          rolStr != 'clienteFinal' && empresaId.isNotEmpty) {
-        try {
-          if (correoUsuario.isNotEmpty) {
-            final empresaDoc = await FirebaseFirestore.instance
-                .collection('empresas')
-                .doc(empresaId)
-                .get();
-            if (empresaDoc.exists) {
-              final empresaData = empresaDoc.data()!;
-              final correoEmpresa = empresaData['correo'] as String? ??
-                  (empresaData['perfil'] as Map<String, dynamic>?)?['correo']
-                  as String? ?? '';
-              if (correoEmpresa.isNotEmpty &&
-                  correoUsuario == correoEmpresa.toLowerCase()) {
-                final nuevoRol = empresaId == ConstantesApp.empresaPropietariaId
-                    ? 'propietario'
-                    : 'admin';
-                rolStr = nuevoRol;
-                await FirebaseFirestore.instance
-                    .collection('usuarios')
-                    .doc(uid)
-                    .update({'rol': nuevoRol});
-                debugPrint('👑 Rol promovido a $nuevoRol (correo coincide) para $uid');
-              }
-            }
-          }
-        } catch (_) {}
-      }
+      // Solo el dueño de Fluix (cuenta de plataforma) es propietario. Las
+      // cuentas de clientes que aún tengan `rol: propietario` son admin.
+      // (Aquí ya no se «autopromociona» a nadie: las reglas no dejan que un
+      // usuario cambie su propio rol, y la app no debe mostrar lo contrario.)
+      final esPlataforma = data['es_plataforma_admin'] as bool? ?? false;
+      rolStr = rolEfectivo(rolStr, esPlataforma: esPlataforma);
 
       var modulosPersonalizados = (data['modulos_permitidos'] as List<dynamic>?)
           ?.map((e) => e.toString())
@@ -287,8 +229,7 @@ class PermisosService {
         rol: rolParsed,
         activo: data['activo'] ?? true,
         modulosPersonalizados: modulosPersonalizados,
-        esPropietarioPlatforma: rolParsed == RolApp.propietario ||
-            (data['es_plataforma_admin'] as bool? ?? false),
+        esPropietarioPlatforma: esPlataforma,
         empresasIds: empresasIds,
       );
 
@@ -312,6 +253,7 @@ class PermisosService {
     if (sesion == null) return ResultadoAccesoModulo.sinAcceso;
 
     if (sesion.esPropietarioPlatforma) return ResultadoAccesoModulo.permitido;
+    if (modulosOcultosApp.contains(moduloId)) return ResultadoAccesoModulo.sinAcceso;
 
     if (!sesion.modulosVisibles.contains(moduloId)) {
       return ResultadoAccesoModulo.sinAcceso;

@@ -17,7 +17,7 @@ on:
       funciones:
         description: 'Funciones separadas por comas, o TODAS'
         required: true
-        default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu'
+        default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu,verInvitacion,aceptarInvitacion,disponibilidadReservas,huecosReservaWeb'
       confirmar:
         description: 'Escribe DESPLEGAR para confirmar'
         required: true
@@ -71,9 +71,13 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Tests del modelo de reservas
+      - name: Tests de reservas, webhooks de Stripe y remitente de emails
         working-directory: functions
-        run: npm run test:reservas --if-present
+        run: |
+          npm run check:secretos
+          npm run test:reservas
+          npm run test:stripe
+          npm run test:email
 
       - name: Desplegar
         env:

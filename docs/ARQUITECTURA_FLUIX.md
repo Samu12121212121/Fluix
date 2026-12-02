@@ -192,11 +192,17 @@ Material 3, tema claro/oscuro desde `AppConfigProvider`, `google_fonts`. Localiz
 
 | Rol | Qué es | Capacidades (getters de `SesionUsuario`) |
 |---|---|---|
-| `propietario` | Dueño de la empresa | Todo; gestiona suscripción; pantalla `propietario` |
-| `admin` | Administrador | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, suscripción |
-| `staff` | Empleado | Solo los módulos de `modulos_permitidos` (por defecto: reservas, citas, clientes, valoraciones) |
+| `propietario` | **El dueño de Fluix, y nadie más** (rol `propietario` + `es_plataforma_admin`) | Todo: todos los módulos sin mirar plan, panel de plataforma, selector de todos los TPV, cambiar la vista de rol para probar, herramientas de prueba |
+| `admin` | Quien dirige una empresa cliente | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, **TPV**, suscripción (aviso y pago) |
+| `staff` | Empleado de una empresa | Módulos de trabajo diario de `modulos_permitidos` (por defecto: reservas, valoraciones, fichaje, empleados, web, tareas). **Nunca TPV ni clientes**, aunque se le asignen |
 | `clienteFinal` | Cliente B2C | Va a `PantallaExplorar` |
 | plataforma (flag) | Dueño de Fluix | `es_plataforma_admin` + claim `plataforma_admin`: gestionar cuentas, `grafo_app`, TPV de todos los negocios |
+
+Una cuenta con `rol: propietario` sin `es_plataforma_admin` (clientes creados antes del
+cambio) se trata como `admin` en la app (`PermisosService`) y en las reglas (`getRol()`);
+`npm run migrate:roles` deja los datos coherentes. La app ya no se «autopromociona» de rol
+al cargar la sesión. Módulos ocultos para todos salvo el propietario: `modulosOcultosApp`
+(hoy `whatsapp`).
 
 Datos que mandan sobre el rol en `usuarios/{uid}`: `rol`, `empresa_id`, `empresa_ids[]`
 (multi-sede), `modulos_permitidos[]`, `es_plataforma_admin`, `activo`, y claims
@@ -225,6 +231,11 @@ lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 * **Anti-escalada:** en `usuarios/{id}` un usuario **no puede cambiar** su `rol`,
   `empresa_id` ni `es_plataforma_admin`. (Por eso `PermisosService` intenta corregir el rol
   en cliente pero esa escritura se rechaza y se ignora.)
+* **Sedes (`empresa_ids`):** nadie cambia las suyas. Un admin/propietario solo añade o quita
+  a sus empleados sedes a las que **él** tiene acceso (`misSedes()`,
+  `cambioDeSedesPermitidoParaAdmin`), y no puede modificar ni borrar al `propietario` ni a un
+  admin de plataforma. El campo antiguo `empresas_acceso` está bloqueado y `authGuard` ya no lo
+  acepta. La plataforma asigna cualquier sede. Tests: `tests/firestore_rules/usuarios_sedes.test.js`.
 * **Alta de cuentas (fase 1, sección 19):**
   * `empresas/{id}` → `create` **solo la plataforma** (más la empresa demo, solo *debug*).
   * Auto-registro en `usuarios/{uid}` → **solo `rol: clienteFinal` con `empresa_id: ''`**.
@@ -421,28 +432,51 @@ genera o consume. «Plan» = qué pack lo desbloquea.
 * **Plan:** base.
 
 ### 7.4 Reservas y citas (`reservas`, `reservas_cliente`, `reservas_publicas`, `flash_slots`)
-* **Tres entradas a la misma agenda:**
-  1. **Interna** (`modulo_reservas_screen`, `detalle_reserva_screen`,
-     `configuracion_reservas_screen`): el negocio gestiona reservas en `empresas/{id}/reservas`.
-  2. **Pública web** (`/reservar/{empresaId}`, `pantalla_reserva_publica`, scripts
-     `web/reservas*.js`): sin login; usa `configuracion/reservas` (lectura pública).
-  3. **App cliente B2C** (`reservas_cliente`, `detalle_negocio_screen`): reserva sobre
-     `negocios_publicos/{id}/reservas`.
-* **Modelo unificado** (`reserva_unificada.dart`): fusiona las antiguas `citas` (TPV
-  peluquería) y `reservas` (B2C/web). Estados: pendiente, confirmada, cancelada, completada.
-* **Emails y confirmaciones:** `onNuevaReserva*`, `onReservaConfirmada/Cancelada`,
-  `reenviarConfirmacionReserva`; para reservas públicas, la CF `onReservaPublicaCreada`
-  envía al negocio un email con **botones firmados con JWT** (confirmar/rechazar) que apuntan
-  a la CF HTTP `gestionarReservaPublica`; `expirarReservasPublicas` (cada 5 min) caduca las
-  no atendidas y avisa al cliente. Recordatorios: `enviarRecordatoriosCitas` (cada hora),
-  `recordatorioReservaCliente` (cada hora).
+* **Un único módulo Reservas** (`features/reservas`), fuera de Web: ve **todos los canales**
+  (web, Explorar, WhatsApp, teléfono, manual, TPV) con filtro por canal y profesional, aviso
+  de pendientes y Aceptar/Rechazar en la tarjeta. Web → «Reservas» solo enlaza aquí
+  (`AccesoReservasWeb`) y a la configuración.
+  * `modelo/reserva_vista.dart`: lee cualquier formato antiguo (estado en mayúsculas o
+    minúsculas, `fecha_hora` Timestamp o texto, `nombre_cliente`/`cliente_nombre`…) y lo
+    presenta en el **formato único** (estado en minúsculas). Espejo de
+    `functions/src/reservas/modelo.ts`.
+  * `servicios/reservas_service.dart`: lectura combinada (Timestamp + texto, hasta la
+    migración), `cambiarEstado` (minúsculas) y `crearManual` vía la callable `crearReserva`.
+  * La app ya **no** da de alta clientes ni escribe avisos: lo hace el backend.
+* **Puerta única de entrada** (`functions/src/reservas/crearReserva.ts`): `crearReserva`
+  (callable: Explorar y negocio) y `crearReservaWeb` (HTTP para webs sin cuenta, límite por IP).
+  Explorar (`booking_sheet`, `formulario_reserva_factory`) reserva por `crearReserva`; las webs
+  (`web/reservas_widget.js`, `web/reservas.js`, `web/fluix_script_universal.js`, el SDK generado
+  `fluix-sdk.js` y la web Flutter `/reservar`) por `crearReservaWeb`.
+  ⚠️ Los scripts **pegados** en webs de clientes (copias de `wordpress-integration/`,
+  `public_web_visor/`) siguen escribiendo directamente en Firestore, por eso la regla de creación
+  sin login sigue abierta. `notificarReserva` registra qué negocios reciben aún reservas así en
+  `plataforma/reservas_legado/empresas/{empresaId}`; cuando esté vacío se puede cerrar la regla.
+* **Explorar — «Mis reservas»** (`reservas_cliente/pantallas/mis_reservas_screen.dart`):
+  próximas e historial con el estado que da el negocio (esperando confirmación, confirmada con
+  su mensaje, rechazada con motivo), cancelación por el cliente (`cancelada_por: 'cliente'`,
+  el negocio recibe «Cancelada por el cliente») y acceso desde el perfil, la bandeja y las push
+  (marcadas `para: 'cliente'`). `vincularMisReservas` asigna a la cuenta las reservas web hechas
+  con el mismo email **verificado**. Explorar arranca `NotificacionesService` para registrar el
+  token del cliente (antes ninguna push llegaba al cliente).
+* **Canal único de avisos** (`reservas/notificarReserva.ts`): un trigger decide qué avisar
+  según el evento (nueva/confirmada/cancelada/completada). Negocio: bandeja + push (solo a
+  quien tiene el módulo) + email (`configuracion/propietario.correo_reservas` o
+  `negocios_publicos.emailNotificaciones`). Cliente: cuenta Explorar → app + push; sin cuenta →
+  email. Recordatorio 24 h: `recordatoriosReservas`. CRM: `reservas/crm.ts` (por cuenta, email o
+  teléfono; guarda `cliente_id`).
+* **Confirmación automática o manual:** `config_reservas/config.requiere_confirmacion`
+  (por defecto `false` = automática). Se edita en Reservas → Configuración → Web y en Ajustes
+  del propietario; vale para todos los canales.
+* **Migración pendiente:** `cd functions && npm run migrate:reservas -- --aplicar` tras publicar
+  la app nueva (pasa estados a minúsculas y fechas a Timestamp).
 * **Flash slots** (`flash_slots`): ofertas de última hora; `expirarFlashSlots` (cada 5 min),
   `onNuevoFlashSlot` notifica a clientes.
 * **Integraciones:** Google Calendar (`google_calendar_service`, OAuth del usuario),
   sincronización de servicios B2B ↔ B2C (`sincronizacion_servicios_service`, bidireccional).
 * **Docs:** emails HTML; Google Calendar. **Plan:** base.
-* ⚠️ Una reserva nueva dispara **varios triggers a la vez** (`onNuevaReserva`,
-  `onReservaCreatedCRM`, `onNuevaReservaEmail`), conviene vigilar emails duplicados.
+* Los 12 triggers antiguos (`onNuevaReserva`, `onReservaCreatedCRM`, `onNuevaReservaEmail`,
+  `onReservaConfirmada`…) se sustituyeron por `notificarReserva` (sin avisos duplicados).
 
 ### 7.5 Servicios (`servicios`) — 1 / 903
 Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio público.
@@ -563,6 +597,8 @@ Ver sección 9. Pantallas de cada modelo (303, 115, 130, 190, 200, 202, 349, 390
 calendario fiscal, historial de presentaciones, exportación, subida del certificado.
 
 ### 7.15 Contenido web / CMS (dentro de `dashboard`, `web`, `negocio_publico`)
+> Guía completa y verificada (2026-11-30): **[`docs/MODULO_WEB.md`](MODULO_WEB.md)**.
+
 * **Para qué:** Fluix actúa de **CMS** de las webs de los clientes (WordPress/Hostinger).
   Edita **secciones**, **blog** (editor Quill y editor tipo Word, versiones, programación de
   publicación, autores, categorías), **galería**, **carta/menú semanal**, **catálogo web**,
@@ -824,8 +860,16 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1` sal
 
 ### 10.3 HTTP (29)
 
-* **Webhooks de pago:** `stripeWebhook` (suscripciones de Fluix, con firma live/test),
-  `stripeWebhookTienda` (tiendas de clientes), `stripeWebhookNazari` (ebooks),
+* **Webhooks de pago** (cada uno con su secreto de firma; idempotentes por `event.id` en
+  `stripe_processed_events`; 200 solo si se procesa, 500 para que Stripe reintente):
+  `stripeWebhook` (cuenta de Fluix: suscripciones y ventas; los cobros con
+  `metadata.tipo` `pedido_nazari`/`pack_nazari` van a Nazarí, `STRIPE_WEBHOOK_SECRET`),
+  `stripeWebhookTienda` (tiendas de clientes, `STRIPE_WEBHOOK_SECRET_TIENDA`),
+  `stripeWebhookNazari` (cuenta de Nazarí, `STRIPE_WEBHOOK_SECRET_NAZARI`). Código común en
+  `stripe/webhookComun.ts`; los pedidos usan id determinista (`stripe_{session}`, `web_{orden}`).
+  Solo se crean pedidos de sesiones cobradas (`payment_status`); los métodos diferidos se
+  confirman con `checkout.session.async_payment_succeeded`, que debe estar suscrito en los
+  tres destinos.
   `webhookPagoWeb` (la web de venta avisa de un pago con cabecera `X-Fluix-Secret`; notifica al propietario de la plataforma y, si se pide, crea la cuenta), `whatsappWebhook` (Meta).
 * **Webhook de email:** `resendWebhook` (rebotes, quejas, retrasos y fallos de Resend; sección 10.7).
 * **Checkout:** `crearCheckoutTienda`, `crearCheckoutNazari`, `crearLinkPackNazari`.
@@ -837,7 +881,8 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1` sal
 * **Ebooks:** `verificarDescargaEbook`, `simularCompraEbook`.
 * **Pruebas/migración (⚠️ conviene retirarlas de producción):** `testEmail`,
   `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe`,
-  `enviarResumenNazari`, `crearEmpresaHTTP` (deshabilitada).
+  `enviarResumenNazari` (exige `x-api-key` = `CACHE_REGEN_KEY`; destinatario fijo),
+  `crearEmpresaHTTP` (deshabilitada).
 
 ### 10.4 Triggers de Firestore (66) — por colección
 
@@ -991,7 +1036,7 @@ disparador.
 | **Firebase** (Auth, Firestore, Storage, FCM, Analytics, Crashlytics, Performance, App Check, Functions) | Base de la plataforma | App y backend |
 | **AEAT VeriFactu** (SOAP + mTLS) | Remisión de facturas | CF `remitirVerifactu`; `prewww2` / `www2.aeat.es` |
 | **Stripe** | Suscripciones de Fluix, tiendas de clientes, ebooks Nazarí | `stripeWebhook*`, `stripe_service`, `stripe` v16 |
-| **Resend** | Emails transaccionales y campañas | `resend_service.ts` (remitente `noreply@fluixtech.com`) |
+| **Resend** | Emails transaccionales y campañas | `resend_service.ts`: todo sale de `noreply@fluixtech.com` (único dominio verificado) con el nombre de la empresa y `reply_to` al correo de la empresa (`perfil.correo`/`correo`); lo de Fluix, `reply_to` = parámetro `CORREO_CONTACTO_FLUIX`. El mensaje lo construye `payloadResend` con el tipo del SDK (Resend 4.x usa `replyTo`; `reply_to` se ignoraría) |
 | **Twilio** | SMS (OTP de firma, avisos) | `smsOtp.ts`, `twilio_sms_service` |
 | **Meta WhatsApp Cloud API** | Chatbot y plantillas | `whatsappBot.ts` |
 | **Anthropic Claude** | OCR de facturas (`claude-sonnet-4-20250514`), chatbot de WhatsApp, y `ia_service` (`claude-haiku-4-5-20251001`) | Backend y app |
@@ -999,7 +1044,7 @@ disparador.
 | **Google Document AI** | OCR de facturas | `processInvoice` |
 | **Google Business Profile** | Reseñas y respuestas (Places API eliminada) | `gmb*` |
 | **Google Calendar** | Sincronizar agenda | `google_calendar_service` |
-| **Google Secret Manager** | Tokens de Google Business | `gmbTokens.ts` |
+| **Google Secret Manager** | Claves de API y firmas de webhooks (declaradas por función con `defineSecret`), tokens de Google Business, certificados VeriFactu y tokens de WhatsApp | `functions/src/config/secretos.ts`, `gmbTokens.ts` |
 | **Google/Apple Sign-In** | Login | `google_sign_in`, `sign_in_with_apple` |
 | **SumUp** | Cobro con terminal físico | `terminal_fisica_service` |
 | **Holded** | Sincronizar clientes y facturas con Holded | `holded_service` |
@@ -1020,9 +1065,13 @@ también `crearCuentaConPlan`. El plan se cobra por Stripe y `stripeWebhook` act
 `packs_activos/addons_activos`.
 
 **B. Reserva pública.** Cliente abre `/reservar/{empresaId}` (o formulario embebido) →
-escribe en `negocios_publicos/{id}/reservas` → `onReservaPublicaCreada` envía email al
-negocio con botones JWT → `gestionarReservaPublica` confirma/rechaza → trigger de estado
-notifica al cliente → si no responde en el plazo, `expirarReservasPublicas` la caduca.
+escribe en `empresas/{id}/reservas` (`estado: PENDIENTE`, `origen: web`, sin login) →
+`onNuevaReserva` crea el aviso en la bandeja y envía push a los dispositivos de la empresa
+(⚠️ sin email al negocio: `onNuevaReservaEmail` solo actúa con `origen` B2C) → el negocio
+confirma o cancela en la app → `onReservaConfirmada`/`onReservaCancelada` +
+`onReservaEstadoCambiadoEmail` avisan al cliente (⚠️ email duplicado) → `onReservaCRM` da de
+alta o actualiza el cliente. El flujo con JWT (`onReservaPublicaCreada`/`gestionarReservaPublica`/
+`expirarReservasPublicas`) sobre `negocios_publicos/{id}/reservas` está inactivo (sin regla de creación).
 
 **C. Venta en el TPV con factura.** Pedido en TPV → cobro (efectivo/tarjeta/SumUp) → ticket
 (impresora) → según `ModoFacturacionTpv` se factura por venta o al cierre del día
@@ -1063,6 +1112,8 @@ alerta si hay reseñas negativas → respuesta publicada desde Fluix → resumen
   de la raíz (sus dependencias no se instalan con el `pub get` principal).
 
 ### 14.2 Webs de clientes (`web/`, `public_web_visor/`, `wordpress-integration/`)
+> Guía completa y verificada (2026-11-30): **[`docs/MODULO_WEB.md`](MODULO_WEB.md)**.
+
 Scripts embebibles que leen contenido público de Firestore/Storage: reservas, carta,
 catálogo, blog, formulario de contacto, popup, analítica. Hay variantes por cliente
 (Dama Juana, Guadalajara, Fluixtech) y un plugin PHP. `web/fluix-embed.js` y
@@ -1106,6 +1157,15 @@ reglas tienen una excepción para una cuenta demo concreta.
   700 de 724 archivos de `lib/` y `test/` no están formateados — retirado; (3) **sigue
   fallando en `flutter analyze`** por los errores de `billing_service/`. Solución propuesta:
   ejecutar `flutter analyze lib test`.
+* **Configuración del backend:** los secretos están en Secret Manager y cada función los
+  declara (`functions/src/config/secretos.ts`). Los valores no secretos (`IBAN_TRANSFERENCIA`,
+  `TITULAR_CUENTA`, `BIZUM_NUMERO`, `TWILIO_FROM_NUMBER`, `CORREO_CONTACTO_FLUIX`) son parámetros
+  `defineString`, con su valor por defecto en el código. `functions/.env` ya no hace falta para
+  desplegar y **no** debe tener nombres que ahora son secretos, porque el despliegue falla por
+  conflicto. `deploy-functions.yml` ejecuta antes `check:secretos` (cada función declara los
+  secretos que usa) y los tests `test:reservas`, `test:stripe` y `test:email`.
+* **Tests de reglas:** `firestore-rules-tests.yml` (en PR que toquen las reglas) ejecuta
+  `tests/firestore_rules/*.test.js` en el emulador.
 * **Versionado:** `1.0.30+31`. **Desplegar backend:** `cd functions && npm run build &&
   firebase deploy --only functions`; reglas con `firebase deploy --only firestore:rules,storage`.
 
@@ -1115,19 +1175,34 @@ reglas tienen una excepción para una cuenta demo concreta.
 
 ### 16.1 Seguridad (ordenado por gravedad estimada)
 
-| # | Hallazgo | Detalle y recomendación |
+> Estado a 2026-12-02 en la rama `ccr-ac7ed1b8-egj5kf` (incluye `ccr-a849ac7e-2hms63` + `main`). ✅ = corregido en el código y
+> probado con el emulador (`tests/firestore_rules/`); **se aplica al desplegar**.
+
+| # | Hallazgo | Estado |
 |---|---|---|
-| 1 | ⚠️ **Certificado digital y su contraseña en Firestore en claro** | `empresas/{id}/configuracion/certificado_verifactu` guarda `p12Base64` y `password`. Las reglas dejan leer toda `configuracion` a **cualquier miembro** de la empresa, incluido `staff`. Mover a **Secret Manager** (como ya se hace con Google Business) o restringir la lectura de ese documento a admin/propietario y a las CFs. |
-| 2 | ⚠️ **Otras credenciales en `configuracion`** | `whatsapp_bot` (`access_token`, `verify_token`), `api_keys` (claves de IA/Twilio del usuario), `integraciones` (SMTP, webhooks, claves secretas). Mismo riesgo de lectura por `staff`. |
-| 3 | ⚠️ **Secretos con valor por defecto en el código** | `reservasPublicas.ts` (`JWT_SECRET`) y `notificacionesReservas.ts` (`RESERVAS_TOKEN_SECRET`) usan `process.env.X \|\| "<valor fijo>"`. Si falta la variable se firma con un secreto público del repo. Quitar el *fallback* y fallar si no está definido. |
-| 4 | ⚠️ **Escritura en Storage con solo `request.auth != null`** | Las zonas públicas de `storage.rules` (`public/`, `catalogo/`, `catalogo_web/`, `autores/`…) permiten a **cualquier usuario autenticado** subir imágenes a **cualquier empresa**. Limitar a miembros de la empresa. |
-| 5 | ⚠️ **Lectura de `usuarios` activos por cualquier autenticado** | La regla de «selección de profesional B2C» deja leer documentos de usuario con `activo == true`. Revisar qué campos personales contienen. |
-| 6 | ⚠️ Claves `AIza…` adicionales en el repo | Hay 4 claves de Google distintas de las de Firebase en `contenido_web_service.dart`, `CONFIGURACION_GOOGLE_API.md`, `RESUMEN_MIGRACION_COMPLETADA.md` y HTML de integración. Comprobar en Google Cloud que tienen restricción por *referrer* y por API. **No hay claves de Stripe, Resend ni Anthropic, ni claves privadas** en el código. |
-| 7 | ⚠️ Cuentas personales/demo escritas en el código | En `pantalla_dashboard.dart`, `contacto_service`, `contacto_soporte_service`, `demo_cuenta_service`, `firestore.rules`, `index.ts`, `resend_service.ts`, `juanitaReservasEmail.ts`, `tareasFunciones.ts`. Mover a configuración. |
-| 8 | ⚠️ Endpoints de pruebas desplegados | `testEmail`, `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `simularCompraEbook`. |
-| 9 | Buen estado | Reglas con denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con verificación de firma y secretos live/test; `crearEmpresaHTTP` sin auth ya deshabilitada. |
-| 10 | ✅ **Corregido en fase 1** (pendiente de desplegar reglas) | (a) cualquiera podía crearse como `staff` de una empresa ajena; (b) `admin` por coincidencia de correo sin verificar; (c) cualquier usuario podía crear empresas; (d) el admin de una empresa podía editar su suscripción (`estado`, `fecha_fin`, `es_demo`) y saltarse el pago. Detalle en 4.3 y 19. |
-| 11 | ⚠️ **El bloqueo por falta de pago es solo visual** | Las reglas solo exigen suscripción válida en Gestión, Fiscal y Nóminas; el resto de colecciones de la empresa no se comprueban. Y si no existe `suscripcion/actual`, la app da acceso (`estado ?? 'ACTIVA'`). Se resuelve en la fase 3. |
+| 1 | Certificado VeriFactu (`p12Base64` + `password`) en Firestore, legible por `staff` | ✅ En Secret Manager (`verifactu-cert-{empresaId}`) vía `guardarCertificadoVerifactu`; en Firestore solo metadatos, legibles por admin. Migración: `npm run migrate:secretos` |
+| 2 | Token de WhatsApp en `configuracion/whatsapp_bot`, legible por `staff` | ✅ Secret Manager + hash del `verify_token`; índice `whatsapp_numeros/{phoneNumberId}`. Las reglas impiden guardar campos secretos en `configuracion`. (`api_keys`/`integraciones` cuelgan de `usuarios/{uid}`: solo las lee su usuario) |
+| 3 | Cualquier usuario podía asignarse empresa, sedes (`empresa_ids`) o módulos en `usuarios` | ✅ Reglas; el alta de empleado exige invitación válida. Ver también fila 19 |
+| 4 | El negocio podía escribir su `suscripcion` (packs gratis) | ✅ Solo la escriben la plataforma y las CFs (fase 1, fila 17) |
+| 5 | Datos de nómina (`datos_nomina`: IBAN, salario, DNI) en `usuarios`, legibles por **cualquier** autenticado; `empleados` con lectura pública | ✅ Solo la propia empresa. Explorar lee `profesionales_publicos` (nombre/cargo/foto, sincronizado por CF). Relleno: `npm run migrate:profesionales` |
+| 6 | Storage: nóminas, contratos, DNI y facturas legibles por cualquier autenticado; `cache/*.js` y `fluix-sdk.js` (JS de las webs) sobrescribibles; manuscritos listables | ✅ Reglas con pertenencia real a la empresa (consulta a Firestore) |
+| 7 | `integraciones/stripe` escribible **sin autenticar** (cambiar la cuenta de cobro) | ✅ Eliminado |
+| 8 | Callables sin comprobar empresa (`inicializarEmpresa`, `recalcularStatsCliente`, `enviarEmailBienvenidaCliente`, `reenviarConfirmacionReserva`, `enviarPlantillaWhatsApp`, `enviarMensajeAdminWhatsApp`, `cambiarEstadoChatBot`) | ✅ `verificarAuthYEmpresa` |
+| 9 | Secretos con valor por defecto (`JWT_SECRET`, `RESERVAS_TOKEN_SECRET`, `STRIPE_SYNC_SECRET`, `fluix-migrate-2026`) | ✅ Eliminados (secreto `RESERVAS_TOKEN_SECRET` obligatorio) |
+| 10 | Endpoints de prueba: `testEmail` (relay de email abierto), `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe` | ✅ Eliminados. `simularCompraEbook` se mantiene (exige admin de plataforma) |
+| 11 | ⚠️ Anti fuerza bruta (`verificarLoginIntento`) inútil y permite bloquear cuentas ajenas; 2FA solo en cliente | Pendiente |
+| 12 | Webhook de WhatsApp sin verificar la firma de Meta (`X-Hub-Signature-256`): cualquiera puede inyectar mensajes (y gastar IA) | Mitigado: WhatsApp **apagado** (parámetro `WHATSAPP_ACTIVO=false`; el webhook no procesa nada y los envíos se niegan) y oculto en la app. Antes de encenderlo: verificar la firma (*App Secret* de cada app de Meta) |
+| 13 | ⚠️ Claves `AIza…` en el repo (4 además de Firebase) y la de Google Reviews en Firestore | Comprobar en Google Cloud que están restringidas por app/referrer y API |
+| 14 | ⚠️ Cuentas personales/demo escritas en el código (`pantalla_dashboard.dart`, `firestore.rules`, `index.ts`, `resend_service.ts`, `tareasFunciones.ts`…) | Pendiente: mover a configuración |
+| 15 | ⚠️ Los compañeros de empresa (incluido `staff`) pueden leer los `datos_nomina` de otros | Pendiente: mover `datos_nomina` a una subcolección solo admin |
+| 16 | Buen estado | Denegación por defecto; anti-escalada de rol; App Check en móvil release; webhooks de Stripe con firma; `crearEmpresaHTTP` deshabilitada |
+| 17 | ✅ **Corregido en fase 1** (pendiente de desplegar reglas) | (a) cualquiera podía crearse como `staff` de una empresa ajena; (b) `admin` por coincidencia de correo sin verificar; (c) cualquier usuario podía crear empresas; (d) el admin de una empresa podía editar su suscripción (`estado`, `fecha_fin`, `es_demo`) y saltarse el pago. Detalle en 4.3 y 19. |
+| 19 | Un admin podía dar a sus empleados (o quitarles) acceso a **cualquier** empresa vía `empresa_ids`, y `empresas_acceso` no estaba protegido (y `authGuard` lo aceptaba) | ✅ Ver 4.3. 7 tests nuevos; con las reglas anteriores fallan 5 |
+| 20 | Callables sin comprobar empresa: `crearEmpleadoConCredenciales` (**cualquiera creaba un admin en cualquier empresa**), `remitirVerifactu` (enviar a la AEAT con el certificado ajeno), `publicarRespuestaGoogle`, `obtenerFichasNegocio`, `recuperarDireccionPedidoNazari`, `marcarPedidoWebNazariEnviado`, `enviarMensajePedidoWebNazari`, `enviarInformeFichajes`, `auditarStripeCatalogo` | ✅ `verificarAuthYEmpresa` / `verificarAdminEmpresa` |
+| 21 | Relays de correo y SMS abiertos: `enviarEmailsContactoInteres` (a cualquier dirección), `enviarResumenNazari` (pedidos con datos personales a cualquier correo, sin autenticar), `enviarOtpSms` (SMS de Twilio para cualquiera) | ✅ Lead recién creado + una vez; clave + destinatario fijo; solo el propio empleado |
+| 22 | 🔴 **`users.json` en el repo público:** exportación de Firebase Auth (≈3.070 usuarios: correo, nombre, `passwordHash`, `salt`), añadida el 20/10/2026 | Borrado en la rama `ccr-ac7ed1b8-egj5kf` e ignorado en `.gitignore`. Pendiente: purgarlo del historial de las 16 ramas y valorar notificación RGPD (AEPD, 72 h) |
+| 23 | Varios clientes tenían `rol: propietario` (lo ponía `crearCuentaConPlan`) y veían el «Panel de Plataforma»; la app se autopromocionaba de rol | ✅ `propietario` = solo el dueño de Fluix; los clientes son `admin` (app y reglas ya lo aplican). Datos: `npm run migrate:roles -- --aplicar` |
+| 18 | ⚠️ **El bloqueo por falta de pago es solo visual** | Las reglas solo exigen suscripción válida en Gestión, Fiscal y Nóminas; el resto de colecciones de la empresa no se comprueban. Y si no existe `suscripcion/actual`, la app da acceso (`estado ?? 'ACTIVA'`). Se resuelve en la fase 3. |
 
 ### 16.2 Deuda técnica
 

@@ -10,7 +10,15 @@
     "start": "npm run shell",
     "deploy": "npm run build && firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "migrate:fase1": "ts-node --project scripts/tsconfig.scripts.json scripts/migrate_fase1.ts"
+    "migrate:fase1": "ts-node --project scripts/tsconfig.scripts.json scripts/migrate_fase1.ts",
+    "migrate:reservas": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_reservas.ts",
+    "migrate:secretos": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_secretos.ts",
+    "migrate:roles": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_roles.ts",
+    "migrate:profesionales": "ts-node --project scripts/tsconfig.scripts.json scripts/generar_profesionales_publicos.ts",
+    "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts test/disponibilidad.test.ts",
+    "test:stripe": "node --test --require ts-node/register test/stripe_webhook.test.ts",
+    "test:email": "node --test --require ts-node/register test/email_remitente.test.ts",
+    "check:secretos": "node scripts/comprobar_secretos.js"
   },
   "engines": {
     "node": "22"

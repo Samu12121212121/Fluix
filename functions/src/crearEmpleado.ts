@@ -13,6 +13,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import { enviarBienvenidaEmpleado } from "./resend_service";
 import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
@@ -45,6 +46,8 @@ export const crearEmpleadoConCredenciales = onCall(
     if (!email || !nombre || !empresaId) {
       throw new HttpsError("invalid-argument", "Faltan datos obligatorios (email, nombre, empresaId).");
     }
+    // Antes bastaba con tener sesión: cualquiera creaba un admin en cualquier empresa.
+    await verificarAdminEmpresa(request, empresaId);
 
     // Obtener nombre de empresa en servidor para evitar roundtrips del cliente
     let empresaNombre = empresaNombreParam || "";
@@ -98,6 +101,7 @@ export const crearEmpleadoConCredenciales = onCall(
       nombre:       nombre.trim(),
       empresaNombre,
       tempPassword: tempPass,
+      empresaId: empresaId || undefined,
     }).catch(resultadoDeError);
     const emailEnviado = await registrarEnvioEmail({
       funcion: "crearEmpleadoConCredenciales", tipo: "bienvenida_empleado",

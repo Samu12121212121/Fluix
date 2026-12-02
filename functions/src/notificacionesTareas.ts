@@ -26,6 +26,9 @@ export const onTareaAsignada = onDocumentWritten(
     if (!asignadoDespues || asignadoAntes === asignadoDespues) {
       return;
     }
+    // Te la has asignado tú: no hace falta avisarte.
+    const autor = after.creado_por_id ?? after.creado_por ?? after.modificado_por ?? null;
+    if (autor && autor === asignadoDespues) return;
 
     console.log(`📝 Tarea ${tareaId} asignada a ${asignadoDespues} en empresa ${empresaId}`);
 

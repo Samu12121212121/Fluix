@@ -14,9 +14,11 @@
 
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
-import { enviarEmail } from "./resend_service";
 import { notificarPropietarioPlataforma } from "./utils/notificaciones";
 import { registrarEnvioEmail, registrarIncidencia } from "./utils/saludEnvios";
+import { enviarEmail, NOMBRE_FLUIX, replyToFluix } from "./resend_service";
+import { FLUIX_WEBHOOK_SECRET, RESEND_API_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
 if (!admin.apps.length) admin.initializeApp();
@@ -181,7 +183,8 @@ async function enviarEmailBienvenida(
 </html>`;
 
   const resultado = await enviarEmail({
-    from: "Fluix CRM <hola@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: email,
     subject: `🚀 Tu cuenta Fluix CRM está lista — ${planNombre}`,
     html,
@@ -350,7 +353,9 @@ export const crearCuentaConPlan = onCall(
         nombre: nombrePropietario || nombreEmpresa,
         correo: email,
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
         modulos_personalizados: null,
@@ -649,8 +654,7 @@ export const obtenerStatsPlataforma = onCall(
  * }
  */
 export const webhookPagoWeb = onRequest(
-  // RESEND_API_KEY: email de bienvenida al crear la cuenta automáticamente.
-  { region: REGION, cors: false, secrets: ["RESEND_API_KEY"] },
+  { region: REGION, cors: false, secrets: [FLUIX_WEBHOOK_SECRET, RESEND_API_KEY] },
   async (req, res) => {
     // Solo POST
     if (req.method !== "POST") {
@@ -659,10 +663,10 @@ export const webhookPagoWeb = onRequest(
     }
 
     // Validar token secreto
-    const secretEnv = process.env.FLUIX_WEBHOOK_SECRET ?? "";
     const secretHeader = req.headers["x-fluix-secret"] as string | undefined;
 
-    if (!secretEnv || secretHeader !== secretEnv) {
+    const secretEnv = FLUIX_WEBHOOK_SECRET.value();
+    if (!claveValida(secretHeader, secretEnv)) {
       console.warn("🔒 Webhook rechazado: token inválido");
       await registrarIncidencia({
         origen: "webhookPagoWeb",
@@ -917,7 +921,9 @@ export const vincularPropietarioAEmpresaExistente = onCall(
         nombre: nombrePropietario || empresaData.nombre || email,
         correo: email.toLowerCase().trim(),
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_vinculacion: admin.firestore.FieldValue.serverTimestamp(),
         ...(cuentaNueva && {

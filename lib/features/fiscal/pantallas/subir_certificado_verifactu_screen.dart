@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -158,14 +159,15 @@ class _SubirCertificadoVerifactuScreenState
     }
     setState(() => _subiendo = true);
     try {
-      await FirebaseFirestore.instance
-          .collection('empresas').doc(widget.empresaId)
-          .collection('configuracion').doc('certificado_verifactu')
-          .set({
-        'p12Base64':    _p12Base64Nuevo,
-        'password':     _passCtrl.text.trim(),
-        'fecha_subida': FieldValue.serverTimestamp(),
-        'nombre_archivo': _nombreArchivoNuevo,
+      // El .p12 y su contraseña se guardan en Secret Manager (Cloud Function);
+      // en Firestore solo quedan nombre, fecha, titular y caducidad.
+      await FirebaseFunctions.instanceFor(region: 'europe-west1')
+          .httpsCallable('guardarCertificadoVerifactu')
+          .call({
+        'empresaId':     widget.empresaId,
+        'p12Base64':     _p12Base64Nuevo,
+        'password':      _passCtrl.text.trim(),
+        'nombreArchivo': _nombreArchivoNuevo,
       });
       if (mounted) {
         _snack('Certificado subido correctamente');
@@ -178,6 +180,8 @@ class _SubirCertificadoVerifactuScreenState
           _passCtrl.clear();
         });
       }
+    } on FirebaseFunctionsException catch (e) {
+      _snack(e.message ?? 'Error al subir el certificado', error: true);
     } catch (e) {
       _snack('Error al subir: $e', error: true);
     } finally {
@@ -207,10 +211,9 @@ class _SubirCertificadoVerifactuScreenState
 
     setState(() => _eliminando = true);
     try {
-      await FirebaseFirestore.instance
-          .collection('empresas').doc(widget.empresaId)
-          .collection('configuracion').doc('certificado_verifactu')
-          .delete();
+      await FirebaseFunctions.instanceFor(region: 'europe-west1')
+          .httpsCallable('eliminarCertificadoVerifactu')
+          .call({'empresaId': widget.empresaId});
       if (mounted) {
         _snack('Certificado eliminado');
         setState(() {

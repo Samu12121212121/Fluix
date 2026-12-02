@@ -758,12 +758,14 @@ class ContenidoWebService {
     buf.writeln('    const el=document.getElementById("fluixcrm_reservas");');
     buf.writeln('    if(!el) return;');
     buf.writeln('    var empleados=[];var empleadoSel=null;');
-    buf.writeln('    db.collection("empresas").doc(EMPRESA).collection("empleados").where("activo","==",true).get().then(function(snap){');
-    buf.writeln('      empleados=snap.docs.map(function(d){return{id:d.id,nombre:d.data().nombre||"Sin nombre"};});');
+    // Perfil público del equipo (sin datos personales; ver profesionalesPublicos.ts)
+    buf.writeln('    function esc(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\'/g,"&#39;");}');
+    buf.writeln('    db.collection("empresas").doc(EMPRESA).collection("profesionales_publicos").where("origen","==","empleados").where("activo","==",true).get().then(function(snap){');
+    buf.writeln('      empleados=snap.docs.map(function(d){return{id:d.id,nombre:d.data().nombre||d.data().nombre_completo||"Sin nombre"};});');
     buf.writeln('      renderFormulario();');
     buf.writeln('    }).catch(function(){renderFormulario();});');
     buf.writeln('    function renderFormulario(){');
-    buf.writeln('      var empleadosHTML=empleados.length>0?"<label style=\\"font-size:13px;color:#555;margin:8px 0 4px;display:block\\">Empleado preferido (opcional)</label><select name=\\"empleado\\" style=\\"padding:12px;border:1px solid #ddd;border-radius:8px;width:100%\\"><option value=\\"\\">Sin preferencia</option>"+empleados.map(function(e){return"<option value=\\""+e.id+"\\">"+e.nombre+"</option>";}).join("")+"</select>":"";');
+    buf.writeln('      var empleadosHTML=empleados.length>0?"<label style=\\"font-size:13px;color:#555;margin:8px 0 4px;display:block\\">Empleado preferido (opcional)</label><select name=\\"empleado\\" style=\\"padding:12px;border:1px solid #ddd;border-radius:8px;width:100%\\"><option value=\\"\\">Sin preferencia</option>"+empleados.map(function(e){return"<option value=\\""+esc(e.id)+"\\">"+esc(e.nombre)+"</option>";}).join("")+"</select>":"";');
     buf.writeln('      el.innerHTML="<div style=\\"max-width:480px;border:1px solid #eee;padding:24px;border-radius:12px\\"><h3>📅 Reservar Mesa / Cita</h3><form onsubmit=\\"fluixReserva(event)\\" style=\\"display:flex;flex-direction:column;gap:14px\\"><input name=\\"nombre\\" placeholder=\\"Tu nombre\\" required style=\\"padding:12px;border:1px solid #ddd;border-radius:8px\\"><input name=\\"telefono\\" type=\\"tel\\" placeholder=\\"Tu teléfono\\" required style=\\"padding:12px;border:1px solid #ddd;border-radius:8px\\"><div style=\\"display:flex;gap:10px\\"><input name=\\"fecha\\" type=\\"date\\" required style=\\"padding:12px;border:1px solid #ddd;border-radius:8px;flex:1\\"><input name=\\"hora\\" type=\\"time\\" required style=\\"padding:12px;border:1px solid #ddd;border-radius:8px;flex:1\\"></div><input name=\\"personas\\" type=\\"number\\" min=\\"1\\" placeholder=\\"Nº Personas\\" style=\\"padding:12px;border:1px solid #ddd;border-radius:8px\\">"+empleadosHTML+"<button type=\\"submit\\" style=\\"background:#1976D2;color:#fff;padding:14px;border:none;border-radius:8px;cursor:pointer;font-weight:bold;font-size:16px\\">Solicitar Reserva</button></form></div>";');
     buf.writeln('    }');
     buf.writeln('    window.fluixReserva=function(e){');
@@ -773,25 +775,17 @@ class ContenidoWebService {
     buf.writeln('      const fecha = new Date(fechaStr);');
     buf.writeln('      const empleadoId=fd.get("empleado")||null;');
     buf.writeln('      const empleadoNombre=empleadoId?empleados.find(function(e){return e.id===empleadoId;})?.nombre:null;');
-    buf.writeln('      db.collection("empresas").doc(EMPRESA).collection("reservas").add({');
-    buf.writeln('        nombre_cliente: fd.get("nombre"),');
-    buf.writeln('        telefono_cliente: fd.get("telefono"),');
-    buf.writeln('        personas: fd.get("personas") ? parseInt(fd.get("personas")) : 1,');
-    buf.writeln('        fecha: firebase.firestore.Timestamp.fromDate(fecha),');
-    buf.writeln('        fecha_hora: fecha.toISOString(),');
-    buf.writeln('        estado: "PENDIENTE",');
-    buf.writeln('        origen: "web",');
-    buf.writeln('        empleado_asignado: empleadoId,');
-    buf.writeln('        empleado_nombre: empleadoNombre,');
-    buf.writeln('        fecha_creacion: firebase.firestore.FieldValue.serverTimestamp()');
-    buf.writeln('      }).then(function(){');
-    buf.writeln('        if(empleadoId&&empleadoNombre){');
-    buf.writeln('          db.collection("empresas").doc(EMPRESA).collection("estadisticas").doc("empleados_rendimiento").set({');
-    buf.writeln('            empleados:{[empleadoNombre]:{empleado_id:empleadoId,total_reservas:firebase.firestore.FieldValue.increment(1),ultima_actualizacion:firebase.firestore.FieldValue.serverTimestamp()}}');
-    buf.writeln('          },{merge:true}).catch(function(e){console.warn("Stats update error:",e);});');
-    buf.writeln('        }');
-    buf.writeln('        e.target.innerHTML="<div style=\'text-align:center;padding:20px\'><h3 style=\'color:green\'>✅ ¡Solicitud enviada!</h3><p>Te confirmaremos pronto.</p></div>";');
-    buf.writeln('      }).catch(err=>{alert("Error: "+err.message);});');
+    // Puerta única de entrada (Cloud Function crearReservaWeb): valida, aplica
+    // anti-spam y aforo, decide confirmada/pendiente y avisa a negocio y cliente.
+    buf.writeln('      var btn=e.target.querySelector("button");if(btn){btn.disabled=true;btn.textContent="Enviando...";}');
+    buf.writeln('      fetch("https://europe-west1-planeaapp-4bea4.cloudfunctions.net/crearReservaWeb",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({');
+    buf.writeln('        empresaId: EMPRESA, nombre: fd.get("nombre"), telefono: fd.get("telefono"), email: fd.get("email")||null,');
+    buf.writeln('        fechaHora: fecha.toISOString(), personas: fd.get("personas")?parseInt(fd.get("personas"),10):null,');
+    buf.writeln('        profesionalId: empleadoId, profesionalNombre: empleadoNombre||null, website: fd.get("website")||""');
+    buf.writeln('      })}).then(function(res){return res.json().catch(function(){return{};}).then(function(r){if(!res.ok||!r.ok)throw new Error(r.error||"Error");return r;});})');
+    buf.writeln('      .then(function(r){');
+    buf.writeln('        e.target.innerHTML=r.estado==="confirmada"?"<div style=\'text-align:center;padding:20px\'><h3 style=\'color:green\'>✅ ¡Reserva confirmada!</h3><p>Te esperamos.</p></div>":"<div style=\'text-align:center;padding:20px\'><h3 style=\'color:green\'>✅ ¡Solicitud enviada!</h3><p>Te confirmaremos pronto.</p></div>";');
+    buf.writeln('      }).catch(function(err){alert((err&&err.message?err.message:"Error")+". Inténtalo de nuevo o llámanos.");if(btn){btn.disabled=false;btn.textContent="Solicitar Reserva";}});');
     buf.writeln('    };');
     buf.writeln('  })();');
 
@@ -3516,7 +3510,7 @@ messaging.onBackgroundMessage(function(payload) {
           .collection('empresas').doc(empresaId)
           .collection('reservas').doc(reservaId)
           .update({
-            'estado': 'CONFIRMADA',
+            'estado': 'confirmada', // formato único (minúsculas)
             'fecha_modificacion': FieldValue.serverTimestamp(),
           });
 
@@ -3525,7 +3519,7 @@ messaging.onBackgroundMessage(function(payload) {
           .collection('empresas').doc(empresaId)
           .collection('reservas').doc(reservaId)
           .update({
-            'estado': 'CANCELADA',
+            'estado': 'cancelada', // formato único (minúsculas)
             'fecha_modificacion': FieldValue.serverTimestamp(),
           });
 

@@ -249,7 +249,8 @@ class WidgetReservasHoy extends StatelessWidget {
                     Timestamp.fromDate(inicioHoy))
                     .where('fecha_hora',
                     isLessThan: Timestamp.fromDate(finHoy))
-                    .where('estado', isEqualTo: 'CONFIRMADA') // Solo mostrar aceptadas
+                    // Solo aceptadas (formato nuevo en minúsculas y antiguo en mayúsculas)
+                    .where('estado', whereIn: const ['confirmada', 'CONFIRMADA'])
                     .orderBy('fecha_hora')
                     .limit(10)
                     .snapshots(),

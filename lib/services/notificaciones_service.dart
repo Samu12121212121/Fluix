@@ -307,7 +307,7 @@ class NotificacionesService {
       final userDoc = await _firestore.collection('usuarios').doc(uid).get()
           .timeout(const Duration(seconds: 5), onTimeout: () => throw TimeoutException('getUser'));
       final empresaId = userDoc.data()?['empresa_id'] as String?;
-      if (empresaId != null) {
+      if (empresaId != null && empresaId.isNotEmpty) {
         await _firestore
             .collection('empresas')
             .doc(empresaId)

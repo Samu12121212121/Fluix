@@ -260,11 +260,12 @@ class BajaEmpleadoService {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid != null) return uid;
 
-    // Fallback: buscar propietario en Firestore
+    // Fallback: quien dirige la empresa (admin; las cuentas antiguas pueden
+    // seguir con rol 'propietario')
     final snap = await _db
         .collection('usuarios')
         .where('empresa_id', isEqualTo: empresaId)
-        .where('rol', isEqualTo: 'propietario')
+        .where('rol', whereIn: ['admin', 'propietario'])
         .limit(1)
         .get();
     return snap.docs.isNotEmpty ? snap.docs.first.id : 'sistema';

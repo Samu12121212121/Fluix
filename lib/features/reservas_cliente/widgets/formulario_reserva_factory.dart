@@ -3,12 +3,23 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../models/negocio_publico_model.dart';
 import '../../../services/trofeos_service.dart';
+import '../../reservas/servicios/reservas_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Servicio compartido para guardar reserva + disparar notificación al negocio
 // ─────────────────────────────────────────────────────────────────────────────
 class ReservaService {
-  static Future<void> guardarYNotificar({
+  /// Campos conocidos de los formularios de Explorar; el resto (formularios
+  /// personalizados) se envía como campos extra.
+  static const _conocidos = {
+    'fecha_hora', 'empleado_id', 'empleado_nombre', 'servicio_id', 'servicio_nombre',
+    'servicio_precio', 'ubicacion', 'numero_personas', 'notas',
+  };
+
+  /// Envía la reserva por la puerta única `crearReserva`. El backend decide
+  /// si queda confirmada o pendiente (según el negocio) y avisa al negocio y
+  /// al cliente. Devuelve el estado inicial ('pendiente' | 'confirmada').
+  static Future<String> guardarYNotificar({
     required NegocioPublico negocio,
     required Map<String, dynamic> datos,
     required BuildContext ctx,
@@ -21,68 +32,52 @@ class ReservaService {
       throw Exception('Este negocio no puede recibir reservas online en este momento.');
     }
 
-    // Obtener datos de contacto del cliente desde Firestore
-    String nombreCliente = '';
-    String emailCliente  = '';
-    String telefonoCliente = '';
-    try {
-      final userDoc = await FirebaseFirestore.instance.collection('usuarios').doc(uid).get();
-      final userData = userDoc.data();
-      if (userData != null) {
-        nombreCliente   = userData['nombre']   as String? ?? userData['name']   as String? ?? '';
-        emailCliente    = userData['correo']   as String? ?? userData['email']  as String? ?? '';
-        telefonoCliente = userData['telefono'] as String? ?? '';
-      }
-    } catch (_) {}
-    // Fallback a Firebase Auth si Firestore no tiene los datos
-    final authUser = FirebaseAuth.instance.currentUser;
-    if (nombreCliente.isEmpty) nombreCliente = authUser?.displayName ?? '';
-    if (emailCliente.isEmpty)  emailCliente  = authUser?.email ?? '';
+    final fechaHora = _fechaHora(datos);
+    if (fechaHora == null) throw Exception('Indica la fecha y la hora de la reserva.');
 
-    // 1. Guardar reserva en la colección de la empresa
-    final docRef = await FirebaseFirestore.instance
-        .collection('empresas')
-        .doc(empresaId)
-        .collection('reservas')
-        .add({
-      ...datos,
-      'cliente_uid':      uid,
-      'usuario_uid':      uid,
-      'nombre_cliente':   nombreCliente,
-      'email_cliente':    emailCliente,
-      'telefono_cliente': telefonoCliente,
-      'estado': 'pendiente',
-      'origen': 'app_cliente',
-      'negocio_id':     negocio.id,
-      'negocio_nombre': negocio.nombre,
-      'creado_en':       FieldValue.serverTimestamp(),
-      'fecha_creacion':  FieldValue.serverTimestamp(),
-    });
+    final extra = <String, String>{
+      for (final e in datos.entries)
+        if (!_conocidos.contains(e.key) && e.value != null && e.value is! Timestamp)
+          e.key: '${e.value}',
+    };
+    String? txt(String k) => datos[k] == null ? null : '${datos[k]}';
 
-    // 2. Disparar notificación → Cloud Function onNuevaReservaEmail
-    try {
-      await FirebaseFirestore.instance
-          .collection('notificaciones_reservas')
-          .add({
-        'reserva_id': docRef.id,
-        'empresa_id': empresaId,
-        'negocio_id': negocio.id,
-        'negocio_nombre': negocio.nombre,
-        'email_notificaciones': negocio.emailNotificaciones ?? '',
-        'datos_reserva': datos,
-        'procesado': false,
-        'creado_en': FieldValue.serverTimestamp(),
-      });
-    } catch (_) {
-      // La notificación es opcional — no bloquear si falla
-    }
+    final creada = await ReservasService().crearDesdeExplorar(
+      empresaId: empresaId,
+      fechaHora: fechaHora,
+      servicio: txt('servicio_nombre'),
+      servicioId: txt('servicio_id'),
+      profesionalId: txt('empleado_id'),
+      profesionalNombre: txt('empleado_nombre'),
+      personas: datos['numero_personas'] is num ? (datos['numero_personas'] as num).toInt() : null,
+      zona: txt('ubicacion'),
+      notas: txt('notas'),
+      camposExtra: extra,
+    );
 
-    // 3. Evaluar y mostrar trofeos de reserva (client-side, sin esperar Cloud Functions)
+    // Trofeos de reserva (client-side, sin esperar Cloud Functions)
     try {
-      await TrofeosService.evaluarTrofeosReservaCliente(uid, ctx);
+      if (ctx.mounted) await TrofeosService.evaluarTrofeosReservaCliente(uid, ctx);
     } catch (_) {
       // No bloquear el flujo de reserva si falla la gamificación
     }
+    return creada.estado;
+  }
+
+  /// fecha_hora directa, o la primera fecha + la primera hora «HH:mm»
+  /// (formularios personalizados).
+  static DateTime? _fechaHora(Map<String, dynamic> datos) {
+    final directa = datos['fecha_hora'];
+    if (directa is Timestamp) return directa.toDate();
+    DateTime? fecha;
+    String? hora;
+    for (final v in datos.values) {
+      if (fecha == null && v is Timestamp) fecha = v.toDate();
+      if (hora == null && v is String && RegExp(r'^\d{1,2}:\d{2}$').hasMatch(v)) hora = v;
+    }
+    if (fecha == null) return null;
+    final p = (hora ?? '00:00').split(':');
+    return DateTime(fecha.year, fecha.month, fecha.day, int.parse(p[0]), int.parse(p[1]));
   }
 }
 
@@ -484,7 +479,9 @@ class _FormularioEsteticaPeluqueriaState extends State<FormularioEsteticaPeluque
       stream: FirebaseFirestore.instance
           .collection('empresas')
           .doc(widget.negocio.empresaIdVinculada)
-          .collection('empleados')
+          // Perfil público (sin datos personales) — lo mantiene el backend
+          .collection('profesionales_publicos')
+          .where('origen', isEqualTo: 'empleados')
           .where('activo', isEqualTo: true)
           .snapshots(),
       builder: (context, snapshot) {

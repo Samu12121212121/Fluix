@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { leerCertificadoVerifactu } from "./certificadoVerifactu";
 import * as forge from "node-forge";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -53,24 +54,8 @@ export const firmarXMLVerifactu = onCall(
     let p12Password: string;
 
     try {
-      // Intentar certificado específico de empresa
-      let certDoc = await db
-        .collection("empresas")
-        .doc(empresaId)
-        .collection("configuracion")
-        .doc("certificado_verifactu")
-        .get();
-
-      if (!certDoc.exists) {
-        throw new Error(
-          "Esta empresa no tiene certificado digital configurado para Verifactu. " +
-          "Ve a Configuración → Verifactu → Certificado para subir tu archivo .p12."
-        );
-      }
-
-      const certData = certDoc.data();
-      p12Buffer = Buffer.from(certData!.p12Base64, "base64");
-      p12Password = certData!.password;
+      // Secret Manager (o migración automática del formato antiguo)
+      ({ p12Buffer, password: p12Password } = await leerCertificadoVerifactu(empresaId));
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       throw new HttpsError(

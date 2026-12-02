@@ -143,6 +143,8 @@ class InvitacionesService {
       'activo':         true,
       'fecha_creacion': FieldValue.serverTimestamp(),
       'invitado_por':   invitacion.creadoPorUid,
+      // Las reglas validan el alta contra esta invitación.
+      'invitacion_token': token,
     });
 
     // Marcar invitación como usada

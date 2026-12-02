@@ -1,6 +1,8 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import * as forge from "node-forge";
+import { leerCertificadoVerifactu } from "./certificadoVerifactu";
 import * as https from "https";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -36,6 +38,8 @@ export const remitirVerifactu = onCall(
         "Parámetros requeridos: xmlFirmado, empresaId, facturaId"
       );
     }
+    // Sin esto, cualquiera con sesión enviaba a la AEAT con el certificado de otra empresa.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const db = admin.firestore();
 
@@ -51,23 +55,7 @@ export const remitirVerifactu = onCall(
     let p12Password: string;
 
     try {
-      let certDoc = await db
-        .collection("empresas")
-        .doc(empresaId)
-        .collection("configuracion")
-        .doc("certificado_verifactu")
-        .get();
-
-      if (!certDoc.exists) {
-        throw new Error(
-          "Esta empresa no tiene certificado digital configurado para Verifactu. " +
-          "Ve a Configuración → Verifactu → Certificado para subir tu archivo .p12."
-        );
-      }
-
-      const certData = certDoc.data()!;
-      p12Buffer = Buffer.from(certData.p12Base64, "base64");
-      p12Password = certData.password;
+      ({ p12Buffer, password: p12Password } = await leerCertificadoVerifactu(empresaId));
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       await guardarEstadoFirestore(db, facturaId, empresaId, "error", null, msg);
@@ -157,18 +145,9 @@ export async function enviarSOAPInterno(
   const entorno = (configDoc.data()?.entorno ?? "pruebas") as keyof typeof ENDPOINTS;
   const endpoint = ENDPOINTS[entorno] ?? ENDPOINTS.pruebas;
 
-  let certDoc = await db
-    .collection("empresas").doc(empresaId)
-    .collection("configuracion").doc("certificado_verifactu")
-    .get();
-  if (!certDoc.exists) throw new Error(
-    "Esta empresa no tiene certificado digital configurado. Ve a Configuración → Verifactu → Certificado."
-  );
-
-  const certData = certDoc.data()!;
-  const p12Buffer = Buffer.from(certData.p12Base64, "base64");
+  const { p12Buffer, password: p12Password } = await leerCertificadoVerifactu(empresaId);
   const p12Der = forge.util.createBuffer(p12Buffer.toString("binary"));
-  const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(p12Der), certData.password);
+  const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(p12Der), p12Password);
   const cert = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag]?.[0]?.cert!;
   const key = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[forge.pki.oids.pkcs8ShroudedKeyBag]?.[0]?.key!;
   const certPem = forge.pki.certificateToPem(cert);

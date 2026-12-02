@@ -30,6 +30,7 @@ import '../../../services/tpv_facturacion_service.dart';
 import '../../../services/tpv/impresora_service.dart';
 import '../../../services/cierre_caja_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
+import '../../reservas/modelo/reserva_vista.dart' show EstadoReserva;
 import '../../../services/verifactu/qr_service.dart';
 import '../../../services/tpv/tpv_document_renderer.dart';
 import '../../../domain/modelos/pedido.dart';
@@ -246,8 +247,65 @@ class Profesional {
 // MODELO: CITA
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Estado de una reserva (de cualquier canal) en el vocabulario del TPV.
+/// Las confirmadas desde la web/Explorar/app quedan «por atender» (pendiente).
+String _estadoTpv(Object? raw) => switch (EstadoReserva.normalizar(raw)) {
+      EstadoReserva.enCurso => 'enCurso',
+      EstadoReserva.noAsistio => 'noPresento',
+      EstadoReserva.confirmada => 'pendiente',
+      final e => e,
+    };
+
+/// fecha_hora a partir del día («yyyy-MM-dd») y la hora («HH:mm») de la agenda,
+/// para que el módulo Reservas y los recordatorios vean la misma hora.
+Timestamp? _fechaHoraTpv(String? fecha, String hora) {
+  final d = DateTime.tryParse('${fecha ?? ''}T${hora.padLeft(5, '0')}:00');
+  return d == null ? null : Timestamp.fromDate(d);
+}
+
+/// Reparte citas que se solapan en columnas reutilizando huecos: cada cita
+/// va a la primera columna libre de su grupo, y el grupo usa solo las
+/// columnas que de verdad necesita (antes cada cita abría una columna nueva
+/// y con muchas citas quedaba una escalera de barras finísimas).
+List<({Cita cita, int col, int total})> _empaquetarCitas(List<Cita> citas) {
+  int inicio(Cita c) {
+    final p = c.horaInicio.split(':');
+    return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
+  }
+  final orden = List<Cita>.from(citas)..sort((a, b) => inicio(a).compareTo(inicio(b)));
+  final res = <({Cita cita, int col, int total})>[];
+  var grupo = <({Cita cita, int col})>[];
+  var finCols = <int>[];
+  var finGrupo = -1;
+  void cerrar() {
+    for (final g in grupo) {
+      res.add((cita: g.cita, col: g.col, total: finCols.length));
+    }
+    grupo = [];
+    finCols = [];
+  }
+  for (final c in orden) {
+    final ini = inicio(c);
+    final fin = ini + (c.duracionMinutos > 0 ? c.duracionMinutos : 30);
+    if (grupo.isNotEmpty && ini >= finGrupo) cerrar();
+    var col = finCols.indexWhere((f) => f <= ini);
+    if (col == -1) {
+      finCols.add(fin);
+      col = finCols.length - 1;
+    } else {
+      finCols[col] = fin;
+    }
+    grupo.add((cita: c, col: col));
+    finGrupo = grupo.length == 1 ? fin : (fin > finGrupo ? fin : finGrupo);
+  }
+  cerrar();
+  return res;
+}
+
 class Cita {
   final String id;
+  /// Día de la cita («yyyy-MM-dd»), si el documento lo tiene.
+  final String? fecha;
   final String profesionalId;
   final String clienteNombre;
   final String? clienteTelefono;
@@ -262,6 +320,7 @@ class Cita {
 
   const Cita({
     required this.id,
+    this.fecha,
     required this.profesionalId,
     required this.clienteNombre,
     this.clienteTelefono,
@@ -352,7 +411,8 @@ class Cita {
       nota: (data['notas'] as String?)?.isNotEmpty == true
           ? data['notas'] as String
           : data['nota'] as String?, // CORREGIDO: acepta ambas claves
-      estado: data['estado'] ?? 'pendiente',
+      estado: _estadoTpv(data['estado']),
+      fecha: data['fecha'] is String ? data['fecha'] as String : null,
       servicios: serviciosList,
       importe: importeTotal,
       reservaId: data['reserva_id'], // puede ser null en doc unificado
@@ -851,6 +911,23 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
       texto:      _colorTexto,
     );
 
+    // Pastillas de profesionales: van en la fila «N citas hoy» de la agenda.
+    final selectorProfs = _FilaProfesionales(
+      soloSelector: true,
+      empresaId: widget.empresaId,
+      esAdmin: widget.esAdmin || widget.esPropietario,
+      fecha: _fecha,
+      fechaStr: _fechaStr,
+      profIdSeleccionado: _profIdSeleccionado,
+      currentUserUid: _uid,
+      onFechaChanged: (d) => setState(() => _fecha = d),
+      onProfSeleccionado: (id, idx) => setState(() {
+        _profIdSeleccionado = id;
+        _profColorIdx = idx;
+      }),
+      onNuevaCita: _mostrarDialogoNuevaCita,
+    );
+
     return _TpvTemaScope(
       tema: tema,
       child: Scaffold(
@@ -873,42 +950,46 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
               )),
             ]),
           ),
-        // ── Mini-dashboard ─────────────────────────────────────────────────
-        _MiniDashboard(empresaId: widget.empresaId),
-        // ── Estadísticas de turno (solo admin/propietario) ──────────────────
-        if (widget.esAdmin || widget.esPropietario)
-          _EstadisticasTurnoColapsable(empresaId: widget.empresaId),
-        _FilaProfesionales(
-          empresaId: widget.empresaId,
-          esAdmin: widget.esAdmin || widget.esPropietario,
-          fecha: _fecha,
-          fechaStr: _fechaStr,
-          profIdSeleccionado: _profIdSeleccionado,
-          currentUserUid: _uid,
-          onFechaChanged: (d) => setState(() => _fecha = d),
-          onProfSeleccionado: (id, idx) =>
-              setState(() {
-                _profIdSeleccionado = id;
-                _profColorIdx = idx;
-              }),
-          onNuevaCita: _mostrarDialogoNuevaCita,
-        ),
-        const Divider(height: 1),
         Expanded(
           child: Row(children: [
             Expanded(
-              flex: 60,
-              child: ColoredBox(
+              flex: 65,
+              // La cabecera (cifras, fecha y profesionales) solo ocupa la
+              // agenda; el panel de cobro llega hasta arriba.
+              child: Column(children: [
+                // Barra única: fecha · profesionales · cifras del día · nueva cita.
+                // Las estadísticas del turno están en el menú «…».
+                _FilaProfesionales(
+                  conSelector: false,
+                  resumen: _MiniDashboard(empresaId: widget.empresaId),
+                  empresaId: widget.empresaId,
+                  esAdmin: widget.esAdmin || widget.esPropietario,
+                  fecha: _fecha,
+                  fechaStr: _fechaStr,
+                  profIdSeleccionado: _profIdSeleccionado,
+                  currentUserUid: _uid,
+                  onFechaChanged: (d) => setState(() => _fecha = d),
+                  onProfSeleccionado: (id, idx) =>
+                      setState(() {
+                        _profIdSeleccionado = id;
+                        _profColorIdx = idx;
+                      }),
+                  onNuevaCita: _mostrarDialogoNuevaCita,
+                ),
+                const Divider(height: 1),
+                Expanded(child: ColoredBox(
                 color: _colorFondo,
                 child: _profIdSeleccionado == null ||
                     _profIdSeleccionado == '__todos__'
                     ? _TodosTab(
+                  selector: selectorProfs,
                   empresaId: widget.empresaId,
                   fechaStr: _fechaStr,
                   onCitaCompletada: _cargarCitaEnTicket,
                   onNuevaCita: _mostrarDialogoNuevaCita,
                 )
                     : _AgendaTab(
+                  selector: selectorProfs,
                   empresaId: widget.empresaId,
                   profId: _profIdSeleccionado,
                   fechaStr: _fechaStr,
@@ -918,14 +999,16 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
                   onNuevaCita: _mostrarDialogoNuevaCita,
                   onCitaCompletada: _cargarCitaEnTicket,
                 ),
-              ),
+              )),
+              ]),
             ),
             VerticalDivider(width: 1, color: tema.divisor),
             Expanded(
-              flex: 40,
+              flex: 35,
               child: ColoredBox(
                 color: _colorSuperficie,
                 child: _ColTicket(
+                puedeVerClientes: widget.esAdmin || widget.esPropietario,
                 empresaId: widget.empresaId,
                 lineas: _lineasTicket,
                 extra: _extra,
@@ -1234,8 +1317,9 @@ class _TpvPeluqueriaState extends State<TpvPeluqueriaScreen> {
       _extra = _extra.copyWith(nombreCliente: cita.clienteNombre);
     });
 
-    // Upsert cliente en background
-    if (cita.clienteNombre.isNotEmpty) {
+    // Upsert cliente en background (solo admin/propietario: el staff no
+    // accede a la ficha de clientes)
+    if (cita.clienteNombre.isNotEmpty && (widget.esAdmin || widget.esPropietario)) {
       _upsertCliente(
         nombre: cita.clienteNombre,
         telefono: cita.clienteTelefono,
@@ -2329,8 +2413,17 @@ class _FilaProfesionales extends StatefulWidget {
   final ValueChanged<DateTime> onFechaChanged;
   final Function(String id, int colorIdx) onProfSeleccionado;
   final VoidCallback onNuevaCita;
+  /// Cifras del día, a la derecha de la barra.
+  final Widget? resumen;
+  /// true: solo las pastillas de profesionales (van en la fila de la agenda).
+  final bool soloSelector;
+  /// false: la barra no incluye las pastillas (están en la fila de la agenda).
+  final bool conSelector;
 
   const _FilaProfesionales({
+    this.resumen,
+    this.soloSelector = false,
+    this.conSelector = true,
     required this.empresaId,
     required this.esAdmin,
     required this.fecha,
@@ -2466,16 +2559,24 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
   @override
   Widget build(BuildContext context) {
     final tema = _TpvTemaScope.of(context);
+    if (widget.soloSelector) {
+      return _cargando
+          ? const Align(alignment: Alignment.centerLeft,
+              child: SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2)))
+          : _buildListaProfesionales(_profesionales);
+    }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       color: tema.superficie,
       child: Row(children: [
         // Navegador de fecha
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 0),
           decoration: BoxDecoration(
-            color: tema.primario.withValues(alpha: 0.15),
+            color: tema.superficie,
             borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tema.divisor),
           ),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(
@@ -2503,7 +2604,7 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
         ),
         const SizedBox(width: 12),
         // Lista de profesionales
-        Expanded(
+        if (!widget.conSelector) const Spacer() else Expanded(
           child: _cargando
               ? const SizedBox(
                   height: 24,
@@ -2511,14 +2612,20 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
                   child: CircularProgressIndicator(strokeWidth: 2))
               : _buildListaProfesionales(_profesionales),
         ),
-        const SizedBox(width: 12),
+        if (widget.resumen != null) ...[
+          const SizedBox(width: 8),
+          widget.resumen!,
+        ],
+        const SizedBox(width: 10),
         FilledButton.icon(
           onPressed: widget.onNuevaCita,
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Nueva cita', style: TextStyle(fontSize: 13)),
+          label: const Text('Nueva cita', style: TextStyle(fontSize: 12.5)),
           style: FilledButton.styleFrom(
             backgroundColor: tema.primario,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           ),
         ),
       ]),
@@ -2535,40 +2642,30 @@ class _FilaProfesionalesState extends State<_FilaProfesionales> {
       scrollDirection: Axis.horizontal,
       child: Row(children: [
         // ── CHIP "Todos" ──────────────────────────────────────────
-        GestureDetector(
-          onTap: () => widget.onProfSeleccionado('__todos__', -1),
-          child: Container(
-            margin: const EdgeInsets.only(right: 10),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: 52, height: 52,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null
-                        ? tema.primario
-                        : tema.divisor,
-                    width: widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null ? 3 : 1.5,
-                  ),
-                  color: tema.primario.withValues(alpha: 0.12),
-                ),
-                child: Center(
-                  child: Icon(Icons.people, color: tema.primario, size: 22),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text('Todos',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: (widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null)
-                      ? FontWeight.w700 : FontWeight.w500,
-                  color: (widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null)
-                      ? tema.primario : tema.textoSecundario,
+        Builder(builder: (context) {
+          final sel = widget.profIdSeleccionado == '__todos__' || widget.profIdSeleccionado == null;
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Material(
+              color: sel ? tema.primario.withValues(alpha: 0.14) : Colors.transparent,
+              shape: StadiumBorder(side: BorderSide(color: sel ? tema.primario : tema.divisor)),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () => widget.onProfSeleccionado('__todos__', -1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.groups_rounded, size: 17, color: tema.primario),
+                    const SizedBox(width: 6),
+                    Text('Todos', style: TextStyle(fontSize: 12.5,
+                        fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                        color: sel ? tema.primario : tema.textoPrimario)),
+                  ]),
                 ),
               ),
-            ]),
-          ),
-        ),
+            ),
+          );
+        }),
         // ── Lista de empleados ────────────────────────────────────
         ...profs.asMap().entries.map((e) {
           final idx = e.key;
@@ -2613,82 +2710,60 @@ class _AvatarProfesional extends StatelessWidget {
     // Color fijo por ID del profesional, no por posición en lista
     final color = profColorPorId(prof.id);
     final tema = _TpvTemaScope.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: esAdmin ? () => _menuProfesional(context) : null,
-      child: Container(
-        margin: const EdgeInsets.only(right: 10),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Stack(children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: seleccionado ? color : tema.divisor,
-                  width: seleccionado ? 3 : 1.5,
+    final fechaStr = this.fechaStr;
+    // Pastilla compacta: inicial + nombre; punto verde/rojo = libre/ocupado.
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Material(
+        color: seleccionado ? color.withValues(alpha: 0.14) : Colors.transparent,
+        shape: StadiumBorder(side: BorderSide(color: seleccionado ? color : tema.divisor)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          onLongPress: esAdmin ? () => _menuProfesional(context) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Stack(clipBehavior: Clip.none, children: [
+                CircleAvatar(
+                  radius: 13,
+                  backgroundColor: color.withValues(alpha: 0.18),
+                  child: Text(prof.initials,
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: color)),
                 ),
-                color: color.withValues(alpha: seleccionado ? 0.18 : 0.12),
-              ),
-              child: Center(
-                child: Text(
-                  prof.initials,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.bold,
-                    color: color,
+                Positioned(
+                  right: -1, bottom: -1,
+                  child: StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('empresas')
+                        .doc(empresaId)
+                        .collection('reservas')
+                        .where('prof_id', isEqualTo: prof.id)
+                        .where('fecha', isEqualTo: fechaStr)
+                        .where('estado', isEqualTo: 'enCurso')
+                        .snapshots(),
+                    builder: (_, snap) {
+                      final ocupado = snap.hasData && snap.data!.docs.isNotEmpty;
+                      return Container(
+                        width: 9, height: 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: ocupado ? Colors.red : Colors.green,
+                          border: Border.all(color: tema.superficie, width: 1.5),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              bottom: 0,
-              right: 0,
-              child: StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('empresas')
-                    .doc(empresaId)
-                    .collection('reservas')
-                    .where('prof_id', isEqualTo: prof.id)
-                    .where('fecha', isEqualTo: fechaStr)
-                    .where('estado', isEqualTo: 'enCurso')
-                    .snapshots(),
-                builder: (_, snap) {
-                  final ocupado =
-                      snap.hasData && snap.data!.docs.isNotEmpty;
-                  return Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: ocupado ? Colors.red : Colors.green,
-                      border:
-                      Border.all(color: Colors.white, width: 2),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ]),
-          const SizedBox(height: 4),
-          SizedBox(
-            width: 64,
-            child: Text(
-              prof.nombre.split(' ').first,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: seleccionado
-                    ? FontWeight.w700
-                    : FontWeight.w500,
-                color: seleccionado ? color : tema.textoSecundario,
-              ),
-            ),
+              ]),
+              const SizedBox(width: 6),
+              Text(prof.nombre.split(' ').first,
+                  style: TextStyle(fontSize: 12.5,
+                      fontWeight: seleccionado ? FontWeight.w700 : FontWeight.w500,
+                      color: seleccionado ? color : tema.textoPrimario)),
+            ]),
           ),
-        ]),
+        ),
       ),
     );
   }
@@ -2759,8 +2834,8 @@ class _BtnCrearProfesional extends StatelessWidget {
       ),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Container(
-          width: 52,
-          height: 52,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             border: Border.all(
@@ -3132,7 +3207,9 @@ class _AgendaTab extends StatefulWidget {
     required this.profColor,
     required this.onNuevaCita,
     required this.onCitaCompletada,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_AgendaTab> createState() => _AgendaTabState();
@@ -3215,6 +3292,7 @@ class _AgendaTabState extends State<_AgendaTab> {
     }
 
     return _AgendaTimeline(
+      selector: widget.selector,
       empresaId: widget.empresaId,
       citas: _citas,
       profColor: widget.profColor,
@@ -3246,7 +3324,9 @@ class _TodosTab extends StatefulWidget {
     required this.fechaStr,
     required this.onCitaCompletada,
     this.onNuevaCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_TodosTab> createState() => _TodosTabState();
@@ -3362,6 +3442,7 @@ class _TodosTabState extends State<_TodosTab> {
   @override
   Widget build(BuildContext context) {
     return _TodosTimeline(
+      selector: widget.selector,
       empresaId: widget.empresaId,
       citas: _citas,
       profesionales: _profesionales,
@@ -3391,7 +3472,7 @@ class _TodosTimeline extends StatefulWidget {
 
   static const int inicioHora = 8;
   static const int finHora = 21;
-  static const double alturaHora = 100.0;
+  static const double alturaHora = 72.0;
 
   const _TodosTimeline({
     required this.empresaId,
@@ -3400,7 +3481,9 @@ class _TodosTimeline extends StatefulWidget {
     required this.reglasColor,
     required this.onTapCita,
     this.onNuevaCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_TodosTimeline> createState() => _TodosTimelineState();
@@ -3451,7 +3534,11 @@ class _TodosTimelineState extends State<_TodosTimeline> {
 
     try {
       final Map<String, dynamic> updates = {};
-      if (cambioHora) updates['hora_inicio'] = nuevaHora;
+      if (cambioHora) {
+        updates['hora_inicio'] = nuevaHora;
+        final ts = _fechaHoraTpv(cita.fecha, nuevaHora);
+        if (ts != null) updates['fecha_hora'] = ts;
+      }
       if (cambioProf) {
         updates['prof_id'] = nuevoProfId;
         updates['profesional_id'] = nuevoProfId;
@@ -3594,31 +3681,10 @@ class _TodosTimelineState extends State<_TodosTimeline> {
   }
 
   /// Columnas por profesional dentro de su swim lane
-  List<Map<String, dynamic>> _columnasPorProf(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    final sorted = List<Cita>.from(citas)..sort((a, b) {
-      int toMin(Cita c) {
-        final p = c.horaInicio.split(':');
-        return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
-      }
-      return toMin(a).compareTo(toMin(b));
-    });
-    final result = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    for (final cita in sorted) {
-      bool added = false;
-      for (final g in grupos) {
-        if (g.any((x) => _seSolapan(cita, x))) { g.add(cita); added = true; break; }
-      }
-      if (!added) grupos.add([cita]);
-    }
-    for (final g in grupos) {
-      for (int i = 0; i < g.length; i++) {
-        result.add({'cita': g[i], 'col': i, 'total': g.length});
-      }
-    }
-    return result;
-  }
+  List<Map<String, dynamic>> _columnasPorProf(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'col': b.col, 'total': b.total},
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -3627,18 +3693,30 @@ class _TodosTimelineState extends State<_TodosTimeline> {
     final horaActual = DateTime.now().hour;
     final tema = _TpvTemaScope.of(context);
 
-    // Agrupar citas por profesional
+    // Agrupar citas por profesional. Las que no tienen profesional (web,
+    // Explorar «sin preferencia», negocios sin equipo) van a la columna ''.
+    final idsConocidos = widget.profesionales.isNotEmpty
+        ? widget.profesionales.map((p) => p.id).toSet()
+        : widget.citas.map((c) => c.profesionalId).where((id) => id.isNotEmpty).toSet();
     final Map<String, List<Cita>> citasPorProf = {};
     for (final c in widget.citas) {
-      citasPorProf.putIfAbsent(c.profesionalId, () => []).add(c);
+      final clave = idsConocidos.contains(c.profesionalId) ? c.profesionalId : '';
+      citasPorProf.putIfAbsent(clave, () => []).add(c);
     }
+    Profesional columna(String id, String nombre) => Profesional(id: id, nombre: nombre,
+        email: null, telefono: null, especialidad: null, colorIdx: 0, activo: true,
+        horaEntrada: '08:00', horaSalida: '20:00');
 
-    // Si no hay profesionales definidos, usar los que aparecen en las citas
-    final profsAMostrar = widget.profesionales.isNotEmpty
-        ? widget.profesionales
-        : widget.citas.map((c) => c.profesionalId).toSet()
-            .map((id) => Profesional(id: id, nombre: _nombreProf(id), email: null, telefono: null, especialidad: null, colorIdx: 0, activo: true, horaEntrada: '08:00', horaSalida: '20:00'))
-            .toList();
+    final profsAMostrar = <Profesional>[
+      if (widget.profesionales.isNotEmpty)
+        ...widget.profesionales
+      else
+        ...idsConocidos.map((id) => columna(id, _nombreProf(id))),
+      // Agenda general: siempre si no hay equipo; si lo hay, solo cuando hay
+      // citas sin asignar (se pueden arrastrar a un profesional).
+      if (idsConocidos.isEmpty || (citasPorProf[''] ?? []).isNotEmpty)
+        columna('', idsConocidos.isEmpty ? 'Agenda' : 'Sin asignar'),
+    ];
 
     return Column(children: [
       // ── Cabecera resumen ─────────────────────────────────────────────
@@ -3652,7 +3730,8 @@ class _TodosTimelineState extends State<_TodosTimeline> {
                 : '${widget.citas.length} cita${widget.citas.length == 1 ? '' : 's'}',
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: tema.textoPrimario),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
+          Expanded(child: widget.selector ?? const SizedBox()),
           TextButton.icon(
             onPressed: _irAHoraActual,
             icon: Icon(Icons.access_time, size: 13, color: tema.textoSecundario),
@@ -3699,7 +3778,7 @@ class _TodosTimelineState extends State<_TodosTimeline> {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        prof.nombre.split(' ').first,
+                        prof.id.isEmpty ? prof.nombre : prof.nombre.split(' ').first,
                         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tema.secundario),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -4011,35 +4090,10 @@ class _TodosTimelineState extends State<_TodosTimeline> {
     );
   }
 
-  List<Map<String, dynamic>> _calcularColumnas(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    final citasOrd = List<Cita>.from(citas)..sort((a, b) {
-      int toMin(Cita c) {
-        final p = c.horaInicio.split(':');
-        return (int.tryParse(p[0]) ?? 0) * 60 + (p.length > 1 ? (int.tryParse(p[1]) ?? 0) : 0);
-      }
-      return toMin(a).compareTo(toMin(b));
-    });
-    final resultado = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    for (final cita in citasOrd) {
-      bool agregado = false;
-      for (final grupo in grupos) {
-        if (grupo.any((g) => _seSolapan(cita, g))) {
-          grupo.add(cita);
-          agregado = true;
-          break;
-        }
-      }
-      if (!agregado) grupos.add([cita]);
-    }
-    for (final grupo in grupos) {
-      for (int i = 0; i < grupo.length; i++) {
-        resultado.add({'cita': grupo[i], 'columna': i, 'totalColumnas': grupo.length});
-      }
-    }
-    return resultado;
-  }
+  List<Map<String, dynamic>> _calcularColumnas(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'columna': b.col, 'totalColumnas': b.total},
+      ];
 
   bool _seSolapan(Cita a, Cita b) {
     int toMin(Cita c) {
@@ -4065,7 +4119,7 @@ class _AgendaTimeline extends StatefulWidget {
   static const int finHora = 21;
 
   /// Píxeles por hora — ajusta la densidad visual del calendario
-  static const double alturaHora = 100.0;
+  static const double alturaHora = 72.0;
 
   const _AgendaTimeline({
     required this.empresaId,
@@ -4073,7 +4127,9 @@ class _AgendaTimeline extends StatefulWidget {
     required this.profColor,
     required this.onNuevaCita,
     required this.onTapCita,
+    this.selector,
   });
+  final Widget? selector;
 
   @override
   State<_AgendaTimeline> createState() => _AgendaTimelineState();
@@ -4150,7 +4206,8 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 12),
+          Expanded(child: widget.selector ?? const SizedBox()),
           TextButton.icon(
             onPressed: _irAHoraActual,
             icon: Icon(Icons.access_time, size: 13, color: tema.textoSecundario),
@@ -4160,13 +4217,6 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-          ),
-          const SizedBox(width: 4),
-          TextButton.icon(
-            onPressed: widget.onNuevaCita,
-            icon: const Icon(Icons.add, size: 14),
-            label: const Text('Nueva cita', style: TextStyle(fontSize: 12)),
-            style: TextButton.styleFrom(foregroundColor: _TpvTemaScope.primarioOf(context)),
           ),
         ]),
       ),
@@ -4280,58 +4330,10 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
   }
 
   // Calcular columnas para citas que se solapan
-  List<Map<String, dynamic>> _calcularColumnasParaCitas(List<Cita> citas) {
-    if (citas.isEmpty) return [];
-    
-    // Ordenar citas por hora de inicio
-    final citasOrdenadas = List<Cita>.from(citas)..sort((a, b) {
-      final aInicio = _getMinutosDesdeInicio(a);
-      final bInicio = _getMinutosDesdeInicio(b);
-      return aInicio.compareTo(bInicio);
-    });
-    
-    final resultado = <Map<String, dynamic>>[];
-    final grupos = <List<Cita>>[];
-    
-    // Agrupar citas que se solapan
-    for (final cita in citasOrdenadas) {
-      bool agregado = false;
-      
-      for (final grupo in grupos) {
-        // Verificar si solapa con alguna cita del grupo
-        bool solapa = false;
-        for (final citaGrupo in grupo) {
-          if (_seSolapan(cita, citaGrupo)) {
-            solapa = true;
-            break;
-          }
-        }
-        
-        if (solapa) {
-          grupo.add(cita);
-          agregado = true;
-          break;
-        }
-      }
-      
-      if (!agregado) {
-        grupos.add([cita]);
-      }
-    }
-    
-    // Asignar columnas a cada cita
-    for (final grupo in grupos) {
-      for (int i = 0; i < grupo.length; i++) {
-        resultado.add({
-          'cita': grupo[i],
-          'columna': i,
-          'totalColumnas': grupo.length,
-        });
-      }
-    }
-    
-    return resultado;
-  }
+  List<Map<String, dynamic>> _calcularColumnasParaCitas(List<Cita> citas) => [
+        for (final b in _empaquetarCitas(citas))
+          {'cita': b.cita, 'columna': b.col, 'totalColumnas': b.total},
+      ];
   
   int _getMinutosDesdeInicio(Cita cita) {
     final parts = cita.horaInicio.split(':');
@@ -4386,7 +4388,11 @@ class _AgendaTimelineState extends State<_AgendaTimeline> {
           .doc(widget.empresaId)
           .collection('reservas')
           .doc(cita.id)
-          .update({'hora_inicio': nuevaHora});
+          .update({
+        'hora_inicio': nuevaHora,
+        if (_fechaHoraTpv(cita.fecha, nuevaHora) != null)
+          'fecha_hora': _fechaHoraTpv(cita.fecha, nuevaHora),
+      });
     } catch (_) {}
   }
 
@@ -4638,6 +4644,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
   bool _buscandoClientes = false;
   Timer? _debounceClientes;
   String? _profId;
+  bool get _profSinAsignar => _profId == null || _profId == '' || _profId == '__todos__';
   String _horaInicio = _horaInicioSugerida();
   int _duracion = 30;
   final List<Map<String, dynamic>> _servicios = [];
@@ -4969,7 +4976,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text(
-                        'No hay profesionales activos. Añade profesionales desde la configuración.',
+                        'Sin profesionales: la cita va a la agenda general.',
                         style: TextStyle(fontSize: 12),
                       ),
                     ),
@@ -4978,12 +4985,13 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
               )
             else
               DropdownButtonFormField<String>(
-                value: _profesionales.any((p) => p.id == _profId) ? _profId : null,
-                decoration: const InputDecoration(labelText: 'Profesional *'),
-                items: _profesionales
-                    .map((p) => DropdownMenuItem(
-                        value: p.id, child: Text(p.nombre)))
-                    .toList(),
+                value: _profesionales.any((p) => p.id == _profId) ? _profId : '',
+                decoration: const InputDecoration(labelText: 'Profesional (opcional)'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Sin asignar')),
+                  ..._profesionales.map((p) => DropdownMenuItem(
+                      value: p.id, child: Text(p.nombre))),
+                ],
                 onChanged: (v) => setState(() => _profId = v),
               ),
             const SizedBox(height: 12),
@@ -5196,8 +5204,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
                       (_clienteNuevo
                           ? _clienteCtrl.text.trim().isEmpty
                           : _clienteExistenteNombre == null) ||
-                      _profId == null ||
-                      _profId == '__todos__')
+                      false)
                       ? null
                       : _guardar,
                   style: FilledButton.styleFrom(
@@ -5247,16 +5254,22 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
             ? null : _emailCtrl.text.trim(),
         'fecha': widget.fecha, // yyyy-MM-dd
         'hora_inicio': _horaInicio, // HH:mm String
+        'fecha_hora': _fechaHoraTpv(widget.fecha, _horaInicio),
         'duracion_minutos': _duracion,
-        'estado': 'pendiente',
+        // La crea el propio negocio: confirmada (sin acuse al cliente)
+        'estado': EstadoReserva.confirmada,
+        'canal': 'tpv',
         'origen': 'tpv_peluqueria',
+        'nombre_cliente': _clienteNuevo
+            ? _clienteCtrl.text.trim()
+            : _clienteExistenteNombre,
         'precio': precioTotal,
         'notas': _notaCtrl.text.trim().isEmpty ? null : _notaCtrl.text.trim(),
         'fecha_creacion': FieldValue.serverTimestamp(),
 
         // ── Campos unificados (prof_id y profesional_id para compatibilidad) ──
-        'prof_id': _profId,
-        'profesional_id': _profId,
+        'prof_id': _profSinAsignar ? null : _profId,
+        'profesional_id': _profSinAsignar ? null : _profId,
 
         // ── Servicios y nombre_servicio ────────────────────────────────────
         'servicios': _servicios,
@@ -5274,7 +5287,7 @@ class _DialogoNuevaCitaState extends State<_DialogoNuevaCita> {
         
         // Devolver el profId y su índice para cambiar la vista
         Navigator.pop(context, {
-          'profId': _profId,
+          'profId': _profSinAsignar ? '__todos__' : _profId,
           'profIdx': profIdx >= 0 ? profIdx : 0,
         });
       }
@@ -6090,6 +6103,9 @@ class _ColTicket extends StatefulWidget {
   final VoidCallback onLimpiar;
   final VoidCallback? onEnEspera;
   final int descuentoMaxPct;
+  /// false para el rol staff: sin buscador ni ficha de clientes (datos
+  /// personales); el nombre se escribe a mano.
+  final bool puedeVerClientes;
 
   const _ColTicket({
     required this.empresaId,
@@ -6102,6 +6118,7 @@ class _ColTicket extends StatefulWidget {
     required this.onLimpiar,
     this.onEnEspera,
     this.descuentoMaxPct = 100,
+    this.puedeVerClientes = true,
   });
 
   @override
@@ -6130,7 +6147,8 @@ class _ColTicketState extends State<_ColTicket> {
     final fmt = NumberFormat.currency(symbol: '€', decimalDigits: 2);
     final tema = _TpvTemaScope.of(context);
 
-    return Column(children: [
+    // ── Pieza 1: cliente + sugerencias + catálogo ──────────────────────
+    final catalogo = <Widget>[
       // ── Cliente ──────────────────────────────────────────────────────
       Container(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
@@ -6154,7 +6172,7 @@ class _ColTicketState extends State<_ColTicket> {
             ),
             const Spacer(),
             // Botón ficha cliente
-            if (widget.extra.clienteId != null) ...[
+            if (widget.extra.clienteId != null && widget.puedeVerClientes) ...[
               GestureDetector(
                 onTap: () => _abrirFichaCliente(context),
                 child: Padding(
@@ -6174,6 +6192,22 @@ class _ColTicketState extends State<_ColTicket> {
               ),
           ]),
           const SizedBox(height: 6),
+          if (!widget.puedeVerClientes)
+            TextField(
+              controller: _clienteCtrl,
+              textCapitalization: TextCapitalization.words,
+              style: TextStyle(fontSize: 13, color: tema.textoPrimario),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Nombre del cliente (opcional)',
+                prefixIcon: Icon(Icons.person_outline, size: 18, color: tema.textoSecundario),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onChanged: (v) => widget.onExtraChanged(v.trim().isEmpty
+                  ? widget.extra.copyWith(limpiarCliente: true)
+                  : widget.extra.copyWith(nombreCliente: v.trim())),
+            )
+          else
           _ClienteBuscador(
             empresaId: widget.empresaId,
             controller: _clienteCtrl,
@@ -6383,6 +6417,10 @@ class _ColTicketState extends State<_ColTicket> {
         ),
       ),
 
+    ];
+
+    // ── Pieza 2: ticket ──────────────────────────────────────────────
+    final ticket = <Widget>[
       // ── Ticket activo ─────────────────────────────────────────────
       if (widget.lineas.isNotEmpty)
         Container(
@@ -6520,6 +6558,10 @@ class _ColTicketState extends State<_ColTicket> {
           ]),
         ),
 
+    ];
+
+    // ── Pieza 3: cobro ───────────────────────────────────────────────
+    final cobro = <Widget>[
       // ── Footer cobro ──────────────────────────────────────────────
       Container(
         padding: const EdgeInsets.all(12),
@@ -6686,7 +6728,9 @@ class _ColTicketState extends State<_ColTicket> {
           ),
         ]),
       ),
-    ]);
+    ];
+
+    return Column(children: [...catalogo, ...ticket, ...cobro]);
   }
 
   /// Abre un bottom sheet con el historial de actividad del cliente.
@@ -8044,13 +8088,16 @@ class _PelChip extends StatelessWidget {
     required this.onTap,
   });
 
+  // Va dentro de un Wrap: ancho fijo (un Expanded aquí rompe el diálogo de
+  // cobro y en web se ve como un recuadro gris).
   @override
-  Widget build(BuildContext context) => Expanded(
+  Widget build(BuildContext context) => SizedBox(
+    width: 92,
     child: GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
         decoration: BoxDecoration(
           color: selected
               ? kPelPrimarioLight
@@ -8067,6 +8114,9 @@ class _PelChip extends StatelessWidget {
               color: selected ? _TpvTemaScope.primarioOf(context) : Colors.grey),
           const SizedBox(height: 4),
           Text(label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -8263,18 +8313,13 @@ class _MiniDashboard extends StatelessWidget {
     final inicio = Timestamp.fromDate(DateTime(ahora.year, ahora.month, ahora.day));
     final fin = Timestamp.fromDate(DateTime(ahora.year, ahora.month, ahora.day + 1));
     final tema = _TpvTemaScope.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      color: tema.primario.withValues(alpha: 0.07),
-      child: Row(children: [
-        Expanded(child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.citasHoy)),
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.citasHoy),
         const SizedBox(width: 6),
-        Expanded(flex: 2, child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.cobradoHoy)),
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.cobradoHoy),
         const SizedBox(width: 6),
-        Expanded(child: _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.pendientes)),
-      ]),
-    );
+        _DashChip(empresaId: empresaId, hoy: hoy, inicioTs: inicio, finTs: fin, tema: tema, tipo: _DashTipo.pendientes),
+    ]);
   }
 }
 
@@ -8318,13 +8363,12 @@ class _DashChip extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 12, color: tema.primario),
             const SizedBox(width: 4),
-            Flexible(child: Text(label,
+            Text(label,
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 11,
                     color: tema.textoPrimario,
-                    fontWeight: FontWeight.w500))),
+                    fontWeight: FontWeight.w600)),
           ]),
         );
       },

@@ -125,7 +125,9 @@ export const onCitaCompletadaTrofeos = onDocumentUpdated(
     const antes   = event.data?.before.data();
     const despues = event.data?.after.data();
     if (!antes || !despues) return;
-    if (antes['estado'] === despues['estado'] || despues['estado'] !== 'completada') return;
+    const estAntes = String(antes['estado'] ?? '').toLowerCase();
+    const estDespues = String(despues['estado'] ?? '').toLowerCase();
+    if (estAntes === estDespues || estDespues !== 'completada') return;
 
     const uid       = despues['cliente_uid'] as string | undefined;
     if (!uid) return;

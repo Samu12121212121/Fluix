@@ -24,6 +24,7 @@ import * as admin from "firebase-admin";
 import * as crypto from "crypto";
 import { onRequest } from "firebase-functions/v2/https";
 import { COL_REGISTRO_EMAILS, registrarIncidencia } from "./utils/saludEnvios";
+import { RESEND_WEBHOOK_SECRET } from "./config/secretos";
 
 const REGION = "europe-west1";
 export const COL_EVENTOS_RESEND = "eventos_resend";
@@ -79,11 +80,11 @@ function textoDetalle(tipo: string, data: Record<string, any>): string {
 }
 
 export const resendWebhook = onRequest(
-  { region: REGION, cors: false, secrets: ["RESEND_WEBHOOK_SECRET"] },
+  { region: REGION, cors: false, secrets: [RESEND_WEBHOOK_SECRET] },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).send("POST only"); return; }
 
-    const secreto = (process.env.RESEND_WEBHOOK_SECRET || "").trim();
+    const secreto = (RESEND_WEBHOOK_SECRET.value() || "").trim();
     if (!secreto) {
       await registrarIncidencia({
         origen: "resendWebhook", tipo: "sin_clave",

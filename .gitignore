@@ -88,3 +88,7 @@ bootstrap_admin.js
 # Claude Code worktrees (repos anidados)
 .claude/worktrees/
 .claude/scheduled_tasks.lock
+
+# Exportaciones de Firebase Auth (datos personales): nunca al repo
+users.json
+*users*.json.bak

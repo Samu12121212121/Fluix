@@ -1,6 +1,7 @@
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as crypto from "crypto";
+import { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } from "./config/secretos";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SMS OTP via Twilio — firma electrónica avanzada (eIDAS art. 26)
@@ -9,9 +10,6 @@ import * as crypto from "crypto";
 // verificarOtpSms(empleadoId, docId, codigo) → verifica código
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TWILIO_SID    = process.env.TWILIO_ACCOUNT_SID ?? "";
-const TWILIO_TOKEN  = process.env.TWILIO_AUTH_TOKEN  ?? "";
-const TWILIO_FROM   = process.env.TWILIO_FROM_NUMBER ?? "+14326662498";
 
 const OTP_TTL_MIN   = 10;
 const OTP_MAX_INT   = 3;
@@ -27,12 +25,13 @@ function hashOtp(codigo: string, empleadoId: string, docId: string): string {
 }
 
 async function enviarSmsTwilio(to: string, body: string): Promise<void> {
-  const url = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_SID}/Messages.json`;
-  const params = new URLSearchParams({ From: TWILIO_FROM, To: to, Body: body });
+  const sid = TWILIO_ACCOUNT_SID.value();
+  const url = `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`;
+  const params = new URLSearchParams({ From: TWILIO_FROM_NUMBER.value(), To: to, Body: body });
   const res = await fetch(url, {
     method: "POST",
     headers: {
-      Authorization: "Basic " + Buffer.from(`${TWILIO_SID}:${TWILIO_TOKEN}`).toString("base64"),
+      Authorization: "Basic " + Buffer.from(`${sid}:${TWILIO_AUTH_TOKEN.value()}`).toString("base64"),
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body: params.toString(),
@@ -53,7 +52,7 @@ function normalizarTelefono(tel: string): string {
 
 // ── ENVIAR OTP ────────────────────────────────────────────────────────────────
 
-export const enviarOtpSms = onCall({ region: "europe-west1" }, async (req) => {
+export const enviarOtpSms = onCall({ region: "europe-west1", secrets: ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"] }, async (req) => {
   const { empleadoId, docId } = req.data as {
     empleadoId: string;
     docId: string;
@@ -62,6 +61,8 @@ export const enviarOtpSms = onCall({ region: "europe-west1" }, async (req) => {
   if (!empleadoId || !docId) {
     throw new HttpsError("invalid-argument", "empleadoId y docId son obligatorios");
   }
+  // Solo el propio empleado firma: antes cualquiera disparaba SMS (coste Twilio).
+  if (req.auth?.uid !== empleadoId) throw new HttpsError("permission-denied", "Solo el empleado puede firmar");
 
   // Leer teléfono del empleado
   const userSnap = await admin.firestore().collection("usuarios").doc(empleadoId).get();
@@ -115,6 +116,7 @@ export const verificarOtpSms = onCall({ region: "europe-west1" }, async (req) =>
   if (!empleadoId || !docId || !codigo) {
     throw new HttpsError("invalid-argument", "Faltan parámetros");
   }
+  if (req.auth?.uid !== empleadoId) throw new HttpsError("permission-denied", "Solo el empleado puede firmar");
 
   const otpRef = admin.firestore()
     .collection("usuarios").doc(empleadoId)

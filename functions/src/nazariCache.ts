@@ -20,6 +20,8 @@
 import * as admin from "firebase-admin";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
+import { CACHE_REGEN_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
 import { logger } from "firebase-functions/v2";
 
 const db     = admin.firestore();
@@ -208,10 +210,10 @@ export const onPagosConfigCambio = onDocumentWritten(
 
 // ── HTTP: fuerza regeneración de todos los cachés (llamar tras deploy) ─────────
 export const regenerarCacheNazari = onRequest(
-  { region: REGION, cors: false },
+  { region: REGION, cors: false, secrets: [CACHE_REGEN_KEY] },
   async (req, res) => {
     const apiKey = req.query.key as string | undefined;
-    if (!apiKey || apiKey !== process.env.CACHE_REGEN_KEY) {
+    if (!claveValida(apiKey, CACHE_REGEN_KEY.value())) {
       res.status(401).json({ error: "No autorizado" });
       return;
     }

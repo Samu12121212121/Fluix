@@ -179,12 +179,12 @@ class EstadisticasService {
       final reservas30Dias = reservas30DiasQuery.docs.map((doc) => doc.data()).toList();
 
       // Calcular métricas de reservas
-      final reservasConfirmadas = reservasMes.where((r) => r['estado'] == 'CONFIRMADA').length;
-      final reservasCanceladas = reservasMes.where((r) => r['estado'] == 'CANCELADA').length;
-      final reservasCompletadas = reservasMes.where((r) => r['estado'] == 'COMPLETADA').length;
-      final reservasPendientes = reservasMes.where((r) => r['estado'] == 'PENDIENTE').length;
+      final reservasConfirmadas = reservasMes.where((r) => (r['estado'] ?? '').toString().toUpperCase() == 'CONFIRMADA').length;
+      final reservasCanceladas = reservasMes.where((r) => (r['estado'] ?? '').toString().toUpperCase() == 'CANCELADA').length;
+      final reservasCompletadas = reservasMes.where((r) => (r['estado'] ?? '').toString().toUpperCase() == 'COMPLETADA').length;
+      final reservasPendientes = reservasMes.where((r) => (r['estado'] ?? '').toString().toUpperCase() == 'PENDIENTE').length;
 
-      final reservasConfirmadasAnterior = reservasMesAnterior.where((r) => r['estado'] == 'CONFIRMADA').length;
+      final reservasConfirmadasAnterior = reservasMesAnterior.where((r) => (r['estado'] ?? '').toString().toUpperCase() == 'CONFIRMADA').length;
 
       // Tasa de conversión (confirmadas / total)
       final tasaConversion = reservasMes.isEmpty ? 0.0 : (reservasConfirmadas / reservasMes.length * 100);

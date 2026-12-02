@@ -30,7 +30,23 @@ jobs:
         run: flutter pub get
 
       - name: Build web
-        run: flutter build web --release --no-wasm-dry-run
+        run: flutter build web --release --no-wasm-dry-run --pwa-strategy=none --dart-define=FLUIX_BUILD=${GITHUB_SHA::7}
+
+      # Las vistas previas anteriores instalaron un service worker que sirve
+      # la app guardada (aunque haya versión nueva). Este lo sustituye: borra
+      # esa copia, se da de baja y recarga la página con la versión actual.
+      - name: Retirar el service worker antiguo
+        run: |
+          cat > build/web/flutter_service_worker.js <<'JS'
+          self.addEventListener('install', () => self.skipWaiting());
+          self.addEventListener('activate', (event) => {
+            event.waitUntil((async () => {
+              for (const clave of await caches.keys()) await caches.delete(clave);
+              await self.registration.unregister();
+              for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url);
+            })());
+          });
+          JS
 
       - name: Deploy to preview channel
         env:
@@ -39,7 +55,10 @@ jobs:
           DIAS: ${{ inputs.days }}
         run: |
           set -o pipefail
-          echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}]}}' > firebase.preview.json
+          # Sin caché en los ficheros de arranque: cada despliegue se ve al
+          # recargar (Firebase cachea 1 h por defecto y en tablet/móvil no
+          # se puede forzar la recarga).
+          echo '{"hosting":{"public":"build/web","rewrites":[{"source":"**","destination":"/index.html"}],"headers":[{"source":"**/*.@(html|js|json|wasm|mjs)","headers":[{"key":"Cache-Control","value":"no-cache"}]},{"source":"/","headers":[{"key":"Cache-Control","value":"no-cache"}]}]}}' > firebase.preview.json
           npx -y firebase-tools@latest hosting:channel:deploy "$CANAL" \
             --config firebase.preview.json \
             --project planeaapp-4bea4 \
