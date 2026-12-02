@@ -65,3 +65,7 @@ export const TWILIO_FROM_NUMBER = defineString("TWILIO_FROM_NUMBER", {
   default: "+14326662498",
   description: "Número remitente de los SMS (Twilio)",
 });
+export const CORREO_CONTACTO_FLUIX = defineString("CORREO_CONTACTO_FLUIX", {
+  default: "hola@fluixtech.com",
+  description: "reply_to de los emails propios de Fluix (bienvenida, facturas de Fluix, reset de contraseña)",
+});

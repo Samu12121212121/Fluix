@@ -17,7 +17,7 @@ import { enviarPdfGenerico } from "./resend_service";
 const REGION  = "europe-west1";
 const EID     = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
 const NOTIFY  = "info@editorialnazari.com";
-const FROM    = "Editorial Nazarí <noreply@fluixtech.com>";
+const FROM    = "Editorial Nazarí";
 
 const db = admin.firestore();
 

@@ -96,6 +96,7 @@ export const crearEmpleadoConCredenciales = onCall(
         nombre:       nombre.trim(),
         empresaNombre,
         tempPassword: tempPass,
+        empresaId: empresaId || undefined,
       });
     } catch (emailErr) {
       console.warn("⚠️ Usuario creado pero fallo al enviar email:", emailErr);

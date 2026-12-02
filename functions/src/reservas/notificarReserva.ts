@@ -167,6 +167,7 @@ async function procesar(
     servicio: r.servicio ?? undefined,
     zona: r.zona ?? undefined,
     notas: r.mensajeNegocio ?? undefined,
+    empresaId,
   });
 
   switch (evento) {
@@ -187,6 +188,8 @@ async function procesar(
         await enviarAvisoReserva({
           to: negocio.emailNotificaciones,
           empresaNombre: nombreNegocio,
+          // Al negocio: si responde, le contesta al cliente.
+          replyTo: r.email ?? null,
           asunto: `📅 Nueva reserva de ${r.nombre || "un cliente"} — ${fecha}`,
           titulo: "", intro: "", filas: [],
           htmlCompleto: htmlEmailNuevaReservaNegocio({
@@ -212,6 +215,7 @@ async function procesar(
           email: () => enviarAvisoReserva({
             to: r.email!,
             empresaNombre: nombreNegocio,
+            empresaId,
             asunto: `Hemos recibido tu solicitud — ${nombreNegocio}`,
             titulo: "Solicitud de reserva recibida",
             intro: `Hola ${r.nombre || ""}, ${nombreNegocio} ha recibido tu solicitud. ` +
@@ -269,6 +273,7 @@ async function procesar(
           personas: r.personas ?? undefined,
           servicio: r.servicio ?? undefined,
           motivoCancelacion: r.motivoCancelacion ?? "Sin motivo especificado",
+          empresaId,
         }) });
       break;
     }

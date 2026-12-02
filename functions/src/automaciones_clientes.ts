@@ -435,6 +435,7 @@ export const enviarEmailBienvenidaCliente = functions.https.onCall(
       to: correo,
       clienteNombre: (c.nombre ?? "Cliente") as string,
       empresaNombre,
+      empresaId,
     });
 
     await db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId)

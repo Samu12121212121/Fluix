@@ -146,6 +146,7 @@ async function _entregarEbooks(opts: {
         downloadUrl,
         fechaExpiracion: expiracion.toLocaleDateString("es-ES"),
         maxDescargas: 3,
+        empresaId: EID,
       });
       await tokenRef.update({ email_enviado: true });
       entregados++;
@@ -226,7 +227,8 @@ async function _enviarConfirmacionPedido(opts: {
 </html>`;
 
   await enviarPdfGenerico({
-    from: "Editorial Nazarí <noreply@fluixtech.com>",
+    from: "Editorial Nazarí",
+    empresaId: EID,
     to: email,
     subject: `✅ Pedido confirmado #${ref} — Editorial Nazarí`,
     html,

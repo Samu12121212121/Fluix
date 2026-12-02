@@ -14,6 +14,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
+import { enviarEmail, NOMBRE_FLUIX, replyToFluix } from "./resend_service";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
 if (!admin.apps.length) admin.initializeApp();
@@ -126,9 +127,6 @@ async function enviarEmailBienvenida(
   tempPassword: string,
   planNombre: string
 ): Promise<void> {
-  const { Resend } = await import("resend");
-  const resend = new Resend(process.env.RESEND_API_KEY);
-
   const html = `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -174,14 +172,15 @@ async function enviarEmailBienvenida(
 </body>
 </html>`;
 
-  const { error } = await resend.emails.send({
-    from: "Fluix CRM <hola@fluixtech.com>",
+  const r = await enviarEmail({
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: email,
     subject: `🚀 Tu cuenta Fluix CRM está lista — ${planNombre}`,
     html,
   });
 
-  if (error) throw new Error(error.message);
+  if (!r.exito) throw new Error(r.error);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

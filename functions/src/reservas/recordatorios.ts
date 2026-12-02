@@ -90,6 +90,7 @@ export const recordatoriosReservas = onSchedule(
             await enviarAvisoReserva({
               to: r.email,
               empresaNombre: negocio,
+              empresaId,
               asunto: `Recordatorio: tu reserva en ${negocio} es mañana`,
               titulo: "Te esperamos mañana",
               intro: `Hola ${r.nombre || ""}, te recordamos tu reserva en ${negocio}.`,

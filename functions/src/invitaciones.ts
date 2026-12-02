@@ -29,11 +29,12 @@ export const onInvitacionCreada = onDocumentCreated(
     const data = event.data?.data();
     if (!data) return;
 
-    const { token, email, rol, empresa_nombre: empresaNombre } = data as {
+    const { token, email, rol, empresa_nombre: empresaNombre, empresa_id: empresaId } = data as {
       token: string;
       email: string;
       rol: string;
       empresa_nombre: string;
+      empresa_id?: string;
     };
 
     const rolLabel = rol === "admin" ? "Administrador" : "Empleado";
@@ -46,6 +47,7 @@ export const onInvitacionCreada = onDocumentCreated(
         rolLabel,
         deepLink,
         expiresHours: 72,
+        empresaId,
       });
 
       if (!resultado.exito) throw new Error(resultado.error);

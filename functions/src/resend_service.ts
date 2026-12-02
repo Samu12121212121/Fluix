@@ -24,7 +24,9 @@
 import { Resend } from "resend";
 import * as fs from "fs";
 import * as path from "path";
+import * as admin from "firebase-admin";
 import { escapeHtml } from "./utils/html";
+import { RESEND_API_KEY, CORREO_CONTACTO_FLUIX } from "./config/secretos";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // TIPOS
@@ -73,32 +75,98 @@ function fallbackHtml(name: string, vars: Record<string, string>): string {
 // ──────────────────────────────────────────────────────────────────────────────
 
 function getResend(): Resend {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) throw new Error("RESEND_API_KEY no configurado. Ejecuta: firebase functions:secrets:set RESEND_API_KEY");
+  const apiKey = RESEND_API_KEY.value();
+  if (!apiKey) throw new Error("RESEND_API_KEY no declarado en esta función o sin valor (firebase functions:secrets:set RESEND_API_KEY)");
   return new Resend(apiKey);
 }
 
-const DEFAULT_FROM = "Fluix CRM <noreply@fluixtech.com>";
+// ──────────────────────────────────────────────────────────────────────────────
+// REMITENTE ÚNICO
+//
+// Todo sale de noreply@fluixtech.com (único dominio verificado en Resend):
+//  - nombre visible: el de la empresa que escribe (o «Fluix CRM»);
+//  - reply_to: el correo de esa empresa, para que las respuestas le lleguen.
+// Nunca se usa otra dirección como `from`: Resend rechaza los dominios no
+// verificados (antes fallaban los emails que salían «desde» el correo de la
+// empresa, p. ej. el aviso de pedido enviado).
+// ──────────────────────────────────────────────────────────────────────────────
+
+export const DIRECCION_REMITENTE = "noreply@fluixtech.com";
+export const NOMBRE_FLUIX = "Fluix CRM";
+
+const RE_EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+/** Nombre apto para la cabecera From (sin comillas, <>, ni saltos de línea). */
+export function nombreRemitente(nombre: string | undefined | null): string {
+  const limpio = (nombre ?? "").replace(/[\r\n]+/g, " ").replace(/[<>"\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 70);
+  return limpio || NOMBRE_FLUIX;
+}
+
+/** Acepta "Nombre", "Nombre <x@y>" o vacío y devuelve "Nombre <noreply@fluixtech.com>". */
+export function cabeceraFrom(from?: string | null): string {
+  const nombre = (from ?? "").replace(/<[^>]*>\s*$/, "").trim();
+  return `${nombreRemitente(nombre)} <${DIRECCION_REMITENTE}>`;
+}
+
+export function emailValido(v: unknown): string | undefined {
+  return typeof v === "string" && RE_EMAIL.test(v.trim()) ? v.trim() : undefined;
+}
+
+/** Nombre y correo de contacto de una empresa (empresas/{id}). */
+export async function remitenteEmpresa(empresaId: string): Promise<{ nombre: string; replyTo?: string }> {
+  try {
+    const d = (await admin.firestore().collection("empresas").doc(empresaId).get()).data() ?? {};
+    const perfil = (d.perfil ?? {}) as Record<string, unknown>;
+    return {
+      nombre: nombreRemitente((d.nombre as string) || (perfil.nombre as string)),
+      replyTo: emailValido(perfil.correo) ?? emailValido(d.correo) ?? emailValido(d.email) ?? emailValido(perfil.email),
+    };
+  } catch (e) {
+    console.warn(`remitenteEmpresa(${empresaId}):`, e);
+    return { nombre: NOMBRE_FLUIX };
+  }
+}
+
+/** reply_to de los emails propios de Fluix (parámetro CORREO_CONTACTO_FLUIX). */
+export function replyToFluix(): string | undefined {
+  return emailValido(CORREO_CONTACTO_FLUIX.value());
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // FUNCIÓN BASE
 // ──────────────────────────────────────────────────────────────────────────────
 
-async function enviar(opts: {
+export interface OpcionesEnvio {
+  /** Nombre visible ("Mi Empresa") — se admite "Nombre <x@y>", la dirección se ignora. */
   from?: string;
-  to: string;
+  /** Correo al que van las respuestas. */
+  replyTo?: string | null;
+  /** Si se indica, el nombre y el reply_to que falten se toman de empresas/{empresaId}. */
+  empresaId?: string;
+  to: string | string[];
   subject: string;
   html: string;
   attachments?: AttachmentResend[];
-}): Promise<EmailResult> {
+}
+
+async function enviar(opts: OpcionesEnvio): Promise<EmailResult> {
   try {
     const resend = getResend();
+    let from = opts.from;
+    let replyTo = opts.replyTo ?? undefined;
+    if (opts.empresaId && (!from || !replyTo)) {
+      const r = await remitenteEmpresa(opts.empresaId);
+      from = from || r.nombre;
+      replyTo = replyTo || r.replyTo;
+    }
     const payload: any = {
-      from: opts.from || DEFAULT_FROM,
+      from: cabeceraFrom(from),
       to: opts.to,
-      subject: opts.subject,
+      subject: opts.subject.replace(/[\r\n]+/g, " "),
       html: opts.html,
     };
+    const rt = emailValido(replyTo);
+    if (rt) payload.reply_to = rt;
     if (opts.attachments && opts.attachments.length > 0) {
       payload.attachments = opts.attachments.map((a) => ({
         filename: a.filename,
@@ -118,6 +186,11 @@ async function enviar(opts: {
   }
 }
 
+/** Envío genérico para quien no tiene plantilla propia (mismo remitente único). */
+export async function enviarEmail(opts: OpcionesEnvio): Promise<EmailResult> {
+  return enviar(opts);
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // EMAILS TRANSACCIONALES — EMPRESAS (los clientes de Fluix CRM enviando a sus clientes)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -132,7 +205,10 @@ export async function enviarFactura(opts: {
   empresaDireccion?: string;
   importeTotal: string;
   pdf: Buffer;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("factura", {
     numeroFactura: opts.numeroFactura,
@@ -144,9 +220,9 @@ export async function enviarFactura(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `Factura ${opts.numeroFactura} — ${opts.empresaNombre}`,
     html,
@@ -161,7 +237,10 @@ export async function enviarNomina(opts: {
   periodo: string;
   empresaNombre: string;
   pdf: Buffer;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("nomina", {
     empleadoNombre: opts.empleadoNombre,
@@ -170,9 +249,9 @@ export async function enviarNomina(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `Tu nómina de ${opts.periodo} — ${opts.empresaNombre}`,
     html,
@@ -189,7 +268,10 @@ export async function enviarRecordatorioPago(opts: {
   fechaVencimiento: string;
   diasRestantes: number;
   empresaNombre: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("recordatorio_pago", {
     clienteNombre: opts.clienteNombre,
@@ -202,9 +284,9 @@ export async function enviarRecordatorioPago(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `${opts.diasRestantes <= 2 ? "🚨 URGENTE: " : ""}Recordatorio de pago — Factura ${opts.numeroFactura}`,
     html,
@@ -219,7 +301,10 @@ export async function enviarPagoRecibido(opts: {
   importeTotal: string;
   fechaPago: string;
   empresaNombre: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("pago_recibido", {
     clienteNombre: opts.clienteNombre,
@@ -230,9 +315,9 @@ export async function enviarPagoRecibido(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `✅ Pago confirmado — Factura ${opts.numeroFactura}`,
     html,
@@ -248,7 +333,10 @@ export async function enviarCita(opts: {
   servicio: string;
   empresaNombre: string;
   empresaDireccion?: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("cita", {
     clienteNombre: opts.clienteNombre,
@@ -260,9 +348,9 @@ export async function enviarCita(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `Confirmación de cita — ${opts.fecha}`,
     html,
@@ -274,7 +362,10 @@ export async function enviarBienvenida(opts: {
   to: string;
   clienteNombre: string;
   empresaNombre: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("bienvenida", {
     clienteNombre: opts.clienteNombre,
@@ -282,9 +373,9 @@ export async function enviarBienvenida(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `Bienvenido/a a ${opts.empresaNombre}`,
     html,
@@ -298,6 +389,9 @@ export async function enviarInvitacion(opts: {
   rolLabel: string;
   deepLink: string;
   expiresHours: number;
+  /** Empresa que escribe: su correo va como reply_to. */
+  empresaId?: string;
+  replyTo?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("invitacion", {
     empresaNombre: opts.empresaNombre,
@@ -307,7 +401,9 @@ export async function enviarInvitacion(opts: {
   });
 
   return enviar({
-    from: DEFAULT_FROM,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `Invitación para unirte a ${opts.empresaNombre} en Fluix CRM`,
     html,
@@ -332,7 +428,8 @@ export async function enviarBienvenidaFluix(opts: {
   });
 
   return enviar({
-    from: "Fluix CRM <hola@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: opts.to,
     subject: `🎉 Bienvenido/a a Fluix CRM — ${opts.nombreEmpresa}`,
     html,
@@ -365,7 +462,8 @@ export async function enviarConfirmacionCompraPlan(opts: {
   }
 
   return enviar({
-    from: "Fluix CRM <facturas@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: opts.to,
     subject: `✅ Pago confirmado — ${opts.plan} · Fluix CRM`,
     html,
@@ -391,7 +489,8 @@ export async function enviarSuscripcionRenovada(opts: {
   });
 
   return enviar({
-    from: "Fluix CRM <facturas@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: opts.to,
     subject: `🔄 Suscripción renovada — Fluix CRM`,
     html,
@@ -404,6 +503,9 @@ export async function enviarBienvenidaEmpleado(opts: {
   nombre: string;
   empresaNombre: string;
   tempPassword: string;
+  /** Empresa que escribe: su correo va como reply_to. */
+  empresaId?: string;
+  replyTo?: string;
 }): Promise<EmailResult> {
   const html = `<!DOCTYPE html>
 <html lang="es">
@@ -433,7 +535,9 @@ export async function enviarBienvenidaEmpleado(opts: {
 </html>`;
 
   return enviar({
-    from: DEFAULT_FROM,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `🎉 Tu acceso a ${opts.empresaNombre} — Fluix CRM`,
     html,
@@ -451,7 +555,8 @@ export async function enviarResetPassword(opts: {
   });
 
   return enviar({
-    from: DEFAULT_FROM,
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: opts.to,
     subject: "🔑 Restablecer tu contraseña — Fluix CRM",
     html,
@@ -468,7 +573,10 @@ export async function enviarConfirmacionReserva(opts: {
   servicio?: string;
   zona?: string;
   notas?: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("confirmacion_reserva", {
     clienteNombre: opts.clienteNombre,
@@ -481,9 +589,9 @@ export async function enviarConfirmacionReserva(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `✅ Reserva confirmada — ${opts.empresaNombre}`,
     html,
@@ -499,7 +607,10 @@ export async function enviarCancelacionReserva(opts: {
   personas?: string;
   servicio?: string;
   motivoCancelacion?: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("cancelacion_reserva", {
     clienteNombre: opts.clienteNombre,
@@ -511,9 +622,9 @@ export async function enviarCancelacionReserva(opts: {
   });
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `❌ Reserva cancelada — ${opts.empresaNombre}`,
     html,
@@ -522,7 +633,10 @@ export async function enviarCancelacionReserva(opts: {
 
 /** PDF genérico con adjunto opcional (para compatibilidad con enviarEmailConPdf) */
 export async function enviarPdfGenerico(opts: {
-  from: string;
+  /** Nombre visible; si llega "Nombre <x@y>" la dirección se ignora. */
+  from?: string;
+  replyTo?: string | null;
+  empresaId?: string;
   to: string;
   subject: string;
   html: string;
@@ -531,6 +645,8 @@ export async function enviarPdfGenerico(opts: {
 }): Promise<EmailResult> {
   return enviar({
     from: opts.from,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: opts.subject,
     html: opts.html,
@@ -566,7 +682,8 @@ export async function enviarConfirmacionContactoInteres(opts: {
   });
 
   return enviar({
-    from: "Fluix CRM <hola@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: opts.to,
     subject: "¡Gracias por tu interés en Fluix CRM! 🚀",
     html,
@@ -596,7 +713,8 @@ export async function enviarNotificacionContactoInteres(opts: {
   });
 
   return enviar({
-    from: "Fluix CRM Leads <leads@fluixtech.com>",
+    from: `${NOMBRE_FLUIX} Leads`,
+    replyTo: opts.correo,
     to: "sacoor80@gmail.com",
     subject: `🎯 Nuevo Lead: ${opts.nombreEmpresa} — ${opts.nombre}`,
     html,
@@ -640,7 +758,8 @@ export async function enviarContactoSoporte(opts: {
     </div>
   `;
   return enviar({
-    from: "Fluix Soporte <noreply@fluixtech.com>",
+    from: "Fluix Soporte",
+    replyTo: opts.emailContacto,
     to: "sacoor80@gmail.com",
     subject: `📨 Soporte: ${opts.asunto} — ${opts.empresaNombre}`,
     html,
@@ -671,7 +790,8 @@ export async function enviarNotificacionContactoWeb(opts: {
   });
 
   return enviar({
-    from: "Fluix CRM <noreply@fluixtech.com>",
+    from: NOMBRE_FLUIX,
+    replyTo: opts.emailRemitente,
     to: opts.emailEmpresario,
     subject: `📬 Nuevo mensaje de contacto: ${opts.nombreRemitente}`,
     html,
@@ -688,6 +808,9 @@ export async function enviarRespuestaContactoWeb(opts: {
   respuestaTexto: string;
   firmaNombre?: string;
   firmaCargo?: string;
+  /** Empresa que escribe: su correo va como reply_to. */
+  empresaId?: string;
+  replyTo?: string;
 }): Promise<EmailResult> {
   const html = buildTemplate("contacto_respuesta", {
     nombreRemitente: opts.nombreRemitente,
@@ -700,7 +823,9 @@ export async function enviarRespuestaContactoWeb(opts: {
   });
 
   return enviar({
-    from: `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.emailRemitente,
     subject: `Re: ${opts.asunto}`,
     html,
@@ -720,6 +845,9 @@ export async function enviarDescargaEbook(opts: {
   downloadUrl: string;
   fechaExpiracion: string;
   maxDescargas?: number;
+  /** Empresa que escribe: su correo va como reply_to. */
+  empresaId?: string;
+  replyTo?: string;
 }): Promise<EmailResult> {
   const max = opts.maxDescargas ?? 1;
   const html = `<!DOCTYPE html>
@@ -784,7 +912,9 @@ export async function enviarDescargaEbook(opts: {
 </html>`;
 
   return enviar({
-    from: "Editorial Nazarí <noreply@fluixtech.com>",
+    from: "Editorial Nazarí",
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `📚 Tu ebook: "${opts.libroTitulo}" — Editorial Nazarí`,
     html,
@@ -796,7 +926,10 @@ export async function enviarNotificacionPedidoEnviado(opts: {
   to: string;
   clienteNombre: string;
   empresaNombre: string;
-  fromEmail?: string;
+  /** Correo de la empresa: va como reply_to (el remitente es siempre noreply@fluixtech.com). */
+  replyTo?: string;
+  /** Alternativa a replyTo: se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
   numeroTicket: number;
   lineas: Array<{ nombre: string; cantidad: number; precio: number }>;
   total: number;
@@ -924,9 +1057,9 @@ export async function enviarNotificacionPedidoEnviado(opts: {
 </html>`;
 
   return enviar({
-    from: opts.fromEmail
-      ? `${opts.empresaNombre} <${opts.fromEmail}>`
-      : `${opts.empresaNombre} <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.empresaId,
     to: opts.to,
     subject: `📦 Tu pedido #${String(opts.numeroTicket).padStart(4,"0")} está en camino — ${opts.empresaNombre}`,
     html,
@@ -949,6 +1082,10 @@ export async function enviarAvisoReserva(opts: {
   pie?: string;
   /** HTML completo ya construido (y escapado) — sustituye a la plantilla. */
   htmlCompleto?: string;
+  /** A quién responder: el negocio (si escribe al cliente) o el cliente (si avisa al negocio). */
+  replyTo?: string | null;
+  /** Si no se da replyTo, se usa el correo de empresas/{empresaId}. */
+  empresaId?: string;
 }): Promise<EmailResult> {
   const filas = opts.filas
     .filter(([, v]) => v)
@@ -971,9 +1108,11 @@ ${opts.pie ? `<p style="color:#888;font-size:12px;">${escapeHtml(opts.pie)}</p>`
 <tr><td style="background:#263238;padding:14px;text-align:center;color:#B0BEC5;font-size:12px;">Reservas gestionadas con Fluix</td></tr>
 </table></td></tr></table></body></html>`;
   return enviar({
-    from: `${opts.empresaNombre.replace(/[<>"\r\n]/g, "")} vía Fluix <noreply@fluixtech.com>`,
+    from: opts.empresaNombre,
+    replyTo: opts.replyTo,
+    empresaId: opts.replyTo ? undefined : opts.empresaId,
     to: opts.to,
-    subject: opts.asunto.replace(/[\r\n]+/g, " "),
+    subject: opts.asunto,
     html,
   });
 }

@@ -17,7 +17,7 @@ import { enviarPdfGenerico } from "./resend_service";
 const REGION     = "europe-west1";
 const NAZARI_EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
 const NOTIFY_TO  = "info@editorialnazari.com";
-const FROM       = "Editorial Nazarí <noreply@fluixtech.com>";
+const FROM       = "Editorial Nazarí";
 
 const db = admin.firestore();
 
@@ -201,6 +201,8 @@ export const onNuevoPedidoWebNazariEmail = onDocumentUpdated(
     try {
       const result = await enviarPdfGenerico({
         from: FROM,
+        // Aviso a la editorial: al responder, le contesta al comprador.
+        replyTo: (despues.email as string | undefined) ?? null,
         to: NOTIFY_TO,
         subject: `✅ Pedido pagado #${ref} — ${nombre} (${total} €)`,
         html,

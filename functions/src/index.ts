@@ -8,7 +8,7 @@ import {
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Stripe from "stripe";
-import { enviarPdfGenerico, enviarConfirmacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
+import { enviarPdfGenerico, enviarConfirmacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado, enviarEmail, replyToFluix } from "./resend_service";
 import { leerReserva, formatearFechaHora } from "./reservas/modelo";
 import { onTareaAsignada } from "./notificacionesTareas";
 import {
@@ -567,6 +567,7 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
         respuestaTexto: respuesta,
         firmaNombre: esNazari ? "Alejandro Santiago" : undefined,
         firmaCargo: esNazari ? "Director de Editorial Nazarí" : undefined,
+        empresaId,
       });
       console.log(`✅ Respuesta enviada a ${emailRemitente}`);
     } catch (e) {
@@ -601,7 +602,6 @@ export const enviarCampanaEmail = onDocumentUpdated(
     const destinatariosManual: string[] = (despues.destinatarios_manual as string[]) || [];
 
     const empresa = await _getDatosEmpresa(empresaId);
-    const fromEmail = `${empresa.nombre} <noreply@fluixtech.com>`;
 
     // Convertir saltos de línea a <br> si el contenido no tiene tags HTML
     const tieneHtml = /<[a-z][\s\S]*>/i.test(contenidoRaw);
@@ -705,7 +705,7 @@ export const enviarCampanaEmail = onDocumentUpdated(
     for (let i = 0; i < emails.length; i += LOTE) {
       const lote = emails.slice(i, i + LOTE);
       await Promise.allSettled(lote.map(to =>
-        enviarPdfGenerico({ from: fromEmail, to, subject: asunto, html: contenidoHtml })
+        enviarPdfGenerico({ from: empresa.nombre, empresaId, to, subject: asunto, html: contenidoHtml })
           .then(r => { if (r.exito) enviados++; })
           .catch(() => {})
       ));
@@ -775,6 +775,7 @@ export const reenviarConfirmacionReserva = onCall(
       servicio: r.servicio ?? undefined,
       zona: r.zona ?? undefined,
       notas: r.mensajeNegocio ?? undefined,
+      empresaId,
     });
 
     return { exito: true };
@@ -945,7 +946,7 @@ export const onPedidoEstadoCambiado = onDocumentUpdated(
         to:            correo,
         clienteNombre: String(despues.cliente_nombre || "Cliente"),
         empresaNombre: empresa.nombre,
-        fromEmail:     empresa.email || undefined,
+        empresaId:     event.params.empresaId,
         numeroTicket:  Number(despues.numero_ticket || 0),
         lineas,
         total:         Number(despues.total || 0),
@@ -1827,7 +1828,9 @@ export const enviarEmailConPdf = onCall(
     }
 
     const resultado = await enviarPdfGenerico({
-      from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      from: nombreEmpresa,
+      empresaId: empresaId || undefined,
+      replyTo: empresaId ? undefined : replyToFluix(),
       to: destinatario,
       subject: asunto,
       html: cuerpoHtml || `<p style="font-family:Arial,sans-serif;">Adjuntamos el documento solicitado.</p><p>— ${nombreEmpresa}</p>`,
@@ -2006,7 +2009,8 @@ async function _procesarPedidoNazari(
         `<tr><td style="padding:6px 0;">${l.producto_nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
       ).join("");
       await enviarPdfGenerico({
-        from: "Editorial Nazarí <noreply@fluixtech.com>",
+        from: "Editorial Nazarí",
+        empresaId: NAZARI_EMPRESA_ID,
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — Editorial Nazarí`,
         html: `
@@ -2522,7 +2526,8 @@ export const alertaStockBajo = onDocumentUpdated(
 
     try {
       await enviarPdfGenerico({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+        // Aviso interno a la propia empresa: sin reply_to.
+        from: nombreEmpresa,
         to: emailPropietario,
         subject: `⚠️ Stock bajo: ${nombreProd} (${stockAhora} uds.) — ${nombreEmpresa}`,
         html: alertaHtml,
@@ -2725,7 +2730,8 @@ async function _procesarPedidoTienda(
         `<tr><td style="padding:6px 0;">${l.nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
       ).join("");
       await enviarPdfGenerico({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+        from: nombreEmpresa,
+        empresaId,
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — ${nombreEmpresa}`,
         html: `
@@ -3385,23 +3391,17 @@ export const enviarDocumentacionFiniquito = onCall(
 </body>
 </html>`;
 
-    // Enviar email con Resend
-    const { Resend } = await import("resend");
-    const resendClient = new Resend(process.env.RESEND_API_KEY);
-
     try {
-      const { error } = await resendClient.emails.send({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      const r = await enviarEmail({
+        from: nombreEmpresa,
+        empresaId,
         to: emailDestino,
         subject: `Documentación de cese — ${nombreEmpresa}`,
         html: htmlEmail,
-        attachments: adjuntos.map((a) => ({
-          filename: a.filename,
-          content: a.content.toString("base64"),
-        })),
+        attachments: adjuntos.map((a) => ({ filename: a.filename, content: a.content })),
       });
 
-      if (error) throw new Error(error.message);
+      if (!r.exito) throw new Error(r.error);
 
       // Actualizar finiquito con la fecha de envío
       await finiqDoc.ref.update({
@@ -5306,7 +5306,7 @@ export const marcarPedidoWebNazariEnviado = onCall(
       to:            correo,
       clienteNombre: String(pedido["nombre"] || "Cliente"),
       empresaNombre: empresa.nombre,
-      fromEmail:     empresa.email || undefined,
+      empresaId,
       numeroTicket:  0,
       lineas:        items,
       total:         Number(pedido["total"] || 0),
@@ -5430,21 +5430,16 @@ export const enviarMensajePedidoWebNazari = onCall(
 </body>
 </html>`;
 
-    const { Resend } = await import("resend");
-    const apiKey = process.env.RESEND_API_KEY || "";
-    if (!apiKey) throw new HttpsError("failed-precondition", "RESEND_API_KEY no configurada");
-
-    const resend = new Resend(apiKey);
-    const from = empresa.email
-      ? `${empresa.nombre} <${empresa.email}>`
-      : `${empresa.nombre} <noreply@editorialnazari.com>`;
-
-    await resend.emails.send({
-      from,
+    // Antes salía «desde» el correo de la empresa o noreply@editorialnazari.com:
+    // Resend rechaza los dominios no verificados y el mensaje no llegaba.
+    const envio = await enviarEmail({
+      from: empresa.nombre,
+      empresaId,
       to: correo,
       subject: `Mensaje sobre tu pedido #${ref} — ${empresa.nombre}`,
       html,
     });
+    if (!envio.exito) throw new HttpsError("internal", `No se pudo enviar el email: ${envio.error}`);
 
     return { ok: true };
   }
@@ -5488,7 +5483,8 @@ export const enviarInformeFichajes = onCall(
       </div>`;
 
     await enviarPdfGenerico({
-      from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      from: nombreEmpresa,
+      empresaId,
       to: email,
       subject: asunto,
       html,
