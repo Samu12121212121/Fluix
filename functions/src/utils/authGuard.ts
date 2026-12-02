@@ -52,11 +52,9 @@ export async function verificarAuthYEmpresa(
 
   // Los admins de plataforma tienen acceso a cualquier empresa
   const esPlatAdmin = userData.es_plataforma_admin === true;
-  // empresa_ids = sedes (multisede); empresas_acceso = nombre antiguo
-  const empresasAcceso: string[] = [
-    ...(userData.empresa_ids ?? []),
-    ...(userData.empresas_acceso ?? []),
-  ];
+  // empresa_ids = sedes (multisede). El campo antiguo `empresas_acceso` NO
+  // cuenta: las reglas no lo protegían y cualquiera podía escribírselo.
+  const empresasAcceso: string[] = Array.isArray(userData.empresa_ids) ? userData.empresa_ids : [];
   const tieneAcceso =
     esPlatAdmin ||
     userData.empresa_id === empresaId ||

@@ -47,12 +47,23 @@ service cloud.firestore {
       && (getRol() == 'admin' || getRol() == 'propietario');
   }
 
+  // Sedes (empresas) a las que tiene acceso quien hace la petición.
+  function misSedes() {
+    let yo = getUserData();
+    return yo.get('empresa_ids', []).toSet().union([yo.get('empresa_id', '')].toSet());
+  }
+
   // Un admin solo puede dar acceso a sedes a las que él mismo pertenece.
   function sedesPermitidasParaAdmin(empresaIds) {
-    let yo = getUserData();
-    return empresaIds.toSet().difference(
-             yo.get('empresa_ids', []).toSet().union([yo.empresa_id].toSet())
-           ).size() == 0;
+    return empresaIds.toSet().difference(misSedes()).size() == 0;
+  }
+
+  // …y solo puede AÑADIR o QUITAR sedes que también son suyas: no puede
+  // dar acceso a una empresa ajena ni retirarlo de una que no controla.
+  function cambioDeSedesPermitidoParaAdmin(antes, despues) {
+    let a = antes.toSet();
+    let d = despues.toSet();
+    return a.difference(d).union(d.difference(a)).difference(misSedes()).size() == 0;
   }
 
   // Invitación existente, sin usar, sin caducar y para este email/empresa/rol.
@@ -296,6 +307,7 @@ service cloud.firestore {
       && (getRol() == 'admin' || getRol() == 'propietario')
       && request.resource.data.get('es_plataforma_admin', false) == false
       && request.resource.data.rol != 'propietario'
+      && !request.resource.data.keys().hasAny(['empresas_acceso'])
       && sedesPermitidasParaAdmin(request.resource.data.get('empresa_ids', []));
 
     // El propio usuario NO puede tocar los campos que dan acceso
@@ -303,19 +315,26 @@ service cloud.firestore {
     allow update: if esUsuarioReal()
       && uid() == userId
       && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-           'rol', 'empresa_id', 'empresa_ids', 'modulos_permitidos',
+           'rol', 'empresa_id', 'empresa_ids', 'empresas_acceso', 'modulos_permitidos',
            'nivel_jerarquico', 'departamento_id', 'es_plataforma_admin',
            'activo', 'invitacion_token'
          ]);
 
+    // Admin/propietario de la empresa sobre los usuarios de SU empresa.
+    // No puede tocar al propietario ni a un admin de plataforma, ni el campo
+    // antiguo empresas_acceso, y solo cambia sedes que también son suyas.
     allow update: if esUsuarioReal()
       && existeUsuarioDoc()
       && resource.data.empresa_id == getUserData().empresa_id
       && request.resource.data.empresa_id == resource.data.empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
+      && resource.data.get('rol', '') != 'propietario'
       && request.resource.data.rol != 'propietario'
-      && request.resource.data.get('es_plataforma_admin', false) == resource.data.get('es_plataforma_admin', false)
-      && sedesPermitidasParaAdmin(request.resource.data.get('empresa_ids', []));
+      && resource.data.get('es_plataforma_admin', false) == false
+      && request.resource.data.get('es_plataforma_admin', false) == false
+      && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['empresas_acceso'])
+      && cambioDeSedesPermitidoParaAdmin(resource.data.get('empresa_ids', []),
+                                          request.resource.data.get('empresa_ids', []));
 
     allow update: if esPlataformaAdmin();
 
@@ -323,6 +342,8 @@ service cloud.firestore {
       && existeUsuarioDoc()
       && resource.data.empresa_id == getUserData().empresa_id
       && (getRol() == 'admin' || getRol() == 'propietario')
+      && resource.data.get('rol', '') != 'propietario'
+      && resource.data.get('es_plataforma_admin', false) == false
       && uid() != userId;
 
     match /embargos/{embargoId} {
