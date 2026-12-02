@@ -858,6 +858,9 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1`.
   `stripeWebhookTienda` (tiendas de clientes, `STRIPE_WEBHOOK_SECRET_TIENDA`),
   `stripeWebhookNazari` (cuenta de Nazarí, `STRIPE_WEBHOOK_SECRET_NAZARI`). Código común en
   `stripe/webhookComun.ts`; los pedidos usan id determinista (`stripe_{session}`, `web_{orden}`).
+  Solo se crean pedidos de sesiones cobradas (`payment_status`); los métodos diferidos se
+  confirman con `checkout.session.async_payment_succeeded`, que debe estar suscrito en los
+  tres destinos.
   `webhookPagoWeb` (la web de venta avisa de un pago con cabecera `X-Fluix-Secret`; notifica al propietario de la plataforma y, si se pide, crea la cuenta), `whatsappWebhook` (Meta).
 * **Checkout:** `crearCheckoutTienda`, `crearCheckoutNazari`, `crearLinkPackNazari`.
 * **Reservas públicas:** `gestionarReservaPublica`, `confirmarReserva`, `rechazarReserva`.
@@ -950,7 +953,7 @@ backend común, con IDs de empresa fijos en el código.
 | **Firebase** (Auth, Firestore, Storage, FCM, Analytics, Crashlytics, Performance, App Check, Functions) | Base de la plataforma | App y backend |
 | **AEAT VeriFactu** (SOAP + mTLS) | Remisión de facturas | CF `remitirVerifactu`; `prewww2` / `www2.aeat.es` |
 | **Stripe** | Suscripciones de Fluix, tiendas de clientes, ebooks Nazarí | `stripeWebhook*`, `stripe_service`, `stripe` v16 |
-| **Resend** | Emails transaccionales y campañas | `resend_service.ts`: todo sale de `noreply@fluixtech.com` (único dominio verificado) con el nombre de la empresa y `reply_to` al correo de la empresa (`perfil.correo`/`correo`); lo de Fluix, `reply_to` = parámetro `CORREO_CONTACTO_FLUIX` |
+| **Resend** | Emails transaccionales y campañas | `resend_service.ts`: todo sale de `noreply@fluixtech.com` (único dominio verificado) con el nombre de la empresa y `reply_to` al correo de la empresa (`perfil.correo`/`correo`); lo de Fluix, `reply_to` = parámetro `CORREO_CONTACTO_FLUIX`. El mensaje lo construye `payloadResend` con el tipo del SDK (Resend 4.x usa `replyTo`; `reply_to` se ignoraría) |
 | **Twilio** | SMS (OTP de firma, avisos) | `smsOtp.ts`, `twilio_sms_service` |
 | **Meta WhatsApp Cloud API** | Chatbot y plantillas | `whatsappBot.ts` |
 | **Anthropic Claude** | OCR de facturas (`claude-sonnet-4-20250514`), chatbot de WhatsApp, y `ia_service` (`claude-haiku-4-5-20251001`) | Backend y app |
