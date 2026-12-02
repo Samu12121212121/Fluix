@@ -102,6 +102,7 @@ export {
 export {
   onAcentuarteCatalogoCambio,
   onAcentuarteAutoresCambio,
+  onAcentuarteOrdenAutoresCambio,
   onAcentuarteBlogCambio,
   regenerarCacheAcentuarte,
 } from "./acentuarteCache";
@@ -2418,6 +2419,7 @@ export {
   onAutoresCambio,
   onOrdenAutoresCambio,
   onBlogCambio,
+  onBlogCategoriasCambio,
   onEventosCambio,
   onSeleccionCambio,
   onPackSeleccionCambio,
