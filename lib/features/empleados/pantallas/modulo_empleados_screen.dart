@@ -1206,6 +1206,13 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
                     ),
                   ]),
                   const SizedBox(height: 8),
+                  // Acceso a otras empresas (antes solo en la vista de móvil)
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    _actionBtn(Icons.business_outlined, 'Empresas',
+                        const Color(0xFF7C3AED),
+                        () => _gestionarEmpresasEmpleado(id, nombre, d)),
+                  ]),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
