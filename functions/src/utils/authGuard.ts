@@ -52,7 +52,12 @@ export async function verificarAuthYEmpresa(
 
   // Los admins de plataforma tienen acceso a cualquier empresa
   const esPlatAdmin = userData.es_plataforma_admin === true;
-  const empresasAcceso: string[] = userData.empresas_acceso ?? [];
+  // empresa_ids es el campo que usan la app y las reglas de Firestore;
+  // empresas_acceso se mantiene por compatibilidad.
+  const empresasAcceso: string[] = [
+    ...(userData.empresas_acceso ?? []),
+    ...(userData.empresa_ids ?? []),
+  ];
   const tieneAcceso =
     esPlatAdmin ||
     userData.empresa_id === empresaId ||

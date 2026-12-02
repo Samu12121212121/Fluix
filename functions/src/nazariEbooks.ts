@@ -20,6 +20,7 @@
 
 import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import Stripe from "stripe";
@@ -148,7 +149,7 @@ async function _enviarConfirmacionPedido(opts: {
   total?: number;
   subtotal?: number;
   envio?: number;
-}): Promise<void> {
+}): Promise<{ exito: boolean; error?: string }> {
   const { email, nombre, pedidoId, items, total, subtotal, envio } = opts;
   const ref = pedidoId.slice(0, 8).toUpperCase();
 
@@ -228,6 +229,7 @@ async function _enviarConfirmacionPedido(opts: {
       emailConfirmacionError: resultado.error || "Error de Resend",
     }).catch(() => undefined);
   }
+  return { exito: resultado.exito, error: resultado.error };
 }
 
 // ── 1. CREAR CHECKOUT EBOOK (sustituye al Cloud Run para ebooks) ───────────────
@@ -1341,5 +1343,35 @@ export const sincronizarPedidosNazari = onSchedule(
       }
     }
     console.log(`[sincronizarPedidosNazari] ${reparados} pedidos reparados de ${candidatos.length} revisados`);
+  }
+);
+
+// ── Reenviar confirmación de pedido (botón en Fluix) ─────────────────────────
+// Para pedidos cuya confirmación no salió (p. ej. el webhook de Stripe no llegó
+// y el pago lo recuperó la tarea nocturna).
+export const reenviarConfirmacionPedidoNazari = onCall(
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
+  async (request) => {
+    const { pedidoId } = (request.data || {}) as { pedidoId?: string };
+    if (!pedidoId) throw new HttpsError("invalid-argument", "Falta pedidoId");
+    await verificarAuthYEmpresa(request, EID);
+
+    const snap = await db.collection("empresas").doc(EID)
+      .collection("pedidos_web_nazari").doc(pedidoId).get();
+    if (!snap.exists) throw new HttpsError("not-found", "Pedido no encontrado");
+    const d = snap.data()!;
+    const email = String(d.email || d.cliente_email || "").trim();
+    if (!email) return { ok: false, error: "El pedido no tiene email del comprador" };
+
+    const r = await _enviarConfirmacionPedido({
+      email,
+      nombre: String(d.nombre_comprador || d.nombre || d.cliente_nombre || ""),
+      pedidoId,
+      items: d.items || [],
+      total: d.total as number | undefined,
+      subtotal: d.subtotal as number | undefined,
+      envio: d.envio as number | undefined,
+    });
+    return r.exito ? { ok: true, email } : { ok: false, error: r.error || "Error de Resend" };
   }
 );

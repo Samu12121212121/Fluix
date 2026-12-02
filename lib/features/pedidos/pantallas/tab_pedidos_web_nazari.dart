@@ -462,6 +462,24 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
     if (mounted && snap.exists) setState(() => _data = snap.data() as Map<String, dynamic>);
   }
 
+  Future<void> _reenviarConfirmacion() async {
+    setState(() => _enviandoAccion = true);
+    try {
+      final r = await _callCF('reenviarConfirmacionPedidoNazari', {'pedidoId': widget.docId});
+      await _actualizarLocal();
+      if (!mounted) return;
+      if (r['ok'] == true) {
+        _dialogo('✅ Confirmación enviada', 'Email de confirmación enviado a ${r['email'] ?? 'el cliente'}.');
+      } else {
+        _dialogo('No se pudo enviar', 'Motivo: ${r['error'] ?? 'desconocido'}');
+      }
+    } catch (e) {
+      if (mounted) _dialogo('Error', 'No se pudo enviar la confirmación: $e');
+    } finally {
+      if (mounted) setState(() => _enviandoAccion = false);
+    }
+  }
+
   Future<void> _marcarEnviado() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -923,6 +941,21 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
                 )
               else
                 _enviadoNotice(),
+              // Confirmación al cliente: se puede reenviar si no salió
+              // (p. ej. el aviso de Stripe no llegó).
+              if (estadoPago == 'pagado' && email.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _accionBtn(
+                  label: _data['emailConfirmacionEnviado'] == true
+                      ? 'Reenviar confirmación'
+                      : 'Enviar confirmación al cliente',
+                  icon: Icons.mark_email_read_outlined,
+                  color: const Color(0xFF059669),
+                  onTap: _enviandoAccion ? null : _reenviarConfirmacion,
+                  loading: false,
+                  outlined: true,
+                ),
+              ],
               const SizedBox(height: 8),
               _accionBtn(
                 label: 'Mover a…',

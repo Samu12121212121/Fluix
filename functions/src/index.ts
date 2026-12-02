@@ -126,6 +126,7 @@ export {
   onNuevoPedidoWeb,
   recuperarDireccionPedidoNazari,
   sincronizarPedidosNazari,
+  reenviarConfirmacionPedidoNazari,
 } from "./nazariEbooks";
 
 export { onJuanitaReservaEstadoCambiado } from "./juanitaReservasEmail";
@@ -6029,6 +6030,8 @@ export const marcarPedidoWebNazariEnviado = onCall(
   async (request) => {
     const { pedidoId, empresaId } = request.data as { pedidoId: string; empresaId: string };
     if (!pedidoId || !empresaId) throw new HttpsError("invalid-argument", "Faltan parámetros");
+    // Antes no se comprobaba quién llamaba: cualquiera podía disparar emails.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const pedidoRef = db
       .collection("empresas").doc(empresaId)
