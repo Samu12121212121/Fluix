@@ -116,11 +116,13 @@ service firebase.storage {
         && request.resource.size < 2 * 1024 * 1024;
     }
 
-    match /cache/{empresaId}/{allPaths=**} {
+    // Cachés de las webs (cache/*.js de Nazarí, cache/<EID>/*.js de Acentuarte).
+    // Las escriben SOLO las Cloud Functions (Admin SDK, no pasa por estas reglas).
+    // Antes podía escribir cualquier miembro, y las apps 1.0.35-1.0.37 (web/Android/
+    // iOS) subían cache/<EID>/… con formato de Nazarí, pisando lo de Acentuarte.
+    match /cache/{allPaths=**} {
       allow read: if true;
-      allow write: if esMiembro(empresaId)
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType == 'application/javascript';
+      allow write: if false;
     }
 
     // ── DOCUMENTOS PRIVADOS (solo miembros de esa empresa) ─────────────────

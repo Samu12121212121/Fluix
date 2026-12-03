@@ -28,6 +28,7 @@ before(async () => {
     const st = ctx.storage();
     await subir(st, "empresas/A/nominas/2026-11.pdf", "application/pdf");
     await subir(st, "manuscritos/novela.pdf", "application/pdf");
+    await subir(st, "cache/A/catalogo-data.js", "application/javascript"); // lo haría la Cloud Function
   });
 });
 after(async () => env && env.cleanup());
@@ -41,8 +42,11 @@ test("nóminas: las lee la empresa, no un cliente B2C ni otra empresa", async ()
 });
 
 test("JavaScript de las webs: solo lo escribe la empresa", async () => {
-  await assertSucceeds(subir(st("adminA"), "cache/A/catalogo-data.js", "application/javascript"));
+  // La caché de las webs solo la escriben las Cloud Functions (Admin SDK).
+  await assertFails(subir(st("adminA"), "cache/A/catalogo-data.js", "application/javascript"));
+  await assertFails(subir(st("adminA"), "cache/catalogo-data.js", "application/javascript"));
   await assertFails(subir(st("cliente"), "cache/A/catalogo-data.js", "application/javascript"));
+  await assertSucceeds(getBytes(ref(env.unauthenticatedContext().storage(), "cache/A/catalogo-data.js")));
   await assertFails(subir(st("cliente"), "empresas/A/fluix-sdk.js", "application/javascript"));
   await assertSucceeds(subir(st("adminA"), "empresas/A/fluix-sdk.js", "application/javascript"));
 });
