@@ -1,0 +1,24 @@
+name: Acentuarte — orden del catálogo
+
+# Escribe el campo `orden` de los libros de Acentuarte según
+# scripts/acentuarte_orden/orden.json (orden de editorialacentuarte.es/catalogo).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/acentuarte_orden/**']
+
+jobs:
+  aplicar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Aplicar orden
+        run: node scripts/acentuarte_orden/aplicar.mjs
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
