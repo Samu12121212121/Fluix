@@ -51,3 +51,6 @@ analyzer:
     - "**/*.freezed.dart"
     - "lib/generated/**"
     - "test/**"
+    # Servidor Dart aparte (su propio pubspec, no forma parte de la app); sin
+    # `dart pub get` en esa carpeta daba 221 errores y tumbaba «Flutter Tests CI».
+    - "billing_service/**"

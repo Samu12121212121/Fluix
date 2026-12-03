@@ -2,11 +2,10 @@ name: Acentuarte — orden del catálogo
 
 # Escribe el campo `orden` de los libros de Acentuarte según
 # scripts/acentuarte_orden/orden.json (orden de editorialacentuarte.es/catalogo).
+# Solo manual: escribe en producción. Ya se ejecutó (3/12); antes se lanzaba solo
+# con cualquier push a claude/** que tocara scripts/acentuarte_orden/.
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/**']
-    paths: ['scripts/acentuarte_orden/**']
 
 jobs:
   aplicar:

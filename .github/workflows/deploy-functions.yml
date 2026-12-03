@@ -7,6 +7,8 @@ name: Deploy Cloud Functions
 #    de funciones de producción NO se tocan ni se borran.
 #    Escribe TODAS para desplegar todas (Fase B: borra las que ya no existen
 #    en el código).
+#  - «reglas»: «si» despliega además firestore.rules y storage.rules (mismo
+#    commit). Por defecto «no».
 #  - «confirmar»: escribe DESPLEGAR. Evita lanzarlo por error.
 #
 # Usa el mismo secreto FIREBASE_TOKEN que la vista previa web.
@@ -18,6 +20,12 @@ on:
         description: 'Funciones separadas por comas, o TODAS'
         required: true
         default: 'crearReserva,crearReservaWeb,vincularMisReservas,guardarCertificadoVerifactu,eliminarCertificadoVerifactu,firmarXMLVerifactu,remitirVerifactu,procesarColaVerifactu,verInvitacion,aceptarInvitacion,disponibilidadReservas,huecosReservaWeb'
+      reglas:
+        description: 'Desplegar también reglas de Firestore y Storage'
+        required: true
+        type: choice
+        default: 'no'
+        options: ['no', 'si']
       confirmar:
         description: 'Escribe DESPLEGAR para confirmar'
         required: true
@@ -38,14 +46,20 @@ jobs:
         env:
           FUNCIONES: ${{ inputs.funciones }}
           CONFIRMAR: ${{ inputs.confirmar }}
+          REGLAS: ${{ inputs.reglas }}
         run: |
           if [ "$CONFIRMAR" != "DESPLEGAR" ]; then
             echo "::error::Escribe DESPLEGAR en «confirmar» para desplegar."
             exit 1
           fi
+          EXTRA=""
+          if [ "$REGLAS" = "si" ]; then
+            EXTRA=",firestore:rules,storage"
+            echo "Se desplegarán también firestore.rules y storage.rules."
+          fi
           LIMPIA=$(echo "$FUNCIONES" | tr -d ' ')
           if [ "$LIMPIA" = "TODAS" ]; then
-            echo "only=functions" >> "$GITHUB_OUTPUT"
+            echo "only=functions$EXTRA" >> "$GITHUB_OUTPUT"
             echo "Se desplegarán TODAS las funciones (y se borrarán las que ya no existan)."
             exit 0
           fi
@@ -54,7 +68,7 @@ jobs:
             exit 1
           fi
           ONLY=$(echo "$LIMPIA" | sed 's/[^,]*/functions:&/g')
-          echo "only=$ONLY" >> "$GITHUB_OUTPUT"
+          echo "only=$ONLY$EXTRA" >> "$GITHUB_OUTPUT"
           echo "Se desplegarán: $LIMPIA"
 
       - uses: actions/checkout@v4
