@@ -29,7 +29,8 @@ class WidgetFactory {
       case 'reservas_hoy':
         return WidgetReservasHoy(empresaId: empresaId);
       case 'valoraciones_recientes':
-        return WidgetValoracionesRecientes(empresaId: empresaId);
+        // Eliminado: dependía de Google Places API (de pago).
+        return const SizedBox.shrink();
       case 'resumen_facturacion':
         return WidgetResumenFacturacion(empresaId: empresaId);
       case 'resumen_pedidos':

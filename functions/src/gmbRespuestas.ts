@@ -5,6 +5,7 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import fetch from "node-fetch";
 import { getValidGmbAccessToken } from "./gmbTokens";
@@ -117,7 +118,7 @@ async function llamarApiGmbRespuesta(
  * Publica la respuesta a una reseña directamente en Google Maps.
  */
 export const publicarRespuestaGoogle = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async (request) => {
     const { empresaId, valoracionId, texto } = request.data as {
       empresaId: string;
@@ -131,6 +132,7 @@ export const publicarRespuestaGoogle = onCall(
         "empresaId, valoracionId y texto son requeridos"
       );
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const valoracionRef = db
       .collection("empresas")
@@ -273,7 +275,7 @@ export const publicarRespuestaGoogle = onCall(
  * Se ejecuta cada 5 minutos para reintentar respuestas fallidas.
  */
 export const procesarRespuestasPendientes = onSchedule(
-  { schedule: "every 5 minutes", region: REGION },
+  { schedule: "every 5 minutes", region: REGION, secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"] },
   async () => {
     const ahora = admin.firestore.Timestamp.now();
 
@@ -376,6 +378,7 @@ export const scheduledSincronizarResenas = onSchedule(
     schedule: "every 30 minutes",
     region: REGION,
     timeoutSeconds: 300,
+    secrets: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"],
   },
   async () => {
     console.log("🔄 Iniciando sincronización periódica de reseñas GMB...");

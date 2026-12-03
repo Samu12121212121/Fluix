@@ -31,7 +31,7 @@ class _AutoresNazariTabState extends State<_AutoresNazariTab>
   Future<void> _abrirDialog([Map<String, dynamic>? autor]) async {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => _AutorDialog(autor: autor, color: widget.color),
+      builder: (_) => _AutorDialog(autor: autor, color: widget.color, empresaId: widget.empresaId),
     );
     if (result == null || !mounted) return;
     try {
@@ -697,7 +697,9 @@ class _AutorCard extends StatelessWidget {
 class _AutorDialog extends StatefulWidget {
   final Map<String, dynamic>? autor;
   final Color color;
-  const _AutorDialog({this.autor, required this.color});
+  /// Empresa a la que pertenece el autor: la foto se guarda en SU carpeta de Storage.
+  final String empresaId;
+  const _AutorDialog({this.autor, required this.color, required this.empresaId});
   @override
   State<_AutorDialog> createState() => _AutorDialogState();
 }
@@ -714,8 +716,6 @@ class _AutorDialogState extends State<_AutorDialog> {
   bool   _subiendoFoto = false;
   String _fotoPreview  = '';
   String _rol          = 'autor';
-
-  static const _kEmpresaId = '0PoomHYDUJf5w8tDFRLhFi9iURF3';
 
   @override
   void initState() {
@@ -758,7 +758,9 @@ class _AutorDialogState extends State<_AutorDialog> {
       final ext   = file.name.split('.').last.toLowerCase();
       final nombre = _nombreCtrl.text.trim().replaceAll(' ', '_').toLowerCase();
       final ts    = DateTime.now().millisecondsSinceEpoch;
-      final path  = 'empresas/$_kEmpresaId/autores/${nombre}_$ts.$ext';
+      // Antes usaba el ID de Nazarí escrito a mano: las fotos de autores de cualquier
+      // empresa acababan en la carpeta de Nazarí.
+      final path  = 'empresas/${widget.empresaId}/autores/${nombre}_$ts.$ext';
 
       final ref = FirebaseStorage.instance.ref(path);
       await ref.putData(bytes, SettableMetadata(
@@ -927,7 +929,7 @@ class _AutorDialogState extends State<_AutorDialog> {
                 _BotonFormatoAutor(ctrl: _descCtrl, icono: Icons.format_bold,
                     tooltip: 'Negrita  (**texto**)', marcador: '**'),
               ]),
-              _field(_descCtrl, '', Icons.article_rounded, maxLines: 6, multiline: true),
+              _field(_descCtrl, '', Icons.article_rounded, maxLines: null, minLines: 6, multiline: true),
             ]),
             const SizedBox(height: 10),
             const SizedBox(height: 4),
@@ -973,11 +975,11 @@ class _AutorDialogState extends State<_AutorDialog> {
       size: 32, color: widget.color.withValues(alpha: 0.4));
 
   Widget _field(TextEditingController c, String label, IconData icon,
-      {int maxLines = 1, bool multiline = false}) {
+      {int? maxLines = 1, int minLines = 1, bool multiline = false}) {
     return TextField(
       controller: c,
-      maxLines: maxLines,
-      minLines: 1,
+      maxLines: maxLines, // null = crece con el texto
+      minLines: minLines,
       // En campo multilinea: Enter inserta salto de línea en lugar de enviar el formulario
       keyboardType: multiline ? TextInputType.multiline : TextInputType.text,
       textInputAction: multiline ? TextInputAction.newline : TextInputAction.next,
@@ -1219,9 +1221,9 @@ class _BotonFormatoAutor extends StatelessWidget {
   void _aplicar() {
     final sel = ctrl.selection;
     final txt = ctrl.text;
-    if (!sel.isValid) return;
-    final start = sel.start < 0 ? txt.length : sel.start;
-    final end   = sel.end   < 0 ? txt.length : sel.end;
+    // Si aún no se ha tocado el campo (sin cursor), se escribe al final.
+    final start = (!sel.isValid || sel.start < 0) ? txt.length : sel.start;
+    final end   = (!sel.isValid || sel.end   < 0) ? txt.length : sel.end;
     final selected = txt.substring(start, end);
     String nuevo;
     int cursorPos;

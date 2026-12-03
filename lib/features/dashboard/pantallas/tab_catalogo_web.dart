@@ -1478,7 +1478,7 @@ class _PantallaEditorItemCatalogoState
       _precioCtrl.text      = it['precio']?.toString() ?? '';
       _precioDigCtrl.text   = it['precio_digital']?.toString() ?? '';
       _stripeLinkCtrl.text  = it['stripe_link'] ?? '';
-      _descCtrl.text        = it['descripcion'] ?? '';
+      _descCtrl.text        = it['descripcion'] ?? it['sinopsis'] ?? '';
       // Cargar autores (array nuevo o campo único legacy)
       final _autArr = it['autores'] as List<dynamic>? ?? [];
       if (_autArr.isNotEmpty) {
@@ -1508,9 +1508,9 @@ class _PantallaEditorItemCatalogoState
             nombre: n, id: it['campo_ilustrador_id'] as String? ?? '',
             genero: it['campo_ilustrador_genero'] as String? ?? ''));
       }
-      _isbnCtrl.text        = it['campo_isbn'] ?? '';
+      _isbnCtrl.text        = it['campo_isbn'] ?? it['isbn'] ?? it['isbn13'] ?? '';
       _paginasCtrl.text     = it['campo_paginas'] ?? '';
-      _formatoCtrl.text     = it['campo_formato'] ?? '';
+      _formatoCtrl.text     = it['campo_formato'] ?? it['formato'] ?? '';
       _dimensionesCtrl.text = it['campo_dimensiones'] ?? '';
       _mesCtrl.text         = it['campo_mes'] ?? '';
       _diaCtrl.text         = it['campo_dia']?.toString() ?? '';
@@ -1590,13 +1590,27 @@ class _PantallaEditorItemCatalogoState
             ),
           ])),
           const SizedBox(height: 10),
-          _card(TextFormField(
-            controller: _descCtrl,
-            maxLines: 5,
-            decoration: const InputDecoration(
-              hintText: 'Descripción / sinopsis… (cursiva: _texto_)',
-              border: InputBorder.none, contentPadding: EdgeInsets.zero),
-          )),
+          _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Expanded(child: Text('Descripción / sinopsis',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+              BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_italic,
+                  tooltip: 'Cursiva  (_texto_)', marcador: '_'),
+              BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_bold,
+                  tooltip: 'Negrita  (**texto**)', marcador: '**'),
+            ]),
+            TextFormField(
+              controller: _descCtrl,
+              // Crece con el texto: sin tope de líneas y con Intro = nuevo párrafo.
+              minLines: 5,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              decoration: const InputDecoration(
+                hintText: 'Escribe la sinopsis. Intro = nuevo párrafo.',
+                border: InputBorder.none, contentPadding: EdgeInsets.zero),
+            ),
+          ])),
           const SizedBox(height: 10),
           // Datos adicionales colapsibles
           GestureDetector(
@@ -1917,8 +1931,10 @@ class _PantallaEditorItemCatalogoState
     opt('campo_coleccion',   _coleccionCtrl.text.trim());
     opt('coleccion',         _coleccionCtrl.text.trim()); // alias canónico para web
     opt('campo_isbn',        _isbnCtrl.text.trim());
+    opt('isbn',              _isbnCtrl.text.trim());    // alias raíz para web
     opt('campo_paginas',     _paginasCtrl.text.trim());
     opt('campo_formato',     _formatoCtrl.text.trim());
+    opt('formato',           _formatoCtrl.text.trim()); // alias raíz para web
     opt('campo_peso',        _pesoCtrl.text.trim());
     opt('peso',              _pesoCtrl.text.trim());    // alias raíz para web y envío
     opt('campo_dimensiones', _dimensionesCtrl.text.trim());
@@ -2103,4 +2119,53 @@ class _GeneroChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Botón que envuelve la selección con un marcador (_cursiva_, **negrita**).
+/// La web lo convierte en <em>/<strong>.
+class BotonFormatoTexto extends StatelessWidget {
+  final TextEditingController ctrl;
+  final IconData icono;
+  final String tooltip;
+  final String marcador;
+
+  const BotonFormatoTexto({
+    required this.ctrl, required this.icono,
+    required this.tooltip, required this.marcador,
+  });
+
+  void _aplicar() {
+    final sel = ctrl.selection;
+    final txt = ctrl.text;
+    // Si aún no se ha tocado el campo (sin cursor), se escribe al final.
+    final start = (!sel.isValid || sel.start < 0) ? txt.length : sel.start;
+    final end   = (!sel.isValid || sel.end   < 0) ? txt.length : sel.end;
+    final selected = txt.substring(start, end);
+    String nuevo;
+    int cursorPos;
+    if (selected.isEmpty) {
+      nuevo = '${txt.substring(0, start)}$marcador$marcador${txt.substring(end)}';
+      cursorPos = start + marcador.length;
+    } else {
+      nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
+      cursorPos = end + marcador.length * 2;
+    }
+    ctrl.value = ctrl.value.copyWith(
+      text: nuevo,
+      selection: TextSelection.collapsed(offset: cursorPos),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: _aplicar,
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(icono, size: 16, color: const Color(0xFF64748B)),
+      ),
+    ),
+  );
 }

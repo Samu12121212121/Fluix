@@ -1,176 +1,105 @@
 /**
- * acentuarteCache.ts
+ * acentuarteCache.ts — Caché estática de la web de Editorial Acentuarte
  * ─────────────────────────────────────────────────────────────────────────────
- * Igual que nazariCache.ts pero para Editorial Acentuarte.
+ * Mismo diseño que nazariCache.ts (ver cacheComun.ts): la web NO lee Firestore.
+ * Cada cambio en Fluix regenera estos ficheros en Storage:
  *
- * Flujo:
- *   Fluix edita algo → Firestore trigger → CF lee colección completa
- *   → genera window.__DATA__ → sube a Storage (cache/acentuarte-data.js)
- *   → web lo carga gratis sin consultas a Firestore
+ *   cache/<EID>/catalogo-data.js   window._AC_CAT_CACHE = { docs, ts }     (libros)
+ *   cache/<EID>/autores-data.js    window._AC_AUT_CACHE = { docs, orden, ts }  (autores)
  *
- * URL pública resultante:
- *   https://storage.googleapis.com/planeaapp-4bea4.firebasestorage.app/cache/acentuarte-data.js
- * ─────────────────────────────────────────────────────────────────────────────
+ * Se guardan los documentos COMPLETOS (con campo_isbn, campo_paginas, autores[],
+ * orden…) para que la web los interprete igual que desde Firestore. Antes se
+ * generaba una versión recortada (`window.__DATA__`) que perdía esos campos y
+ * emparejaba autor-libro por nombre exacto; ninguna página la usaba.
+ *
+ * `orden` (en autores) son los ids en el orden guardado por Fluix al reordenar
+ * (configuracion/orden_autores), para que la web no tenga que leer ese documento.
  */
 
 import * as admin from "firebase-admin";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
-import { logger } from "firebase-functions/v2";
+import { CACHE_REGEN_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
+import { REGION, subirCache, serDoc, porOrden, coalescer as coalescerComun } from "./cacheComun";
 
-const db     = admin.firestore();
-const REGION = "europe-west1";
-const EID    = "pU4wGaElcyoDR5dA0YNO";
-const BUCKET = "planeaapp-4bea4.firebasestorage.app";
-const FILE   = "cache/acentuarte-data.js";
+const db  = admin.firestore();
+const EID = "pU4wGaElcyoDR5dA0YNO";
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+const empresa = () => db.collection("empresas").doc(EID);
+const ruta = (f: string) => `cache/${EID}/${f}`;
+const coalescer = (nombre: string, regenerar: () => Promise<void>) => coalescerComun(empresa(), nombre, regenerar);
 
-async function uploadCache(content: string): Promise<void> {
-  const file = admin.storage().bucket(BUCKET).file(FILE);
-  await file.save(content, {
-    contentType: "application/javascript; charset=utf-8",
-    metadata: { cacheControl: "public, max-age=3600, s-maxage=3600" },
-  });
-  logger.info(`✅ ${FILE} subido (${Math.round(content.length / 1024)} KB)`);
+export async function regenerarCatalogoAcentuarte(): Promise<number> {
+  const snap = await empresa().collection("catalogo_web").get();
+  const libros = snap.docs
+    .map((d) => serDoc(d.data(), d.id))
+    .filter((l) => l.activo !== false && l.eliminado !== true)
+    .sort(porOrden);
+  const ts = Date.now();
+  await subirCache(
+    ruta("catalogo-data.js"),
+    `// Catálogo Acentuarte — generado ${new Date(ts).toISOString()}\n` +
+      `window._AC_CAT_CACHE = ${JSON.stringify({ docs: libros, ts })};\n`
+  );
+  return libros.length;
 }
 
-function serDoc(data: FirebaseFirestore.DocumentData, id: string): Record<string, unknown> {
-  const out: Record<string, unknown> = { id, ...data };
-  for (const [k, v] of Object.entries(out)) {
-    if (v && typeof v === "object" && "toDate" in (v as object)) {
-      out[k] = (v as admin.firestore.Timestamp).toDate().toISOString();
-    }
-  }
-  return out;
-}
-
-function tsMs(v: unknown): number {
-  if (!v) return 0;
-  if (typeof (v as any).toDate === "function") return (v as any).toDate().getTime();
-  if (typeof v === "object" && (v as any).seconds) return (v as any).seconds * 1000;
-  const t = new Date(String(v)).getTime();
-  return isNaN(t) ? 0 : t;
-}
-
-// ── Regeneración completa ──────────────────────────────────────────────────────
-
-async function regenerar(): Promise<Record<string, number>> {
-  const [libSnap, autSnap, blogSnap] = await Promise.all([
-    db.collection("empresas").doc(EID).collection("catalogo_web").get(),
-    db.collection("empresas").doc(EID).collection("autores").get(),
-    db.collection("empresas").doc(EID).collection("blog").get(),
+export async function regenerarAutoresAcentuarte(): Promise<number> {
+  const [snap, ordenDoc] = await Promise.all([
+    empresa().collection("autores").get(),
+    empresa().collection("configuracion").doc("orden_autores").get(),
   ]);
-
-  // ── Libros ─────────────────────────────────────────────────────────────────
-  const booksRaw = libSnap.docs
-    .map(d => serDoc(d.data(), d.id))
-    .filter(l => l.activo !== false && l.eliminado !== true)
-    .sort((a, b) => {
-      const ta = String(a.titulo ?? a.nombre ?? "");
-      const tb = String(b.titulo ?? b.nombre ?? "");
-      return ta.localeCompare(tb, "es");
-    });
-
-  const books = booksRaw.map(l => ({
-    id:             l.slug ?? l.id,
-    name:           l.titulo ?? l.nombre ?? "",
-    author:         l.autor  ?? l.campo_autor ?? "",
-    image:          l.imagen ?? l.imagen_url  ?? "",
-    desc:           l.sinopsis ?? l.descripcion ?? "",
-    isbn:           l.isbn ?? l.isbn13 ?? "",
-    precio:         l.precio ?? "",
-    genero:         l.genero ?? l.categoria ?? "",
-    coleccion:      l.coleccion ?? l.campo_coleccion ?? "",
-    encuadernacion: l.encuadernacion ?? "",
-    formato:        l.formato ?? "",
-    slug:           l.slug ?? l.id,
-  }));
-
-  // ── Autores ────────────────────────────────────────────────────────────────
-  const autoresRaw = autSnap.docs
-    .map(d => serDoc(d.data(), d.id))
-    .filter(a => a.activo !== false && a.eliminado !== true)
-    .sort((a, b) => String(a.nombre ?? "").localeCompare(String(b.nombre ?? ""), "es"));
-
-  const authors = autoresRaw.map(a => {
-    const pubs = books
-      .map((b, i) => ({ b, i }))
-      .filter(x => x.b.author === String(a.nombre ?? ""))
-      .map(x => ({ name: x.b.name, image: x.b.image, bookIndex: x.i }));
-    return {
-      id:           a.slug ?? a.id,
-      name:         a.nombre ?? "",
-      image:        a.foto_url ?? a.imagen ?? "",
-      bio:          a.bio ?? a.descripcion ?? "",
-      publications: pubs,
-      interviews:   (a.entrevistas as unknown[]) ?? [],
-      role:         a.rol ?? "",
-    };
-  });
-
-  // ── Blog ───────────────────────────────────────────────────────────────────
-  const blogAll = blogSnap.docs
-    .map(d => serDoc(d.data(), d.id))
-    .filter(p => p.eliminado !== true && (p.publicada === true || p.estado === "publicado"))
-    .sort((a, b) => tsMs(b.fecha_publicacion) - tsMs(a.fecha_publicacion));
-
-  const mapBlog = (e: Record<string, unknown>) => ({
-    id:      e.slug ?? e.id,
-    titulo:  e.titulo ?? "",
-    imagen:  e.imagen_url ?? e.imagen ?? "",
-    resumen: e.resumen ?? e.descripcion ?? "",
-    fecha:   e.fecha_publicacion ?? null,
-    autor:   e.autor ?? "",
-    slug:    e.slug ?? e.id,
-  });
-
-  const tipo = (e: Record<string, unknown>) => String(e.tipo ?? "").toLowerCase();
-  const noticias    = blogAll.filter(e => tipo(e) === "noticia"    || tipo(e) === "noticias").map(mapBlog);
-  const entrevistas = blogAll.filter(e => tipo(e) === "entrevista" || tipo(e) === "entrevistas").map(mapBlog);
-
-  // ── Payload window.__DATA__ ────────────────────────────────────────────────
-  const payload = { books, authors, noticias, entrevistas };
-  const js = `// Acentuarte cache — ${new Date().toISOString()}\nwindow.__DATA__ = ${JSON.stringify(payload)};\n`;
-
-  await uploadCache(js);
-  return {
-    libros: books.length,
-    autores: authors.length,
-    noticias: noticias.length,
-    entrevistas: entrevistas.length,
-  };
+  const orden: string[] = ordenDoc.exists ? ((ordenDoc.data()?.ids as string[]) ?? []).map(String) : [];
+  const autores = snap.docs
+    .map((d) => serDoc(d.data(), d.id))
+    .filter((a) => a.activo !== false && a.eliminado !== true);
+  const ts = Date.now();
+  await subirCache(
+    ruta("autores-data.js"),
+    `// Autores Acentuarte — generado ${new Date(ts).toISOString()}\n` +
+      `window._AC_AUT_CACHE = ${JSON.stringify({ docs: autores, orden, ts })};\n`
+  );
+  return autores.length;
 }
 
 // ── Triggers ──────────────────────────────────────────────────────────────────
 
 export const onAcentuarteCatalogoCambio = onDocumentWritten(
   { document: `empresas/${EID}/catalogo_web/{docId}`, region: REGION },
-  async () => { await regenerar(); }
+  async () => coalescer("catalogo", async () => { await regenerarCatalogoAcentuarte(); })
 );
 
 export const onAcentuarteAutoresCambio = onDocumentWritten(
   { document: `empresas/${EID}/autores/{docId}`, region: REGION },
-  async () => { await regenerar(); }
+  async () => coalescer("autores", async () => { await regenerarAutoresAcentuarte(); })
 );
 
+export const onAcentuarteOrdenAutoresCambio = onDocumentWritten(
+  { document: `empresas/${EID}/configuracion/orden_autores`, region: REGION },
+  async () => coalescer("autores", async () => { await regenerarAutoresAcentuarte(); })
+);
+
+/**
+ * Se conserva el nombre para no obligar a borrar la función al desplegar, pero ya no hace nada:
+ * la web de Acentuarte no tiene blog. Se puede eliminar con `firebase functions:delete`.
+ */
 export const onAcentuarteBlogCambio = onDocumentWritten(
   { document: `empresas/${EID}/blog/{docId}`, region: REGION },
-  async () => { await regenerar(); }
+  async () => { return; }
 );
 
-// ── HTTP: fuerza regeneración manual (llamar tras deploy o importación) ────────
-// Uso: GET https://.../regenerarCacheAcentuarte?key=<CACHE_REGEN_KEY>
+// ── HTTP: regeneración manual (llamar tras el primer deploy o una importación) ─
+// GET https://.../regenerarCacheAcentuarte?key=<CACHE_REGEN_KEY>
 export const regenerarCacheAcentuarte = onRequest(
-  { region: REGION, cors: false },
+  { region: REGION, cors: false, secrets: [CACHE_REGEN_KEY] },
   async (req, res) => {
     const apiKey = req.query.key as string | undefined;
-    if (!apiKey || apiKey !== process.env.CACHE_REGEN_KEY) {
+    if (!claveValida(apiKey, CACHE_REGEN_KEY.value())) {
       res.status(401).json({ error: "No autorizado" });
       return;
     }
-    const counts = await regenerar();
-    logger.info("✅ regenerarCacheAcentuarte manual", counts);
-    res.json({ ok: true, counts });
+    const [libros, autores] = await Promise.all([regenerarCatalogoAcentuarte(), regenerarAutoresAcentuarte()]);
+    res.json({ ok: true, counts: { libros, autores } });
   }
 );

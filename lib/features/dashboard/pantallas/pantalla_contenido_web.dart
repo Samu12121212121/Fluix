@@ -25,7 +25,7 @@ import 'tab_eventos_web.dart';
 import 'tab_catalogo_web.dart';
 import 'tab_carta_web.dart';
 import 'tab_menu_semanal_web.dart';
-import 'tab_reservas_web.dart';
+import '../../reservas/widgets/acceso_reservas_web.dart';
 import 'tab_seleccion_nazari.dart';
 import 'tab_archivo_historico.dart';
 import 'pantalla_editor_blog.dart';
@@ -1167,8 +1167,8 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
               return TabMenuSemanalWeb(
                 empresaId: widget.empresaId, svc: _svc, color: mod.color);
             case 'reservas':
-              return TabReservasWeb(
-                empresaId: widget.empresaId, svc: _svc, color: mod.color);
+              // Las reservas se gestionan en el módulo Reservas (todos los canales)
+              return AccesoReservasWeb(empresaId: widget.empresaId, color: mod.color);
             case 'catalogo':
               return TabCatalogoWeb(
                 empresaId: widget.empresaId, svc: _svc, color: mod.color,
@@ -2043,14 +2043,10 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
                       const Color(0xFF0F766E));
                 });
             case 'reservas':
-              return StreamBuilder<QuerySnapshot>(
-                stream: FirebaseFirestore.instance
-                    .collection('empresas').doc(widget.empresaId)
-                    .collection('reservas')
-                    .where('estado', isEqualTo: 'PENDIENTE')
-                    .snapshots(),
+              return StreamBuilder<int>(
+                stream: AccesoReservasWeb.pendientes(widget.empresaId),
                 builder: (_, s) {
-                  final n = s.data?.docs.length ?? 0;
+                  final n = s.data ?? 0;
                   return _dot('$n reserva${n == 1 ? '' : 's'} pendiente${n == 1 ? '' : 's'}',
                       n > 0 ? const Color(0xFFF59E0B) : const Color(0xFF10B981));
                 });

@@ -1,0 +1,43 @@
+name: Tests de reglas de Firestore
+
+# Ejecuta contra el emulador (no toca producción): las reglas de
+# tests/firestore_rules/ y los tests de functions que necesitan Firestore
+# (webhooks de Stripe idempotentes, registro de emails e informe de salud).
+on:
+  pull_request:
+    paths:
+      - 'firestore.rules'
+      - 'storage.rules'
+      - 'tests/firestore_rules/**'
+      - 'functions/src/**'
+      - 'functions/test/**'
+      - '.github/workflows/firestore-rules-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  reglas:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Dependencias de los tests (fuera del repo)
+        run: |
+          mkdir -p "$RUNNER_TEMP/rt" && cd "$RUNNER_TEMP/rt"
+          npm init -y >/dev/null
+          npm i --no-audit --no-fund firebase-tools@13.29.1 @firebase/rules-unit-testing@5.0.2 firebase@12.19.0
+      - name: Dependencias de functions
+        working-directory: functions
+        run: npm ci --no-audit --no-fund
+      - name: Emulador + tests
+        run: |
+          NODE_PATH="$RUNNER_TEMP/rt/node_modules" "$RUNNER_TEMP/rt/node_modules/.bin/firebase" \
+            emulators:exec --only firestore,storage --project demo-fluix \
+            "node --test --test-concurrency=1 tests/firestore_rules/*.test.js && cd functions && npm run test:stripe && npm run test:salud"

@@ -462,6 +462,8 @@ class _FormularioRegistroState extends State<FormularioRegistro> {
         'correo':      _correoEmpresaController.text.trim(),
         'telefono':    _telefonoEmpresaController.text.trim(),
         'direccion':   _direccionEmpresaController.text.trim(),
+        // Requerido por las reglas: solo se crea una empresa propia.
+        'propietario_id': uid,
         'descripcion': '',
         'sitio_web':   null,
         'categoria':   null,

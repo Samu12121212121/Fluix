@@ -13,7 +13,9 @@
 
 import * as admin from "firebase-admin";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAdminEmpresa } from "./utils/authGuard";
 import { enviarBienvenidaEmpleado } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION = "europe-west1";
 
@@ -44,6 +46,8 @@ export const crearEmpleadoConCredenciales = onCall(
     if (!email || !nombre || !empresaId) {
       throw new HttpsError("invalid-argument", "Faltan datos obligatorios (email, nombre, empresaId).");
     }
+    // Antes bastaba con tener sesión: cualquiera creaba un admin en cualquier empresa.
+    await verificarAdminEmpresa(request, empresaId);
 
     // Obtener nombre de empresa en servidor para evitar roundtrips del cliente
     let empresaNombre = empresaNombreParam || "";
@@ -90,19 +94,22 @@ export const crearEmpleadoConCredenciales = onCall(
     });
 
     // 3. Enviar email de bienvenida con credenciales
-    try {
-      await enviarBienvenidaEmpleado({
-        to:           emailNorm,
-        nombre:       nombre.trim(),
-        empresaNombre,
-        tempPassword: tempPass,
-      });
-    } catch (emailErr) {
-      console.warn("⚠️ Usuario creado pero fallo al enviar email:", emailErr);
-      // No lanzamos error — el usuario ya existe y el admin tiene la contraseña
-    }
+    // No se lanza error si falla: el usuario ya existe y el admin tiene la
+    // contraseña. Pero se devuelve si el email salió y queda registrado.
+    const envio = await enviarBienvenidaEmpleado({
+      to:           emailNorm,
+      nombre:       nombre.trim(),
+      empresaNombre,
+      tempPassword: tempPass,
+      empresaId: empresaId || undefined,
+    }).catch(resultadoDeError);
+    const emailEnviado = await registrarEnvioEmail({
+      funcion: "crearEmpleadoConCredenciales", tipo: "bienvenida_empleado",
+      destinatario: emailNorm, resultado: envio, empresaId,
+      ref: admin.firestore().collection("usuarios").doc(uid), campo: "emailBienvenida",
+    });
 
     console.log(`✅ Empleado creado: ${emailNorm} (uid=${uid}, rol=${rolFinal})`);
-    return { exito: true, uid, tempPassword: tempPass };
+    return { exito: true, uid, tempPassword: tempPass, emailEnviado };
   }
 );

@@ -296,7 +296,10 @@ class _FluixCrmAppState extends State<FluixCrmApp>
         },
         onPanDown: (_) => SesionService().registrarActividad(),
         child: MaterialApp(
-          title: 'Fluix CRM',
+          // En las vistas previas, la versión aparece en el título de la pestaña.
+          title: const String.fromEnvironment('FLUIX_BUILD').isEmpty
+              ? 'Fluix CRM'
+              : 'Fluix CRM · ${const String.fromEnvironment('FLUIX_BUILD')}',
           debugShowCheckedModeBanner: false,
           navigatorKey: AppNavigator.key,
           theme: config.temaClaro,
@@ -538,7 +541,8 @@ class _PantallaRutaState extends State<_PantallaRuta> {
                     empresaId: empresaId,
                     estado: estado,
                     fechaFin: fechaFin,
-                    esPropietario: (userData?['rol'] as String?) == 'propietario',
+                    // Quien paga es quien dirige la empresa (admin), o el propietario de Fluix
+                    esPropietario: const ['admin', 'propietario'].contains(userData?['rol'] as String?),
                   );
                 }
 

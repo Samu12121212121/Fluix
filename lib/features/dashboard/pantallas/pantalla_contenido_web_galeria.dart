@@ -783,7 +783,7 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
       _precioDigCtrl.text   = it['precio_digital'] ?? '';
       _stripeLinkCtrl.text  = it['stripe_link'] ?? '';
       _ebookPathCtrl.text   = it['ebook_storage_path'] as String? ?? '';
-      _descCtrl.text        = it['descripcion'] ?? '';
+      _descCtrl.text        = it['descripcion'] ?? it['sinopsis'] ?? '';
       // Autores
       final _autArr = it['autores'] as List<dynamic>? ?? [];
       if (_autArr.isNotEmpty) {
@@ -813,9 +813,9 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
             nombre: n, id: it['campo_ilustrador_id'] as String? ?? '',
             genero: it['campo_ilustrador_genero'] as String? ?? ''));
       }
-      _isbnCtrl.text        = it['campo_isbn'] ?? '';
+      _isbnCtrl.text        = it['campo_isbn'] ?? it['isbn'] ?? it['isbn13'] ?? '';
       _paginasCtrl.text     = it['campo_paginas'] ?? '';
-      _formatoCtrl.text     = it['campo_formato'] ?? '';
+      _formatoCtrl.text     = it['campo_formato'] ?? it['formato'] ?? '';
       _dimensionesCtrl.text = it['campo_dimensiones'] ?? '';
       _pesoCtrl.text        = it['campo_peso']?.toString() ?? '';
       _mesCtrl.text         = it['campo_mes'] ?? '';
@@ -1014,15 +1014,17 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
                   child: Text('Descripción / sinopsis',
                       style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                 ),
-                _BotonFormato(ctrl: _descCtrl, icono: Icons.format_italic,
+                BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_italic,
                     tooltip: 'Cursiva  (_texto_)', marcador: '_'),
-                _BotonFormato(ctrl: _descCtrl, icono: Icons.format_bold,
+                BotonFormatoTexto(ctrl: _descCtrl, icono: Icons.format_bold,
                     tooltip: 'Negrita  (**texto**)', marcador: '**'),
               ]),
               const SizedBox(height: 4),
               TextFormField(
                 controller: _descCtrl,
-                maxLines: 5,
+                // Crece con el texto: sin tope de líneas.
+                minLines: 5,
+                maxLines: null,
                 keyboardType: TextInputType.multiline,
                 textInputAction: TextInputAction.newline,
                 decoration: const InputDecoration(
@@ -1354,8 +1356,10 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
       }
     }
     opt('campo_isbn',        _isbnCtrl.text.trim());
+    opt('isbn',              _isbnCtrl.text.trim());    // alias raíz para web
     opt('campo_paginas',     _paginasCtrl.text.trim());
     opt('campo_formato',     _formatoCtrl.text.trim());
+    opt('formato',           _formatoCtrl.text.trim()); // alias raíz para web
     opt('campo_dimensiones', _dimensionesCtrl.text.trim());
     opt('campo_peso',        _pesoCtrl.text.trim());
     opt('peso',              _pesoCtrl.text.trim());
@@ -1380,52 +1384,6 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
 
 // ── Botón de formato inline (cursiva, negrita) para TextEditingController ────
 
-class _BotonFormato extends StatelessWidget {
-  final TextEditingController ctrl;
-  final IconData icono;
-  final String tooltip;
-  final String marcador;
-
-  const _BotonFormato({
-    required this.ctrl, required this.icono,
-    required this.tooltip, required this.marcador,
-  });
-
-  void _aplicar() {
-    final sel = ctrl.selection;
-    final txt = ctrl.text;
-    if (!sel.isValid) return;
-    final start = sel.start < 0 ? txt.length : sel.start;
-    final end   = sel.end   < 0 ? txt.length : sel.end;
-    final selected = txt.substring(start, end);
-    String nuevo;
-    int cursorPos;
-    if (selected.isEmpty) {
-      nuevo = '${txt.substring(0, start)}$marcador$marcador${txt.substring(end)}';
-      cursorPos = start + marcador.length;
-    } else {
-      nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
-      cursorPos = end + marcador.length * 2;
-    }
-    ctrl.value = ctrl.value.copyWith(
-      text: nuevo,
-      selection: TextSelection.collapsed(offset: cursorPos),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: tooltip,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(6),
-      onTap: _aplicar,
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Icon(icono, size: 16, color: const Color(0xFF64748B)),
-      ),
-    ),
-  );
-}
 
 // ── Selector de Colección editorial ──────────────────────────────────────────
 

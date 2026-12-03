@@ -64,6 +64,9 @@ class EmbargoCalculator {
     if (importeMensualMaximo != null) {
       // Tope = 0 → el juez ordena no embargar nada
       if (importeMensualMaximo <= 0) return 0;
+      // Tope positivo: nunca más de lo que fija el juzgado (ni del máximo LEC).
+      // Antes se ignoraba y se embargaba el máximo legal.
+      return maxLec.clamp(0.0, importeMensualMaximo).toDouble();
     }
     return maxLec;
   }

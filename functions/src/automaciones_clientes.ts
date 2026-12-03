@@ -22,6 +22,8 @@ import * as functions from "firebase-functions/v2";
 import * as admin from "firebase-admin";
 import { enviarNotificacionEmpresa } from "./utils/notificaciones";
 import { enviarBienvenida } from "./resend_service";
+import { registrarEnvioEmail } from "./utils/saludEnvios";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 
 const db     = admin.firestore();
 const REGION = "europe-west1";
@@ -166,69 +168,6 @@ export const onNuevoClienteCRM = functions.firestore.onDocumentCreated(
   }
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-// B1. RESERVA CREADA directamente como CONFIRMADA (TPV, manual staff)
-// ─────────────────────────────────────────────────────────────────────────────
-export const onReservaCreatedCRM = functions.firestore.onDocumentCreated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const data = event.data?.data();
-    if (!data) return;
-    if (data.estado !== "CONFIRMADA") return; // las pendientes se procesan en onUpdate
-
-    await _procesarReservaCRM(event.params.empresaId, event.params.reservaId, data, "reserva");
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// B2. RESERVA ONLINE que pasa de PENDIENTE → CONFIRMADA
-// ─────────────────────────────────────────────────────────────────────────────
-export const onReservaCRM = functions.firestore.onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const antes   = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-    if (antes.estado === "CONFIRMADA" || despues.estado !== "CONFIRMADA") return;
-    if (despues.crm_procesada === true) return; // evitar doble proceso
-
-    await _procesarReservaCRM(event.params.empresaId, event.params.reservaId, despues, "reserva");
-  }
-);
-
-async function _procesarReservaCRM(
-  empresaId: string,
-  reservaId: string,
-  data: FirebaseFirestore.DocumentData,
-  origen: string
-): Promise<void> {
-  const nombre   = ((data.nombre_cliente || data.cliente || data.usuario_nombre || "") as string).trim();
-  const correo   = (data.email_cliente   || data.usuario_email   || null) as string | null;
-  const telefono = (data.telefono_cliente || null) as string | null;
-
-  if (!nombre) return;
-
-  const esNuevo = !(await _clienteExiste(empresaId, nombre, correo, telefono));
-
-  const clienteId = await buscarOCrearCliente({ empresaId, nombre, correo, telefono, origen });
-  if (!clienteId) return;
-
-  await db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId).update({
-    numero_reservas:   admin.firestore.FieldValue.increment(1),
-    ultima_visita:     admin.firestore.FieldValue.serverTimestamp(),
-    ultima_reserva_id: reservaId,
-  });
-
-  // Marcar para evitar reproceso
-  await db.collection("empresas").doc(empresaId).collection("reservas").doc(reservaId)
-    .update({ crm_procesada: true });
-
-  if (esNuevo) {
-    await notifNuevoCliente({ empresaId, clienteId, nombre, origen: "reserva" });
-  }
-
-  functions.logger.info(`[CRM] Reserva ${reservaId} → cliente ${clienteId} (+1 reserva)`);
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // C. PEDIDO WEB / APP / TPV (empresas/{id}/pedidos)
@@ -389,6 +328,7 @@ export const recalcularStatsCliente = functions.https.onCall(
     if (!empresaId || !clienteId) {
       throw new functions.https.HttpsError("invalid-argument", "empresaId y clienteId obligatorios");
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const clienteDoc = await db
       .collection("empresas").doc(empresaId)
@@ -439,10 +379,13 @@ export const recalcularStatsCliente = functions.https.onCall(
     }
 
     // Reservas confirmadas (collectionGroup)
-    const rSnap = await db.collectionGroup("reservas")
-      .where("nombre_cliente", "==", cData.nombre)
-      .where("estado", "==", "CONFIRMADA").get();
-    numReservas = rSnap.size;
+    // Solo reservas de ESTA empresa vinculadas a este cliente (cliente_id),
+    // confirmadas o completadas, en cualquier formato de estado.
+    const rSnap = await db.collection("empresas").doc(empresaId)
+      .collection("reservas").where("cliente_id", "==", clienteId).get();
+    numReservas = rSnap.docs.filter((r) =>
+      ["confirmada", "completada"].includes(String(r.data().estado ?? "").toLowerCase())
+    ).length;
 
     await db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId).update({
       total_gastado:   totalGastado,
@@ -459,7 +402,8 @@ export const recalcularStatsCliente = functions.https.onCall(
 // H. ENVIAR EMAIL DE BIENVENIDA A NUEVO CLIENTE — callable
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarEmailBienvenidaCliente = functions.https.onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     if (!request.auth?.uid) {
       throw new functions.https.HttpsError("unauthenticated", "No autenticado");
@@ -468,6 +412,8 @@ export const enviarEmailBienvenidaCliente = functions.https.onCall(
     if (!empresaId || !clienteId) {
       throw new functions.https.HttpsError("invalid-argument", "empresaId y clienteId son obligatorios");
     }
+    // Solo usuarios de la empresa (o admins de plataforma).
+    await verificarAuthYEmpresa(request, empresaId);
 
     const [clienteDoc, empresaDoc] = await Promise.all([
       db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId).get(),
@@ -488,11 +434,20 @@ export const enviarEmailBienvenidaCliente = functions.https.onCall(
     const perfil = (e.perfil ?? {}) as Record<string, string>;
     const empresaNombre = (e.nombre_empresa ?? perfil.nombre_empresa ?? e.nombre ?? "Tu empresa") as string;
 
-    await enviarBienvenida({
+    const envio = await enviarBienvenida({
       to: correo,
       clienteNombre: (c.nombre ?? "Cliente") as string,
       empresaNombre,
+      empresaId,
     });
+    const ok = await registrarEnvioEmail({
+      funcion: "enviarEmailBienvenidaCliente", tipo: "bienvenida_cliente", destinatario: correo,
+      resultado: envio, empresaId, ref: clienteDoc.ref, campo: "emailBienvenida",
+    });
+    // Antes se marcaba como enviado y se devolvía éxito aunque Resend fallara.
+    if (!ok) {
+      throw new functions.https.HttpsError("internal", `No se pudo enviar el email: ${envio.error || "error de Resend"}`);
+    }
 
     await db.collection("empresas").doc(empresaId).collection("clientes").doc(clienteId)
       .update({ email_bienvenida_enviado: true, email_bienvenida_enviado_en: admin.firestore.FieldValue.serverTimestamp() });

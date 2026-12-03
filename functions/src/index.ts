@@ -1,4 +1,5 @@
 import * as admin from "firebase-admin";
+import { ORIGENES_INTERNOS, registrarActividad } from "./utils/actividad";
 import {
   onDocumentCreated,
   onDocumentUpdated,
@@ -7,8 +8,9 @@ import {
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
 import Stripe from "stripe";
-import { enviarPdfGenerico, enviarConfirmacionReserva, enviarCancelacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado } from "./resend_service";
-import { enviarRecordatoriosCitas } from "./recordatoriosCitas";
+import { enviarPdfGenerico, enviarEmail, enviarConfirmacionReserva, enviarNotificacionContactoWeb, enviarRespuestaContactoWeb, enviarNotificacionPedidoEnviado, replyToFluix } from "./resend_service";
+import { registrarEnvioEmail, registrarIncidencia, resultadoDeError } from "./utils/saludEnvios";
+import { leerReserva, formatearFechaHora } from "./reservas/modelo";
 import { onTareaAsignada } from "./notificacionesTareas";
 import {
   scheduledGenerarTareasRecurrentes,
@@ -19,7 +21,8 @@ import {
 } from "./tareasFunciones";
 import { scheduledAlertaCertificado } from "./alertaCertificado";
 export { onNuevaAlertaDespacho, enviarAlertaPruebaDespacho } from "./despachoEmergencias";
-import { verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
+import { escapeHtml } from "./utils/html";
+import { verificarAdminEmpresa, verificarAuth, verificarAuthYEmpresa, verificarPropietarioPlataforma } from "./utils/authGuard";
 import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
 import fetch from "node-fetch";
@@ -46,24 +49,23 @@ export {
   evaluarTrofeosFidelidad,
   fanNumero1Job,
 } from "./trofeos";
-export { onInvitacionCreada } from "./invitaciones";
+export { onInvitacionCreada, aceptarInvitacion, verInvitacion } from "./invitaciones";
+export { moverAvisosInformativos } from "./utils/actividad";
 export { sendResetPasswordEmail } from "./resetPassword";
 export { crearEmpleadoConCredenciales } from "./crearEmpleado";
 export { asignarAdminPlataforma } from "./adminClaims";
+// ── RESERVAS: puerta única de entrada + canal único de avisos ──
+export { confirmarReserva, rechazarReserva } from "./notificacionesReservas";
+export { crearReserva, crearReservaWeb, vincularMisReservas } from "./reservas/crearReserva";
+export { notificarReserva } from "./reservas/notificarReserva";
+export { disponibilidadReservas, huecosReservaWeb } from "./reservas/huecos";
+export { recordatoriosReservas } from "./reservas/recordatorios";
+// ── SECRETOS: certificado VeriFactu y WhatsApp en Secret Manager ──
+export { guardarCertificadoVerifactu, eliminarCertificadoVerifactu } from "./certificadoVerifactu";
+export { guardarCredencialesWhatsApp } from "./whatsappCredenciales";
+// ── Perfil público del equipo (Explorar) sin datos personales ──
+export { sincronizarProfesionalUsuario, sincronizarProfesionalEmpleado } from "./profesionalesPublicos";
 export {
-  onNuevaReservaEmail,
-  onNuevaNotificacionReserva,
-  confirmarReserva,
-  rechazarReserva,
-  onReservaEstadoCambiadoEmail,
-} from "./notificacionesReservas";
-export {
-  onReservaPublicaCreada,
-  gestionarReservaPublica,
-  expirarReservasPublicas,
-} from "./reservasPublicas";
-export {
-  onReservaCompletada,
   onValoracionWrite,
   onValoracionBaja,
   eliminarValoracion,
@@ -75,25 +77,22 @@ export {
   verificarCaducidadSellos,
 } from "./fidelizacion";
 export {
-  onReservaConfirmadaCliente,
-  onReservaCanceladaCliente,
-  recordatorioReservaCliente,
   onFlashSlotClienteNotif,
   onPromocionClienteNotif,
-  onReservaCompletadaValoracion,
   procesarSolicitudesValoracion,
   onSelloFidelizacionInApp,
   onBienvenidaClienteNuevo,
 } from "./notificaciones_cliente";
 export {
   onNuevoClienteCRM,
-  onReservaCreatedCRM,
-  onReservaCRM,
   onPedidoCRM,
   onPedidoWhatsAppCRM,
   onFacturaCRM,
   onFacturaAnuladaCRM,
   recalcularStatsCliente,
+  // La app la llama (Clientes → email de bienvenida) pero no se exportaba,
+  // así que no estaba desplegada y el email nunca salía.
+  enviarEmailBienvenidaCliente,
 } from "./automaciones_clientes";
 export {
   purgeEventoCdn,
@@ -103,6 +102,7 @@ export {
 export {
   onAcentuarteCatalogoCambio,
   onAcentuarteAutoresCambio,
+  onAcentuarteOrdenAutoresCambio,
   onAcentuarteBlogCambio,
   regenerarCacheAcentuarte,
 } from "./acentuarteCache";
@@ -126,11 +126,15 @@ export {
   onNuevoPedidoWeb,
   recuperarDireccionPedidoNazari,
   sincronizarPedidosNazari,
+  reenviarConfirmacionPedidoNazari,
 } from "./nazariEbooks";
 
-export { onJuanitaReservaEstadoCambiado } from "./juanitaReservasEmail";
 export { onNuevoPedidoWebNazariEmail } from "./nazariPedidoEmail";
 export { enviarResumenNazari } from "./nazariResumenEmail";
+
+// ── SALUD: detectar fallos silenciosos (emails, webhooks) ─────────────────────
+export { resendWebhook } from "./resendWebhook";
+export { informeSaludDiario } from "./informeSaludDiario";
 
 if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
@@ -296,18 +300,17 @@ export {
   resumenSemanalResenas,
 } from "./gmbRespuestas";
 
-// ── SECRETS via variables de entorno (.env o Firebase env config) ─────────
-// Valores reales: edita functions/.env (no subir a git)
-const stripeSecretKey             = { value: () => process.env.STRIPE_SECRET_KEY          ?? "" };
-const stripeSecretKeyTest         = { value: () => process.env.STRIPE_SECRET_KEY_TEST     ?? "" };
-const stripeWebhookSecret         = { value: () => process.env.STRIPE_WEBHOOK_SECRET      ?? "" };
-const stripeWebhookSecretTest     = { value: () => process.env.STRIPE_WEBHOOK_SECRET_TEST ?? "" };
-// Secret para webhooks de tiendas de clientes — puede ser el mismo o uno propio
-const stripeTiendaWebhookSecret   = { value: () => process.env.STRIPE_TIENDA_WEBHOOK_SECRET ?? process.env.STRIPE_WEBHOOK_SECRET ?? "" };
-// Resend API key — configurado en functions/.env como RESEND_API_KEY
+// ── SECRETOS (Secret Manager, declarados por función) ───────────────────────
+import {
+  RESEND_API_KEY, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, STRIPE_WEBHOOK_SECRET,
+  STRIPE_WEBHOOK_SECRET_TIENDA,
+} from "./config/secretos";
+import { listaSecretos, verificarEvento, responderEvento, API_VERSION, sesionCobrada } from "./stripe/webhookComun";
+const stripeSecretKey     = STRIPE_SECRET_KEY;
+const stripeSecretKeyTest = STRIPE_SECRET_KEY_TEST;
 
 // ── UTILIDADES ────────────────────────────────────────────────────────────────
-import { enviarNotificacionEmpresa } from "./utils/notificaciones";
+import { enviarNotificacionEmpresa, notificarPropietarioPlataforma } from "./utils/notificaciones";
 
 // ── CLOUD FUNCTIONS (v2 API) ──────────────────────────────────────────────────
 
@@ -439,136 +442,10 @@ export const publicarBlogsProgramados = onSchedule(
   }
 );
 
-/**
- * Helper compartido: procesa reserva/cita nueva → bandeja + push
- */
-async function procesarNuevaReservaOCita(
-  empresaId: string,
-  entidadId: string,
-  reserva: FirebaseFirestore.DocumentData,
-  coleccion: "reservas" | "citas"
-): Promise<void> {
-  const cliente    = reserva.nombre_cliente || reserva.cliente || "Cliente";
-  const telefonoVal = (reserva.telefono_cliente || reserva.telefono) as string | undefined;
-  const emailVal   = reserva.email_cliente || reserva.correo_cliente || reserva.email || (null as string | null);
-  const telefono   = telefonoVal ? ` · ${telefonoVal}` : "";
-
-  // Personas / comensales
-  const personas    = reserva.numero_personas || reserva.comensales || reserva.personas;
-  const personasStr = personas ? ` · ${personas} pers.` : "";
-
-  // Ubicación / zona
-  const ubicacion    = reserva.ubicacion || reserva.zona || "";
-  const ubicacionStr = ubicacion
-    ? ` · ${ubicacion === "terraza" ? "🌿 Terraza" : ubicacion === "salon" ? "🏠 Salón" : ubicacion}`
-    : "";
-
-  // Alérgenos — acepta bool true o string "si"
-  const alergenosRaw  = reserva.alergenos;
-  const tieneAlergenos = alergenosRaw === true || alergenosRaw === "si";
-  const alergenosDetalle = (reserva.alergenos_detalle || reserva.detalle_alergenos || "") as string;
-  const alergenosStr = tieneAlergenos
-    ? ` · ⚠️ Alérgenos${alergenosDetalle ? ": " + alergenosDetalle : ""}`
-    : "";
-
-  const servicio = reserva.servicio || "";
-
-  // Campos adicionales genéricos: cualquier campo extra del documento
-  const extraCampos: string[] = [];
-  const camposGenericosCandidatos = ["zona_mesa", "tipo_menu", "ocasion", "habitacion", "preferencias"];
-  for (const c of camposGenericosCandidatos) {
-    const v = reserva[c];
-    if (v && typeof v === "string" && v.trim()) extraCampos.push(v.trim());
-  }
-  const extrasStr = extraCampos.length ? ` · ${extraCampos.join(" · ")}` : "";
-
-  const fechaHoraRaw = reserva.fecha_hora;
-  let fechaHora = "Fecha pendiente";
-  if (fechaHoraRaw) {
-    if (typeof fechaHoraRaw === "string") {
-      fechaHora = fechaHoraRaw.replace("T", " a las ").substring(0, 19);
-    } else if (typeof fechaHoraRaw.toDate === "function") {
-      fechaHora = fechaHoraRaw.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-    } else if (fechaHoraRaw._seconds !== undefined) {
-      fechaHora = new Date(fechaHoraRaw._seconds * 1000).toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-    }
-  } else if (reserva.fecha?.toDate) {
-    fechaHora = reserva.fecha.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-
-  const emoji = coleccion === "citas" ? "💈" : "📅";
-  const label = coleccion === "citas" ? "Nueva Cita" : "Nueva Reserva";
-  const titulo = `${emoji} ${label}`;
-  const cuerpo = `${cliente}${telefono}${personasStr}${ubicacionStr} — ${fechaHora}${servicio ? " · " + servicio : ""}${alergenosStr}${extrasStr}`;
-
-  // 1. Guardar en bandeja in-app (con todos los campos extra)
-  await db.collection("notificaciones").doc(empresaId).collection("items").add({
-    titulo,
-    cuerpo,
-    tipo: "reservaNueva",
-    timestamp: admin.firestore.FieldValue.serverTimestamp(),
-    leida: false,
-    modulo_destino: coleccion,
-    entidad_id: entidadId,
-    remitente_nombre:    cliente !== "Cliente" ? cliente : null,
-    remitente_telefono:  telefonoVal || null,
-    remitente_email:     emailVal,
-    // Campos extra para la bandeja
-    ubicacion:           ubicacion || null,
-    personas:            personas !== undefined && personas !== null ? String(personas) : null,
-    alergenos:           tieneAlergenos,
-    alergenos_detalle:   tieneAlergenos && alergenosDetalle ? alergenosDetalle : null,
-  });
-
-  // 2. Enviar push FCM
-  await enviarNotificacionEmpresa(
-    empresaId,
-    titulo,
-    cuerpo,
-    { tipo: "nueva_reserva", reserva_id: entidadId, coleccion }
-  );
-
-  console.log(`✅ ${label} guardada en bandeja y push enviado — empresa ${empresaId}`);
-}
-
-/**
- * 1. NUEVA RESERVA — Unificada (cubre tanto citas TPV como reservas B2C)
- */
-export const onNuevaReserva = onDocumentCreated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION },
-  async (event) => {
-    const reserva = event.data?.data();
-    if (!reserva) return;
-
-    // Determinar el tipo de notificación según el origen
-    const coleccion = reserva.origen === 'tpv_peluqueria' ? 'citas' : 'reservas';
-
-    await procesarNuevaReservaOCita(
-      event.params.empresaId,
-      event.params.reservaId,
-      reserva,
-      coleccion
-    );
-  }
-);
+// Reserva nueva → reservas/notificarReserva.ts (canal único de avisos)
 
 // ⛔ onNuevaCita ELIMINADA — ahora todo se maneja en reservas/ unificadas
 
-// ── HELPER: formatea fecha de reserva para emails ─────────────────────────────
-function _formatearFechaReserva(reserva: FirebaseFirestore.DocumentData): string {
-  const raw = reserva.fecha_hora || reserva.fecha;
-  if (!raw) return "Fecha pendiente";
-  if (typeof raw === "string") {
-    return raw.replace("T", " a las ").substring(0, 16);
-  }
-  if (typeof raw.toDate === "function") {
-    return raw.toDate().toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-  if (raw._seconds !== undefined) {
-    return new Date(raw._seconds * 1000).toLocaleString("es-ES", { timeZone: "Europe/Madrid" });
-  }
-  return "Fecha pendiente";
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FORMULARIO DE CONTACTO WEB
@@ -644,19 +521,20 @@ export const onNuevoMensajeContacto = onDocumentCreated(
 
     // ── 3. Email al empresario ────────────────────────────────────────────────
     if (empresa.email) {
-      try {
-        await enviarNotificacionContactoWeb({
-          emailEmpresario: empresa.email,
-          empresaNombre: empresa.nombre,
-          nombreRemitente: nombre,
-          emailRemitente: msg.email || "",
-          telefonoRemitente: msg.telefono || "",
-          asunto,
-          mensajeTexto: msg.mensaje || "",
-        });
-      } catch (e) {
-        console.error("onNuevoMensajeContacto email error:", e);
-      }
+      const r = await enviarNotificacionContactoWeb({
+        emailEmpresario: empresa.email,
+        empresaNombre: empresa.nombre,
+        nombreRemitente: nombre,
+        emailRemitente: msg.email || "",
+        telefonoRemitente: msg.telefono || "",
+        asunto,
+        mensajeTexto: msg.mensaje || "",
+      }).catch(resultadoDeError);
+      await registrarEnvioEmail({
+        funcion: "onNuevoMensajeContacto", tipo: "aviso_contacto_web",
+        destinatario: empresa.email, resultado: r, empresaId,
+        ref: event.data?.ref, campo: "emailAvisoEmpresa",
+      });
     }
   }
 );
@@ -691,7 +569,7 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
 
     try {
       const esNazari = empresaId === "0PoomHYDUJf5w8tDFRLhFi9iURF3";
-      await enviarRespuestaContactoWeb({
+      const r = await enviarRespuestaContactoWeb({
         emailRemitente,
         nombreRemitente: despues.nombre || "Visitante",
         empresaNombre: empresa.nombre,
@@ -700,32 +578,15 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
         respuestaTexto: respuesta,
         firmaNombre: esNazari ? "Alejandro Santiago" : undefined,
         firmaCargo: esNazari ? "Director de Editorial Nazarí" : undefined,
+        empresaId,
       });
-      console.log(`✅ Respuesta enviada a ${emailRemitente}`);
+      await registrarEnvioEmail({
+        funcion: "onMensajeContactoRespondido", tipo: "respuesta_contacto_web",
+        destinatario: emailRemitente, resultado: r, empresaId,
+        ref: event.data!.after.ref, campo: "emailRespuesta",
+      });
     } catch (e) {
       console.error("onMensajeContactoRespondido email error:", e);
-    }
-  }
-);
-
-// ── TEST EMAIL (temporal — quitar tras diagnosticar) ──────────────────────────
-export const testEmail = onRequest(
-  { region: REGION, cors: true },
-  async (req, res) => {
-    if (req.method !== "POST") { res.status(405).send("POST only"); return; }
-    const to = req.body?.to || "sacoor80@gmail.com";
-    try {
-      const apiKey = process.env.RESEND_API_KEY || "";
-      if (!apiKey) { res.json({ ok: false, error: "RESEND_API_KEY not set" }); return; }
-      const result = await enviarPdfGenerico({
-        from: "Editorial Nazarí <noreply@fluixtech.com>",
-        to,
-        subject: "Test email desde Cloud Functions",
-        html: `<p>Email de prueba enviado desde la función. API Key presente: ${apiKey.length > 0 ? 'SÍ ('+apiKey.slice(0,8)+'...)' : 'NO'}</p>`,
-      });
-      res.json({ ok: result.exito, id: result.id, error: result.error });
-    } catch (e: any) {
-      res.json({ ok: false, error: e.message });
     }
   }
 );
@@ -738,7 +599,8 @@ export const testEmail = onRequest(
 // 3. Actualiza estado → 'enviada' | 'fallida' + total_enviados
 
 export const enviarCampanaEmail = onDocumentUpdated(
-  { document: "empresas/{empresaId}/campanas_email/{campanaId}", region: REGION },
+  // RESEND_API_KEY: sin ella ninguna campaña llegaba a enviarse.
+  { document: "empresas/{empresaId}/campanas_email/{campanaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes   = event.data?.before.data();
     const despues = event.data?.after.data();
@@ -756,7 +618,6 @@ export const enviarCampanaEmail = onDocumentUpdated(
     const destinatariosManual: string[] = (despues.destinatarios_manual as string[]) || [];
 
     const empresa = await _getDatosEmpresa(empresaId);
-    const fromEmail = `${empresa.nombre} <noreply@fluixtech.com>`;
 
     // Convertir saltos de línea a <br> si el contenido no tiene tags HTML
     const tieneHtml = /<[a-z][\s\S]*>/i.test(contenidoRaw);
@@ -856,21 +717,29 @@ export const enviarCampanaEmail = onDocumentUpdated(
 
     // Envío en lotes de 10
     let enviados = 0;
+    const errores: string[] = [];
     const LOTE = 10;
     for (let i = 0; i < emails.length; i += LOTE) {
       const lote = emails.slice(i, i + LOTE);
-      await Promise.allSettled(lote.map(to =>
-        enviarPdfGenerico({ from: fromEmail, to, subject: asunto, html: contenidoHtml })
-          .then(r => { if (r.exito) enviados++; })
-          .catch(() => {})
-      ));
+      await Promise.allSettled(lote.map(async (to) => {
+        const r = await enviarPdfGenerico({ from: empresa.nombre, empresaId, to, subject: asunto, html: contenidoHtml })
+          .catch(resultadoDeError);
+        await registrarEnvioEmail({
+          funcion: "enviarCampanaEmail", tipo: "campana", destinatario: to, resultado: r, empresaId,
+        });
+        if (r.exito) enviados++;
+        else errores.push(`${to}: ${r.error || "error"}`);
+      }));
       // Pausa breve entre lotes para no saturar Resend
       if (i + LOTE < emails.length) await new Promise(r => setTimeout(r, 500));
     }
 
     await campanaRef.update({
-      estado:          "enviada",
+      // Antes quedaba "enviada" aunque no saliera ningún email.
+      estado:          enviados === 0 ? "fallida" : "enviada",
       total_enviados:  enviados,
+      total_fallidos:  errores.length,
+      ...(errores.length ? { error_mensaje: errores.slice(0, 5).join(" | ") } : {}),
       fecha_envio:     admin.firestore.FieldValue.serverTimestamp(),
       fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -891,171 +760,7 @@ async function _getDatosEmpresa(empresaId: string): Promise<{ nombre: string; em
   }
 }
 
-/**
- * 2a. RESERVA CONFIRMADA — envía push a la empresa + email de confirmación al cliente
- */
-export const onReservaConfirmada = onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const empresaId = event.params.empresaId;
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-
-    // Solo cuando cambia a CONFIRMADA
-    if (antes.estado === despues.estado || despues.estado !== "CONFIRMADA") return;
-
-    const cliente   = despues.nombre_cliente || despues.cliente || "Cliente";
-    const fechaHora = _formatearFechaReserva(despues);
-    const servicio  = despues.servicio || "";
-    const emailCliente = despues.email_cliente || despues.correo_cliente || despues.email || null;
-
-    // 1. Push a la empresa (confirmación interna)
-    const cuerpo = `${cliente} — ${fechaHora}${servicio ? " · " + servicio : ""}`;
-    await db.collection("notificaciones").doc(empresaId).collection("items").add({
-      titulo: "✅ Reserva Confirmada",
-      cuerpo,
-      tipo: "reservaConfirmada",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-      leida: false,
-      modulo_destino: "reservas",
-      entidad_id: event.params.reservaId,
-      remitente_nombre: cliente !== "Cliente" ? cliente : null,
-      remitente_telefono: despues.telefono_cliente || null,
-      remitente_email: emailCliente,
-    });
-
-    await enviarNotificacionEmpresa(
-      empresaId,
-      "✅ Reserva Confirmada",
-      cuerpo,
-      { tipo: "reserva_confirmada", reserva_id: event.params.reservaId }
-    );
-
-    // 2. Push in-app al cliente (si hizo la reserva desde la app con uid)
-    const clienteUid = despues.cliente_uid || despues.usuario_uid || null;
-    if (clienteUid) {
-      try {
-        const clienteDoc = await db.collection("usuarios").doc(clienteUid).get();
-        const tokenCliente = clienteDoc.data()?.token_dispositivo as string | undefined;
-        const msgCliente = `Tu reserva en [negocio] está confirmada para el ${fechaHora}${servicio ? " · " + servicio : ""}`;
-        // Bandeja del cliente (usa su uid como empresaId en su colección personal)
-        await db.collection("notificaciones_cliente").doc(clienteUid).collection("items").add({
-          titulo: "✅ Reserva confirmada",
-          cuerpo: msgCliente,
-          tipo: "reservaConfirmada",
-          modulo_destino: "reservas",
-          entidad_id: event.params.reservaId,
-          empresa_id: empresaId,
-          timestamp: admin.firestore.FieldValue.serverTimestamp(),
-          leida: false,
-        });
-        if (tokenCliente) {
-          await messaging.send({
-            token: tokenCliente,
-            notification: { title: "✅ Reserva confirmada", body: msgCliente },
-            data: { tipo: "reserva_confirmada", empresa_id: empresaId, reserva_id: event.params.reservaId },
-            apns: { payload: { aps: { sound: "default", badge: 1 } } },
-          });
-        }
-      } catch (e) { console.warn("⚠️ Push cliente reserva confirmada:", e); }
-    }
-
-    // 3. Email al cliente si tiene correo
-    if (emailCliente) {
-      try {
-        const empresa = await _getDatosEmpresa(empresaId);
-        const personas = despues.numero_personas || despues.personas;
-        const zona = despues.zona || "";
-
-        await enviarConfirmacionReserva({
-          to: emailCliente,
-          clienteNombre: cliente,
-          empresaNombre: empresa.nombre,
-          fechaHora,
-          personas: personas ? String(personas) : undefined,
-          servicio: servicio || undefined,
-          zona: zona || undefined,
-          notas: despues.notas || undefined,
-          fromEmail: empresa.email || undefined,
-        });
-        console.log(`✅ Email confirmación reserva enviado a ${emailCliente}`);
-      } catch (emailErr: any) {
-        console.error("❌ Error enviando email confirmación reserva:", emailErr.message);
-      }
-    } else {
-      console.log(`ℹ️ Reserva ${event.params.reservaId} confirmada sin email de cliente`);
-    }
-  }
-);
-
-/**
- * 2b. RESERVA CANCELADA — notifica a la empresa + email de cancelación al cliente
- */
-export const onReservaCancelada = onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const empresaId = event.params.empresaId;
-    const antes = event.data?.before.data();
-    const despues = event.data?.after.data();
-    if (!antes || !despues) return;
-
-    if (antes.estado === despues.estado || despues.estado !== "CANCELADA") {
-      return;
-    }
-
-    const cliente   = despues.nombre_cliente || despues.cliente || "Cliente";
-    const servicio  = despues.servicio || "";
-    const fechaHora = _formatearFechaReserva(despues);
-    const cuerpo    = `${cliente} — ${fechaHora}${servicio ? " · " + servicio : ""}`;
-    const emailCliente = despues.email_cliente || despues.correo_cliente || despues.email || null;
-
-    // 1. Bandeja + push a la empresa
-    await db.collection("notificaciones").doc(empresaId).collection("items").add({
-      titulo: "❌ Reserva Cancelada",
-      cuerpo,
-      tipo: "reservaCancelada",
-      timestamp: admin.firestore.FieldValue.serverTimestamp(),
-      leida: false,
-      modulo_destino: "reservas",
-      entidad_id: event.params.reservaId,
-      remitente_nombre: cliente !== "Cliente" ? cliente : null,
-      remitente_telefono: despues.telefono_cliente || null,
-      remitente_email: emailCliente,
-    });
-
-    await enviarNotificacionEmpresa(
-      empresaId,
-      "❌ Reserva Cancelada",
-      cuerpo,
-      { tipo: "reserva_cancelada", reserva_id: event.params.reservaId }
-    );
-
-    // 2. Email al cliente si tiene correo
-    if (emailCliente) {
-      try {
-        const empresa = await _getDatosEmpresa(empresaId);
-        const personas = despues.numero_personas || despues.personas;
-
-        await enviarCancelacionReserva({
-          to: emailCliente,
-          clienteNombre: cliente,
-          empresaNombre: empresa.nombre,
-          fechaHora,
-          personas: personas ? String(personas) : undefined,
-          servicio: servicio || undefined,
-          motivoCancelacion: despues.motivo_cancelacion || undefined,
-          fromEmail: empresa.email || undefined,
-        });
-        console.log(`✅ Email cancelación reserva enviado a ${emailCliente}`);
-      } catch (emailErr: any) {
-        console.error("❌ Error enviando email cancelación reserva:", emailErr.message);
-      }
-    } else {
-      console.log(`ℹ️ Reserva ${event.params.reservaId} cancelada sin email de cliente`);
-    }
-  }
-);
+// Confirmación / cancelación → reservas/notificarReserva.ts (canal único de avisos)
 
 /**
  * 2c. REENVÍO MANUAL de confirmación de reserva (callable desde la app)
@@ -1070,6 +775,7 @@ export const reenviarConfirmacionReserva = onCall(
     if (!empresaId || !reservaId) {
       throw new HttpsError("invalid-argument", "Faltan empresaId o reservaId");
     }
+    await verificarAuthYEmpresa(request, empresaId);
 
     const snap = await db
       .collection("empresas").doc(empresaId)
@@ -1077,26 +783,31 @@ export const reenviarConfirmacionReserva = onCall(
     if (!snap.exists) {
       throw new HttpsError("not-found", "Reserva no encontrada");
     }
-    const d = snap.data()!;
-    const emailCliente = d.email_cliente || d.correo_cliente || d.email || null;
-    if (!emailCliente) {
+    const r = leerReserva(snap.data()!);
+    if (!r.email) {
       throw new HttpsError("failed-precondition", "La reserva no tiene email de cliente");
     }
-
-    const cliente = d.nombre_cliente || d.cliente || "Cliente";
     const empresa = await _getDatosEmpresa(empresaId);
 
-    await enviarConfirmacionReserva({
-      to: emailCliente,
-      clienteNombre: cliente,
-      empresaNombre: empresa.nombre,
-      fechaHora: _formatearFechaReserva(d),
-      personas: (d.numero_personas || d.personas) ? String(d.numero_personas || d.personas) : undefined,
-      servicio: d.servicio || undefined,
-      zona: d.zona || undefined,
-      notas: d.notas || undefined,
-      fromEmail: empresa.email || undefined,
+    // Remitente noreply@fluixtech.com (dominio verificado en Resend)
+    const envio = await enviarConfirmacionReserva({
+      to: r.email,
+      clienteNombre: r.nombre || "Cliente",
+      empresaNombre: r.negocioNombre ?? empresa.nombre,
+      fechaHora: formatearFechaHora(r.fechaHora),
+      personas: r.personas ?? undefined,
+      servicio: r.servicio ?? undefined,
+      zona: r.zona ?? undefined,
+      notas: r.mensajeNegocio ?? undefined,
+      empresaId,
     });
+    const ok = await registrarEnvioEmail({
+      funcion: "reenviarConfirmacionReserva", tipo: "confirmacion_reserva",
+      destinatario: r.email, resultado: envio, empresaId,
+      ref: snap.ref, campo: "emailConfirmacion",
+    });
+    // Antes devolvía éxito aunque Resend rechazara el email.
+    if (!ok) throw new HttpsError("internal", `No se pudo enviar el email: ${envio.error || "error de Resend"}`);
 
     return { exito: true };
   }
@@ -1200,6 +911,15 @@ export const onNuevoPedido = onDocumentCreated(
 
     const cuerpo   = `${cliente} — €${(total as number).toFixed(2)} (vía ${origen})`;
 
+    // Pedido creado por el propio negocio (app, TPV, caja): solo actividad.
+    if (ORIGENES_INTERNOS.has(String(origen))) {
+      await registrarActividad(empresaId, {
+        tipo: "pedido_interno", titulo: "📦 Pedido registrado", cuerpo,
+        modulo: "pedidos", entidadId: event.params.pedidoId,
+      });
+      return;
+    }
+
     // Guardar en bandeja in-app
     await db.collection("notificaciones").doc(empresaId).collection("items").add({
       titulo:             "📦 Nuevo Pedido",
@@ -1227,7 +947,8 @@ export const onNuevoPedido = onDocumentCreated(
  * 4b. PEDIDO ENVIADO → email al cliente con resumen de envío
  */
 export const onPedidoEstadoCambiado = onDocumentUpdated(
-  { document: "empresas/{empresaId}/pedidos/{pedidoId}", region: REGION },
+  // RESEND_API_KEY: sin ella no se podía enviar ningún email desde aquí.
+  { document: "empresas/{empresaId}/pedidos/{pedidoId}", region: REGION, secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const antes  = event.data?.before.data();
     const despues = event.data?.after.data();
@@ -1253,20 +974,32 @@ export const onPedidoEstadoCambiado = onDocumentUpdated(
     }));
 
     try {
-      await enviarNotificacionPedidoEnviado({
+      // Remitente verificado en Resend (noreply@fluixtech.com); las respuestas
+      // van al correo de la empresa. Con el correo de la empresa como remitente
+      // Resend rechazaba el envío si su dominio no estaba verificado.
+      const r = await enviarNotificacionPedidoEnviado({
         to:            correo,
         clienteNombre: String(despues.cliente_nombre || "Cliente"),
         empresaNombre: empresa.nombre,
-        fromEmail:     empresa.email || undefined,
+        empresaId:     event.params.empresaId,
         numeroTicket:  Number(despues.numero_ticket || 0),
         lineas,
         total:         Number(despues.total || 0),
         direccionEnvio: (despues.direccion_envio as string | null) || null,
         notasEnvio:    String(despues.notas_envio || ""),
       });
-      console.log(`📧 Email de envío enviado a ${correo} (pedido ${event.params.pedidoId})`);
+      await registrarEnvioEmail({
+        funcion: "onPedidoEstadoCambiado", tipo: "pedido_enviado",
+        destinatario: correo, resultado: r, empresaId,
+        ref: event.data!.after.ref, campo: "emailEnvio",
+      });
     } catch (e) {
-      console.warn("⚠️ Error enviando email de envío:", e);
+      console.error("❌ Error enviando email de envío:", e);
+      await registrarEnvioEmail({
+        funcion: "onPedidoEstadoCambiado", tipo: "pedido_enviado",
+        destinatario: correo, resultado: resultadoDeError(e), empresaId,
+        ref: event.data!.after.ref, campo: "emailEnvio",
+      });
     }
   }
 );
@@ -1508,19 +1241,15 @@ export const verificarSuscripciones = onSchedule(
     // ── AVISO A LA PLATAFORMA: un resumen diario con los cobros por reclamar ──
     if (avisosPlataforma.length > 0) {
       try {
-        const admins = await db.collection("usuarios").where("es_plataforma_admin", "==", true).get();
         const titulo = `💶 Cobros: ${avisosPlataforma.length} empresa${avisosPlataforma.length !== 1 ? "s" : ""} por vencer o vencidas`;
         const cuerpo = avisosPlataforma.slice(0, 10).join("\n") +
           (avisosPlataforma.length > 10 ? `\n… y ${avisosPlataforma.length - 10} más` : "");
-        for (const adminDoc of admins.docs) {
-          // Las notificaciones cuelgan del empresa_id del usuario (o de su uid).
-          const destino = (adminDoc.data().empresa_id as string) || adminDoc.id;
-          await enviarNotificacionEmpresa(destino, titulo, cuerpo, { tipo: "cobros_plataforma" });
-          await db.collection("notificaciones").doc(destino).collection("items").add({
-            titulo, cuerpo, tipo: "suscripcionPorVencer", modulo_destino: "",
-            timestamp: admin.firestore.FieldValue.serverTimestamp(), leida: false,
-          });
-        }
+        // Solo al propietario de Fluix (antes iba a la empresa de cada admin).
+        await notificarPropietarioPlataforma({
+          titulo, cuerpo,
+          bandeja: { tipo: "suscripcionPorVencer" },
+          data: { tipo: "cobros_plataforma" },
+        });
       } catch (error) {
         console.error("❌ Error avisando a la plataforma de cobros:", error);
       }
@@ -1969,14 +1698,14 @@ export const inicializarEmpresa = onCall(
   { region: REGION },
   async (request) => {
     try {
-      // ── AUTH GUARD ──
-      verificarAuth(request);
-
       const { empresaId, nombre, dominio, telefono, direccion } = request.data;
 
       if (!empresaId) {
         throw new HttpsError("invalid-argument", "empresaId es requerido");
       }
+
+      // ── AUTH GUARD: solo miembros de ESA empresa ──
+      await verificarAuthYEmpresa(request, empresaId);
 
       const empresaRef = db.collection("empresas").doc(empresaId);
 
@@ -2013,6 +1742,7 @@ export const inicializarEmpresa = onCall(
         empresaId,
       };
     } catch (error) {
+      if (error instanceof HttpsError) throw error; // p. ej. permission-denied
       console.error("❌ Error inicializando empresa:", error);
       throw new HttpsError(
         "internal",
@@ -2037,81 +1767,55 @@ export const crearEmpresaHTTP = onRequest(
 
 // ── STRIPE WEBHOOK (v2 onRequest) ─────────────────────────────────────────────
 
+/** Cobros de la cuenta de Fluix que son pedidos de Editorial Nazarí. */
+const TIPOS_NAZARI = new Set(["pedido_nazari", "pack_nazari"]);
+
+// Destino en Stripe (cuenta de Fluix):
+//   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhook
+// Eventos: checkout.session.completed, checkout.session.async_payment_succeeded,
+//          payment_intent.succeeded, invoice.paid,
+//          customer.subscription.updated, customer.subscription.deleted
+// Secreto de firma: STRIPE_WEBHOOK_SECRET ("whsec_live[,whsec_test]").
 export const stripeWebhook = onRequest(
-  { region: REGION },
+  {
+    region: REGION,
+    secrets: [STRIPE_WEBHOOK_SECRET, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, RESEND_API_KEY],
+  },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
       return;
     }
 
-    const liveKey: string  = stripeSecretKey.value()         || "";
-    const testKey: string  = stripeSecretKeyTest.value()     || "";
-    const liveSec: string  = stripeWebhookSecret.value()     || "";
-    const testSec: string  = stripeWebhookSecretTest.value() || "";
-
-    if (!liveKey && !testKey) {
-      console.error("❌ STRIPE_SECRET_KEY no configurada");
-      res.status(500).json({ error: "Stripe no configurado en el servidor" });
-      return;
-    }
-
-    const sig     = req.headers["stripe-signature"] as string;
-    const rawBody = (req as unknown as { rawBody: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body));
-
-    if (!sig) {
-      res.status(400).json({ error: "Firma de Stripe ausente" });
-      return;
-    }
-
-    // Intentar verificar con LIVE secret primero, luego con TEST secret
-    let event!: Stripe.Event;
-    let isTestEvent = false;
-    const stripeVerifier = new Stripe(liveKey || testKey, { apiVersion: "2024-06-20" });
-    let verified = false;
-    if (liveSec) {
-      try {
-        event = stripeVerifier.webhooks.constructEvent(rawBody, sig, liveSec);
-        verified = true;
-      } catch (_) { /* probar con TEST */ }
-    }
-    if (!verified && testSec) {
-      try {
-        event = stripeVerifier.webhooks.constructEvent(rawBody, sig, testSec);
-        verified = true;
-        isTestEvent = true;
-      } catch (_) { /* ninguno funcionó */ }
-    }
-    if (!verified) {
-      console.error("❌ Firma Stripe inválida — comprueba STRIPE_WEBHOOK_SECRET y STRIPE_WEBHOOK_SECRET_TEST");
+    const event = verificarEvento(req, listaSecretos(STRIPE_WEBHOOK_SECRET.value()));
+    if (!event) {
+      console.error("❌ [stripeWebhook] Firma ausente o inválida (revisa STRIPE_WEBHOOK_SECRET)");
+      await registrarIncidencia({
+        origen: "stripeWebhook", tipo: "firma_invalida",
+        detalle: "Firma ausente o inválida: revisa que el destino de Stripe apunta aquí y STRIPE_WEBHOOK_SECRET",
+      }).catch(() => undefined);
       res.status(400).json({ error: "Firma inválida" });
       return;
     }
+    console.log(`📥 [stripeWebhook] ${event.type} [${event.id}] modo=${event.livemode ? "LIVE" : "TEST"}`);
 
-    console.log(`📥 Stripe evento: ${event.type} [${event.id}] modo=${isTestEvent ? "TEST" : "LIVE"}`);
-
-    // ── IDEMPOTENCIA: evitar procesar el mismo evento dos veces ──────────────
-    // Stripe puede reenviar eventos ante timeouts o fallos de red.
-    const eventDocRef = db.collection("stripe_processed_events").doc(event.id);
-    const eventDoc = await eventDocRef.get();
-    if (eventDoc.exists) {
-      console.log(`⏭️ Evento Stripe ${event.id} ya procesado. Ignorando duplicado.`);
-      res.status(200).json({ received: true, skipped: true, reason: "already_processed" });
-      return;
-    }
-    // Marcar como procesado ANTES de ejecutar la lógica (evita race conditions)
-    await eventDocRef.set({
-      event_id: event.id,
-      event_type: event.type,
-      processed_at: new Date().toISOString(),
-    });
-
-    try {
+    // Sin prefijo: compatible con los documentos que ya existen de este webhook.
+    await responderEvento(res, "stripeWebhook", event.id, event, async () => {
       switch (event.type) {
-        case "checkout.session.completed": {
+        case "checkout.session.completed":
+        case "checkout.session.async_payment_succeeded": {
           const session = event.data.object as Stripe.Checkout.Session;
-          if (session.metadata?.tipo === "pedido_nazari") {
+          if (!sesionCobrada(session)) {
+            console.log(`⏳ [stripeWebhook] ${session.id} aún sin cobrar (${session.payment_status}); se espera a async_payment_succeeded`);
+            break;
+          }
+          const tipo = session.metadata?.tipo ?? "";
+          if (TIPOS_NAZARI.has(tipo)) {
             await _procesarPedidoNazari(session, db);
+          } else if (tipo === "pedido_tienda") {
+            // Si este destino está en la misma cuenta que stripeWebhookTienda,
+            // también recibe los pedidos de tienda: los crea ese webhook.
+            console.log(`ℹ️ [stripeWebhook] pedido_tienda ${session.id}: lo gestiona stripeWebhookTienda`);
           } else {
             await _procesarCheckoutCompletado(session, db);
           }
@@ -2124,33 +1828,19 @@ export const stripeWebhook = onRequest(
           }
           break;
         }
-        case "invoice.paid": {
-          // Renovación de suscripción pagada — marcar empresa como activa
-          const invoice = event.data.object as Stripe.Invoice;
-          await _procesarInvoicePagado(invoice, db);
+        case "invoice.paid":
+          await _procesarInvoicePagado(event.data.object as Stripe.Invoice, db, event.created);
           break;
-        }
-        case "customer.subscription.deleted": {
-          // Suscripción cancelada o impagada — desactivar empresa
-          const subscription = event.data.object as Stripe.Subscription;
-          await _procesarSuscripcionCancelada(subscription, db);
+        case "customer.subscription.deleted":
+          await _procesarSuscripcionCancelada(event.data.object as Stripe.Subscription, db, event.created);
           break;
-        }
-        case "customer.subscription.updated": {
-          // Cambio de plan, renovación, etc.
-          const subscription = event.data.object as Stripe.Subscription;
-          await _procesarSuscripcionActualizada(subscription, db);
+        case "customer.subscription.updated":
+          await _procesarSuscripcionActualizada(event.data.object as Stripe.Subscription, db, event.created);
           break;
-        }
         default:
           console.log(`ℹ️ Evento Stripe ignorado: ${event.type}`);
       }
-
-      res.status(200).json({ received: true, tipo: event.type });
-    } catch (error) {
-      console.error(`❌ Error procesando evento Stripe ${event.type}:`, error);
-      res.status(500).json({ error: "Error interno procesando evento" });
-    }
+    });
   }
 );
 
@@ -2160,11 +1850,12 @@ export const stripeWebhook = onRequest(
  * 12. ENVIAR EMAIL — Envía factura/nómina en PDF por email
  *
  * CONFIGURACIÓN REQUERIDA:
- *   RESEND_API_KEY en functions/.env
+ *   Secreto RESEND_API_KEY (Secret Manager, declarado en la función)
  *   Dominio verificado en https://resend.com/domains
  */
 export const enviarEmailConPdf = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { destinatario, asunto, cuerpoHtml, pdfBase64, nombreArchivo, empresaId } = request.data;
 
@@ -2188,12 +1879,18 @@ export const enviarEmailConPdf = onCall(
     }
 
     const resultado = await enviarPdfGenerico({
-      from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      from: nombreEmpresa,
+      empresaId: empresaId || undefined,
+      replyTo: empresaId ? undefined : replyToFluix(),
       to: destinatario,
       subject: asunto,
       html: cuerpoHtml || `<p style="font-family:Arial,sans-serif;">Adjuntamos el documento solicitado.</p><p>— ${nombreEmpresa}</p>`,
       pdf: Buffer.from(pdfBase64, "base64"),
       nombreArchivo: nombreArchivo || "documento.pdf",
+    });
+    await registrarEnvioEmail({
+      funcion: "enviarEmailConPdf", tipo: "documento_pdf",
+      destinatario: destinatario, resultado, empresaId: empresaId || null,
     });
 
     if (!resultado.exito) {
@@ -2278,17 +1975,9 @@ async function _procesarPedidoNazari(
   // importeIva solo sobre los libros (IVA 4% superreducido); no incluye el envío
   const importeIva    = parseFloat((totalProductosEuros - baseImponible).toFixed(2));
 
-  // ── Número de ticket correlativo ──────────────────────────────────────────
-  const contadorRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("contadores").doc("tickets");
-  let numTicket = 1;
-  const contSnap = await contadorRef.get();
-  numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-  await contadorRef.set({ ultimo: numTicket }, { merge: true });
-
   // ── Crear pedido ──────────────────────────────────────────────────────────
   const pedidoData = {
     empresa_id:            NAZARI_EMPRESA_ID,
-    numero_ticket:         numTicket,
     cliente_nombre:        clienteNombre,
     cliente_correo:        clienteEmail,
     cliente_telefono:      clienteTelefono,
@@ -2316,9 +2005,31 @@ async function _procesarPedidoNazari(
     fecha_actualizacion:   admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  const pedidoRef = await db
-    .collection("empresas").doc(NAZARI_EMPRESA_ID)
-    .collection("pedidos").add(pedidoData);
+  // Id determinista: si Stripe reenvía el evento (o lo recibe otro webhook)
+  // no se duplica el pedido ni se vuelve a descontar stock, y un pedido ya
+  // existente (p. ej. "enviado") no se toca.
+  const empresaRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID);
+  const pedidoRef  = empresaRef.collection("pedidos").doc(`stripe_${session.id}`);
+  const contadorRef = empresaRef.collection("contadores").doc("tickets");
+  const numTicket = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, contSnap] = await Promise.all([tx.get(pedidoRef), tx.get(contadorRef)]);
+    if (pedidoSnap.exists) return null;
+    const libros = lineas.filter((l) => l.libro_id).map((l) => ({ l, ref: empresaRef.collection("libros").doc(l.libro_id) }));
+    const librosSnap = await Promise.all(libros.map((x) => tx.get(x.ref)));
+    const n = ((contSnap.data()?.ultimo as number) ?? 0) + 1;
+    tx.set(contadorRef, { ultimo: n }, { merge: true });
+    tx.create(pedidoRef, { ...pedidoData, numero_ticket: n });
+    libros.forEach((x, i) => {
+      if (librosSnap[i].exists && typeof librosSnap[i].get("stock") === "number") {
+        tx.update(x.ref, { stock: admin.firestore.FieldValue.increment(-x.l.cantidad) });
+      }
+    });
+    return n;
+  });
+  if (numTicket === null) {
+    console.log(`⏭️ [NAZARI-${modoLabel}] Pedido de la sesión ${session.id} ya existía; no se toca`);
+    return;
+  }
 
   console.log(`✅ [NAZARI-${modoLabel}] Pedido #${numTicket} (${pedidoRef.id}) — ${clienteNombre} — €${totalEuros}`);
 
@@ -2346,40 +2057,39 @@ async function _procesarPedidoNazari(
     console.warn(`⚠️ [NAZARI-${modoLabel}] Error enviando notificación:`, e);
   }
 
-  // ── Descontar stock en colección libros ───────────────────────────────────
-  for (const linea of lineas) {
-    if (!linea.libro_id) continue;
-    try {
-      await db.collection("empresas").doc(NAZARI_EMPRESA_ID)
-        .collection("libros").doc(linea.libro_id)
-        .update({ stock: admin.firestore.FieldValue.increment(-linea.cantidad) });
-      console.log(`📦 [NAZARI-${modoLabel}] Stock decrementado: ${linea.producto_nombre} -${linea.cantidad}`);
-    } catch (_) { /* libro sin campo stock — ignorar */ }
-  }
-
   // ── Email de confirmación al cliente ──────────────────────────────────────
   if (clienteEmail) {
     try {
       const lineasHtml = lineas.map(l =>
-        `<tr><td style="padding:6px 0;">${l.producto_nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
+        `<tr><td style="padding:6px 0;">${escapeHtml(l.producto_nombre)}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precio_unitario.toFixed(2)} €</td></tr>`
       ).join("");
-      await enviarPdfGenerico({
-        from: "Editorial Nazarí <noreply@fluixtech.com>",
+      const r = await enviarPdfGenerico({
+        from: "Editorial Nazarí",
+        empresaId: NAZARI_EMPRESA_ID,
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — Editorial Nazarí`,
         html: `
           <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
             <h2 style="color:#1B5E20;">¡Pedido recibido!</h2>
-            <p>Hola ${clienteNombre}, hemos recibido tu pedido correctamente.</p>
+            <p>Hola ${escapeHtml(clienteNombre)}, hemos recibido tu pedido correctamente.</p>
             <table style="width:100%;border-collapse:collapse;margin:16px 0;">${lineasHtml}</table>
             <p style="font-size:18px;font-weight:bold;text-align:right;">Total: ${totalEuros.toFixed(2)} €</p>
             <p style="color:#555;">IVA incluido (4% libros). Te enviaremos el libro a la dirección indicada.</p>
             <p style="color:#999;font-size:11px;">— Editorial Nazarí · noreply@fluixtech.com</p>
           </div>`,
       });
-      console.log(`📧 [NAZARI-${modoLabel}] Email enviado a ${clienteEmail}`);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhook(Tienda)/_procesarPedidoNazari", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: r, empresaId: NAZARI_EMPRESA_ID,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     } catch (e) {
-      console.warn(`⚠️ [NAZARI-${modoLabel}] No se pudo enviar email:`, e);
+      console.error(`❌ [NAZARI-${modoLabel}] No se pudo enviar email:`, e);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhook(Tienda)/_procesarPedidoNazari", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: resultadoDeError(e), empresaId: NAZARI_EMPRESA_ID,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     }
   }
 }
@@ -2388,340 +2098,246 @@ async function _procesarCheckoutCompletado(
   session: Stripe.Checkout.Session,
   db: admin.firestore.Firestore
 ): Promise<void> {
-  const empresaClienteId: string = session.metadata?.empresa_id || "";
   const paquete: string = session.metadata?.paquete || "Paquete Fluix";
-  const FLUIXTECH_ID = "fluixtech";
-
-  const clienteNombre = session.customer_details?.name || "Cliente Web";
-  const clienteEmail  = session.customer_details?.email || null;
-  const clienteTelefono = session.customer_details?.phone || null;
-
-  const totalEuros   = (session.amount_total ?? 0) / 100;
-  const baseImponible = parseFloat((totalEuros / 1.21).toFixed(2));
-  const importeIva    = parseFloat((totalEuros - baseImponible).toFixed(2));
-
-  const lineasIngreso = [
-    {
-      producto_nombre: paquete,
-      descripcion: `${paquete} — Pago online vía Stripe`,
-      cantidad: 1,
-      precio_unitario: baseImponible,
-      porcentaje_iva: 21,
-      referencia: session.id,
-    },
-  ];
-
-  const pedidoFluixtech = {
-    empresa_id: FLUIXTECH_ID,
-    cliente_nombre: clienteNombre,
-    cliente_correo: clienteEmail,
-    cliente_telefono: clienteTelefono,
-    empresa_cliente_id: empresaClienteId || null,
-    origen: "web",
-    estado: "confirmado",
-    estado_pago: "pagado",
-    metodo_pago: "tarjeta",
-    lineas: lineasIngreso,
-    subtotal: baseImponible,
-    total: totalEuros,
-    notas_cliente: `Venta de "${paquete}" a ${clienteNombre}. Stripe Session: ${session.id}`,
-    stripe_session_id: session.id,
-    stripe_payment_intent: session.payment_intent,
-    fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  };
-
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(FLUIXTECH_ID)
-    .collection("pedidos")
-    .add(pedidoFluixtech);
-
-  console.log(
-    `✅ [INGRESO] Pedido ${pedidoRef.id} creado en fluixtech — ${clienteNombre} — €${totalEuros}`
-  );
-  console.log(`   ➡️  Factura de ingreso se generará automáticamente via onNuevoPedidoGenerarFactura`);
-
-  if (empresaClienteId && empresaClienteId !== FLUIXTECH_ID) {
-    const configRef = db
-      .collection("empresas")
-      .doc(FLUIXTECH_ID)
-      .collection("configuracion")
-      .doc("facturacion");
-
-    let numeroFactura = "";
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(configRef);
-      // NOTA: onNuevoPedidoGenerarFactura incrementará este contador más tarde.
-      // Aquí solo leemos el valor ACTUAL + 1 para que el numero_factura_proveedor
-      // coincida con la factura que se generará automáticamente.
-      const contador = ((snap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
-      const anio = new Date().getFullYear();
-      numeroFactura = `FAC-${anio}-${String(contador).padStart(4, "0")}`;
-    });
-
-    const gastoData = {
-      empresa_id: empresaClienteId,
-      concepto: `Suscripción Fluix CRM — ${paquete}`,
-      categoria: "software",
-      proveedor_nombre: "FluxTech",
-      proveedor_id: null,
-      numero_factura_proveedor: numeroFactura || `STRIPE-${session.id.substring(3, 11).toUpperCase()}`,
-      stripe_session_id: session.id,
-      base_imponible: baseImponible,
-      porcentaje_iva: 21,
-      importe_iva: importeIva,
-      total: totalEuros,
-      iva_deducible: true,
-      estado: "pagado",
-      fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
-      metodo_pago: "tarjeta",
-      notas: `Pago automático vía Stripe. Paquete: "${paquete}". Proveedor: FluxTech (fluixtech.com)`,
-      creado_por: "sistema_stripe",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-    };
-
-    const gastoRef = await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("gastos")
-      .add(gastoData);
-
-    const ahora = new Date();
-    const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
-    await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("cache_contable")
-      .doc(cacheId)
-      .set({
-        gastos_base: admin.firestore.FieldValue.increment(baseImponible),
-        gastos_iva_soportado: admin.firestore.FieldValue.increment(importeIva),
-        gastos_total: admin.firestore.FieldValue.increment(totalEuros),
-        num_gastos: admin.firestore.FieldValue.increment(1),
-        ultima_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-
-    console.log(
-      `✅ [GASTO] Gasto ${gastoRef.id} creado en empresa "${empresaClienteId}" — €${totalEuros} — "${paquete}"`
-    );
-  } else if (!empresaClienteId) {
-    console.log(`ℹ️  Sin empresa_id en metadata de Stripe → no se crea gasto en empresa cliente`);
-  }
+  const pi = typeof session.payment_intent === "string" ? session.payment_intent : null;
+  await _registrarVentaFluix(db, {
+    // El mismo cobro llega también como payment_intent.succeeded: misma clave.
+    clavePago: pi ? `pi_${pi}` : `cs_${session.id}`,
+    empresaClienteId: session.metadata?.empresa_id || "",
+    paquete,
+    totalEuros: (session.amount_total ?? 0) / 100,
+    clienteNombre: session.customer_details?.name || "Cliente Web",
+    clienteEmail: session.customer_details?.email || null,
+    clienteTelefono: session.customer_details?.phone || null,
+    referencia: session.id,
+    notas: `Venta de "${paquete}" a ${session.customer_details?.name || "Cliente Web"}. Stripe Session: ${session.id}`,
+    stripeSessionId: session.id,
+    stripePaymentIntent: pi,
+  });
 }
 
 async function _procesarPaymentIntentExitoso(
   pi: Stripe.PaymentIntent,
   db: admin.firestore.Firestore
 ): Promise<void> {
-  const empresaClienteId: string = pi.metadata?.empresa_id || "";
-  const paquete: string = pi.metadata?.paquete || "Pago directo Stripe";
+  await _registrarVentaFluix(db, {
+    clavePago: `pi_${pi.id}`,
+    empresaClienteId: pi.metadata?.empresa_id || "",
+    paquete: pi.metadata?.paquete || "Pago directo Stripe",
+    totalEuros: pi.amount / 100,
+    clienteNombre: pi.metadata?.cliente_nombre || "Cliente",
+    clienteEmail: pi.receipt_email || null,
+    clienteTelefono: null,
+    referencia: pi.id,
+    notas: `Pago directo Stripe. PaymentIntent: ${pi.id}`,
+    stripeSessionId: null,
+    stripePaymentIntent: pi.id,
+  });
+}
+
+/**
+ * Registra una venta de Fluix: pedido en `fluixtech` (su factura la genera
+ * onNuevoPedidoGenerarFactura) y, si se conoce la empresa cliente, el gasto en
+ * su contabilidad. Todo en una transacción con ids deterministas: un evento
+ * reenviado (o el par checkout + payment_intent del mismo cobro) no duplica
+ * pedido, gasto ni totales contables.
+ */
+async function _registrarVentaFluix(
+  db: admin.firestore.Firestore,
+  v: {
+    clavePago: string; empresaClienteId: string; paquete: string; totalEuros: number;
+    clienteNombre: string; clienteEmail: string | null; clienteTelefono: string | null;
+    referencia: string; notas: string; stripeSessionId: string | null; stripePaymentIntent: string | null;
+  },
+): Promise<void> {
   const FLUIXTECH_ID = "fluixtech";
+  const baseImponible = parseFloat((v.totalEuros / 1.21).toFixed(2));
+  const importeIva    = parseFloat((v.totalEuros - baseImponible).toFixed(2));
+  const docId = `stripe_${v.clavePago}`;
+  const conGasto = !!v.empresaClienteId && v.empresaClienteId !== FLUIXTECH_ID;
 
-  const totalEuros    = pi.amount / 100;
-  const baseImponible = parseFloat((totalEuros / 1.21).toFixed(2));
-  const importeIva    = parseFloat((totalEuros - baseImponible).toFixed(2));
+  const pedidoRef = db.collection("empresas").doc(FLUIXTECH_ID).collection("pedidos").doc(docId);
+  const configRef = db.collection("empresas").doc(FLUIXTECH_ID).collection("configuracion").doc("facturacion");
+  const gastoRef  = conGasto
+    ? db.collection("empresas").doc(v.empresaClienteId).collection("gastos").doc(docId)
+    : null;
+  const ahora = new Date();
+  const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
 
-  const pedidoData = {
-    empresa_id: FLUIXTECH_ID,
-    cliente_nombre: pi.metadata?.cliente_nombre || "Cliente",
-    cliente_correo: pi.receipt_email || null,
-    empresa_cliente_id: empresaClienteId || null,
-    origen: "web",
-    estado: "confirmado",
-    estado_pago: "pagado",
-    metodo_pago: "tarjeta",
-    lineas: [
-      {
-        producto_nombre: paquete,
-        cantidad: 1,
-        precio_unitario: baseImponible,
+  const creado = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, configSnap] = await Promise.all([tx.get(pedidoRef), tx.get(configRef)]);
+    const gastoSnap = gastoRef ? await tx.get(gastoRef) : null;
+    if (pedidoSnap.exists && (!gastoSnap || gastoSnap.exists)) return false;
+
+    if (!pedidoSnap.exists) {
+      tx.create(pedidoRef, {
+        empresa_id: FLUIXTECH_ID,
+        cliente_nombre: v.clienteNombre,
+        cliente_correo: v.clienteEmail,
+        cliente_telefono: v.clienteTelefono,
+        empresa_cliente_id: v.empresaClienteId || null,
+        origen: "web",
+        estado: "confirmado",
+        estado_pago: "pagado",
+        metodo_pago: "tarjeta",
+        lineas: [{
+          producto_nombre: v.paquete,
+          descripcion: `${v.paquete} — Pago online vía Stripe`,
+          cantidad: 1,
+          precio_unitario: baseImponible,
+          porcentaje_iva: 21,
+          referencia: v.referencia,
+        }],
+        subtotal: baseImponible,
+        total: v.totalEuros,
+        notas_cliente: v.notas,
+        stripe_session_id: v.stripeSessionId,
+        stripe_payment_intent: v.stripePaymentIntent,
+        fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
+        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (gastoRef && gastoSnap && !gastoSnap.exists) {
+      // onNuevoPedidoGenerarFactura incrementará el contador: aquí solo se
+      // anticipa el número para que coincida con la factura que se generará.
+      const contador = ((configSnap.data()?.ultimo_numero_factura as number) ?? 0) + 1;
+      const numeroFactura = `FAC-${ahora.getFullYear()}-${String(contador).padStart(4, "0")}`;
+      tx.create(gastoRef, {
+        empresa_id: v.empresaClienteId,
+        concepto: `Suscripción Fluix CRM — ${v.paquete}`,
+        categoria: "software",
+        proveedor_nombre: "FluxTech",
+        proveedor_id: null,
+        numero_factura_proveedor: numeroFactura,
+        stripe_session_id: v.stripeSessionId,
+        stripe_payment_intent: v.stripePaymentIntent,
+        base_imponible: baseImponible,
         porcentaje_iva: 21,
-        referencia: pi.id,
-      },
-    ],
-    subtotal: baseImponible,
-    total: totalEuros,
-    notas_cliente: `Pago directo Stripe. PaymentIntent: ${pi.id}`,
-    stripe_payment_intent: pi.id,
-    fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  };
-
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(FLUIXTECH_ID)
-    .collection("pedidos")
-    .add(pedidoData);
-
-  console.log(`✅ [INGRESO] Pedido ${pedidoRef.id} creado en fluixtech via PaymentIntent — €${totalEuros}`);
-
-  if (empresaClienteId && empresaClienteId !== FLUIXTECH_ID) {
-    const gastoData = {
-      empresa_id: empresaClienteId,
-      concepto: `Suscripción Fluix CRM — ${paquete}`,
-      categoria: "software",
-      proveedor_nombre: "FluxTech",
-      proveedor_id: null,
-      numero_factura_proveedor: `STRIPE-${pi.id.substring(3, 11).toUpperCase()}`,
-      stripe_payment_intent: pi.id,
-      base_imponible: baseImponible,
-      porcentaje_iva: 21,
-      importe_iva: importeIva,
-      total: totalEuros,
-      iva_deducible: true,
-      estado: "pagado",
-      fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
-      metodo_pago: "tarjeta",
-      notas: `Pago automático vía Stripe. Paquete: "${paquete}". PaymentIntent: ${pi.id}`,
-      creado_por: "sistema_stripe",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-    };
-
-    const gastoRef = await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("gastos")
-      .add(gastoData);
-
-    const ahora = new Date();
-    const cacheId = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}`;
-    await db
-      .collection("empresas")
-      .doc(empresaClienteId)
-      .collection("cache_contable")
-      .doc(cacheId)
-      .set({
+        importe_iva: importeIva,
+        total: v.totalEuros,
+        iva_deducible: true,
+        estado: "pagado",
+        fecha_gasto: admin.firestore.FieldValue.serverTimestamp(),
+        fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
+        metodo_pago: "tarjeta",
+        notas: `Pago automático vía Stripe. Paquete: "${v.paquete}". Ref: ${v.referencia}`,
+        creado_por: "sistema_stripe",
+        fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.set(db.collection("empresas").doc(v.empresaClienteId).collection("cache_contable").doc(cacheId), {
         gastos_base: admin.firestore.FieldValue.increment(baseImponible),
         gastos_iva_soportado: admin.firestore.FieldValue.increment(importeIva),
-        gastos_total: admin.firestore.FieldValue.increment(totalEuros),
+        gastos_total: admin.firestore.FieldValue.increment(v.totalEuros),
         num_gastos: admin.firestore.FieldValue.increment(1),
         ultima_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
+    }
+    return true;
+  });
 
-    console.log(`✅ [GASTO] Gasto ${gastoRef.id} creado en empresa "${empresaClienteId}" — €${totalEuros}`);
+  if (!creado) {
+    console.log(`⏭️ [INGRESO] Cobro ${v.clavePago} ya registrado; no se duplica`);
+    return;
   }
+  console.log(`✅ [INGRESO] Pedido ${docId} en fluixtech — ${v.clienteNombre} — €${v.totalEuros}` +
+    (conGasto ? ` · gasto en ${v.empresaClienteId}` : " · sin empresa_id: no se crea gasto"));
 }
 
 // ── HELPERS STRIPE: SUSCRIPCIONES ────────────────────────────────────────────
 
-/**
- * invoice.paid — Se dispara en cada renovación de suscripción pagada con éxito.
- * Actualiza la empresa en Firestore como activa y registra la fecha de próximo vencimiento.
- */
-async function _procesarInvoicePagado(
-  invoice: Stripe.Invoice,
-  db: admin.firestore.Firestore
-): Promise<void> {
-  const customerId = invoice.customer as string;
-  if (!customerId) return;
-
-  // Buscar empresa por stripe_customer_id
-  const snap = await db
-    .collectionGroup("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  // Si no está en collectionGroup, buscar en raíz
-  const rootSnap = snap.empty
-    ? await db.collection("empresas").where("stripe_customer_id", "==", customerId).limit(1).get()
-    : snap;
-
-  if (rootSnap.empty) {
-    console.warn(`⚠️ invoice.paid: No se encontró empresa con stripe_customer_id=${customerId}`);
-    return;
-  }
-
-  const empresaRef = rootSnap.docs[0].ref;
-  const empresaId = rootSnap.docs[0].id;
-
-  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  const proximoVencimiento = periodEnd
-    ? admin.firestore.Timestamp.fromDate(new Date(periodEnd * 1000))
-    : null;
-
-  await empresaRef.update({
-    suscripcion_activa: true,
-    suscripcion_estado: "active",
-    suscripcion_proximo_pago: proximoVencimiento,
-    suscripcion_ultima_factura_stripe: invoice.id,
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`✅ [SUSCRIPCIÓN] invoice.paid — empresa ${empresaId} renovada hasta ${proximoVencimiento?.toDate()?.toISOString() ?? "—"}`);
+/** Empresa por stripe_customer_id (null si no hay ninguna). */
+async function _empresaPorCustomer(
+  db: admin.firestore.Firestore, customer: string | Stripe.Customer | Stripe.DeletedCustomer | null,
+): Promise<admin.firestore.DocumentReference | null> {
+  const customerId = typeof customer === "string" ? customer : customer?.id;
+  if (!customerId) return null;
+  const snap = await db.collection("empresas").where("stripe_customer_id", "==", customerId).limit(1).get();
+  return snap.empty ? null : snap.docs[0].ref;
 }
 
 /**
- * customer.subscription.deleted — Suscripción cancelada por impago o por el usuario.
- * Marca la empresa como inactiva en Firestore.
+ * Aplica un cambio de suscripción solo si el evento no es más antiguo que el
+ * último aplicado: Stripe no garantiza el orden de entrega, y un
+ * subscription.updated atrasado no debe reactivar una cancelación.
  */
-async function _procesarSuscripcionCancelada(
-  subscription: Stripe.Subscription,
-  db: admin.firestore.Firestore
+async function _aplicarCambioSuscripcion(
+  db: admin.firestore.Firestore,
+  empresaRef: admin.firestore.DocumentReference,
+  eventoCreado: number,
+  cambios: Record<string, unknown>,
+  etiqueta: string,
 ): Promise<void> {
-  const customerId = subscription.customer as string;
-  if (!customerId) return;
+  const aplicado = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(empresaRef);
+    const ultimo = (snap.get("suscripcion_evento_ts") as number | undefined) ?? 0;
+    if (eventoCreado < ultimo) return false;
+    tx.update(empresaRef, {
+      ...cambios,
+      suscripcion_evento_ts: eventoCreado,
+      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  console.log(aplicado
+    ? `✅ [SUSCRIPCIÓN] ${etiqueta} — empresa ${empresaRef.id}`
+    : `⏭️ [SUSCRIPCIÓN] ${etiqueta} — empresa ${empresaRef.id}: evento atrasado, ignorado`);
+}
 
-  const snap = await db
-    .collection("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  if (snap.empty) {
-    console.warn(`⚠️ subscription.deleted: No se encontró empresa con stripe_customer_id=${customerId}`);
+/** invoice.paid — renovación pagada: empresa activa y próximo vencimiento. */
+async function _procesarInvoicePagado(
+  invoice: Stripe.Invoice,
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
+): Promise<void> {
+  const empresaRef = await _empresaPorCustomer(db, invoice.customer);
+  if (!empresaRef) {
+    console.warn(`⚠️ invoice.paid: ninguna empresa con stripe_customer_id=${invoice.customer}`);
     return;
   }
+  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
+    suscripcion_activa: true,
+    suscripcion_estado: "active",
+    suscripcion_proximo_pago: periodEnd ? admin.firestore.Timestamp.fromMillis(periodEnd * 1000) : null,
+    suscripcion_ultima_factura_stripe: invoice.id,
+  }, "invoice.paid");
+}
 
-  const empresaRef = snap.docs[0].ref;
-  const empresaId = snap.docs[0].id;
-
-  await empresaRef.update({
+/** customer.subscription.deleted — cancelada por impago o por el cliente. */
+async function _procesarSuscripcionCancelada(
+  subscription: Stripe.Subscription,
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
+): Promise<void> {
+  const empresaRef = await _empresaPorCustomer(db, subscription.customer);
+  if (!empresaRef) {
+    console.warn(`⚠️ subscription.deleted: ninguna empresa con stripe_customer_id=${subscription.customer}`);
+    return;
+  }
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
     suscripcion_activa: false,
     suscripcion_estado: "canceled",
     suscripcion_cancelada_en: admin.firestore.FieldValue.serverTimestamp(),
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`🔴 [SUSCRIPCIÓN] subscription.deleted — empresa ${empresaId} DESACTIVADA`);
+  }, "subscription.deleted");
 }
 
-/**
- * customer.subscription.updated — Cambio de plan, pausa, renovación automática.
- * Sincroniza el estado de la suscripción con Firestore.
- */
+/** customer.subscription.updated — cambio de plan, pausa, renovación. */
 async function _procesarSuscripcionActualizada(
   subscription: Stripe.Subscription,
-  db: admin.firestore.Firestore
+  db: admin.firestore.Firestore,
+  eventoCreado: number,
 ): Promise<void> {
-  const customerId = subscription.customer as string;
-  if (!customerId) return;
-
-  const snap = await db
-    .collection("empresas")
-    .where("stripe_customer_id", "==", customerId)
-    .limit(1)
-    .get();
-
-  if (snap.empty) return;
-
-  const empresaRef = snap.docs[0].ref;
-  const empresaId = snap.docs[0].id;
-  const estado = subscription.status; // "active" | "past_due" | "canceled" | "trialing" | etc.
-
-  await empresaRef.update({
+  const empresaRef = await _empresaPorCustomer(db, subscription.customer);
+  if (!empresaRef) return;
+  const estado = subscription.status;
+  await _aplicarCambioSuscripcion(db, empresaRef, eventoCreado, {
     suscripcion_activa: estado === "active" || estado === "trialing",
     suscripcion_estado: estado,
     suscripcion_proximo_pago: subscription.current_period_end
-      ? admin.firestore.Timestamp.fromDate(new Date(subscription.current_period_end * 1000))
+      ? admin.firestore.Timestamp.fromMillis(subscription.current_period_end * 1000)
       : null,
-    fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
-  console.log(`🔄 [SUSCRIPCIÓN] subscription.updated — empresa ${empresaId} estado=${estado}`);
+  }, `subscription.updated (${estado})`);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -2786,7 +2402,6 @@ export const registrarVisita = onRequest(
   }
 );
 
-export { enviarRecordatoriosCitas };
 
 // ── VERIFACTU: Firma XAdES + Remisión AEAT + Procesador de cola ─────────────
 export { firmarXMLVerifactu } from "./firmarXMLVerifactu";
@@ -2804,6 +2419,7 @@ export {
   onAutoresCambio,
   onOrdenAutoresCambio,
   onBlogCambio,
+  onBlogCategoriasCambio,
   onEventosCambio,
   onSeleccionCambio,
   onPackSeleccionCambio,
@@ -2915,7 +2531,9 @@ export const catalogoPublico = onRequest(
 // Se ignora si stock_minimo es 0 (sin control de stock configurado).
 //
 export const alertaStockBajo = onDocumentUpdated(
-  "empresas/{empresaId}/catalogo/{productoId}",
+  // Sin región explícita: está desplegada en us-central1 (no se cambia aquí
+  // para no duplicar la función). RESEND_API_KEY: sin ella no salía la alerta.
+  { document: "empresas/{empresaId}/catalogo/{productoId}", secrets: ["RESEND_API_KEY"] },
   async (event) => {
     const before = event.data?.before.data();
     const after  = event.data?.after.data();
@@ -2973,118 +2591,83 @@ export const alertaStockBajo = onDocumentUpdated(
       </div>
     `;
 
-    try {
-      await enviarPdfGenerico({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
-        to: emailPropietario,
-        subject: `⚠️ Stock bajo: ${nombreProd} (${stockAhora} uds.) — ${nombreEmpresa}`,
-        html: alertaHtml,
-      });
-      console.log(`📉 Alerta stock bajo enviada: ${nombreProd} (${stockAhora}) → ${emailPropietario}`);
-    } catch (e) {
-      console.error("Error enviando alerta de stock:", e);
-    }
+    const r = await enviarPdfGenerico({
+      // Aviso interno a la propia empresa: sin reply_to.
+      from: nombreEmpresa,
+      to: emailPropietario,
+      subject: `⚠️ Stock bajo: ${nombreProd} (${stockAhora} uds.) — ${nombreEmpresa}`,
+      html: alertaHtml,
+    }).catch(resultadoDeError);
+    await registrarEnvioEmail({
+      funcion: "alertaStockBajo", tipo: "alerta_stock",
+      destinatario: emailPropietario, resultado: r, empresaId,
+      ref: event.data?.after.ref, campo: "emailAlertaStock",
+    });
   }
 );
 
 // ── STRIPE WEBHOOK — PEDIDOS DE TIENDA DE CLIENTES ────────────────────────────
 //
-// Cómo funciona:
-//  1. La web del cliente (ej: Editorial Nazari) crea un Stripe Checkout Session
-//     incluyendo en metadata: { empresa_id: "ID_EN_PLANEAG", tipo: "pedido_tienda" }
-//  2. Stripe llama a este endpoint al completarse el pago
-//  3. La función crea el pedido en Firestore y descuenta el stock del catálogo
+//  1. La web del cliente crea un Checkout Session con
+//     metadata: { empresa_id: "ID_EN_FLUIX", tipo: "pedido_tienda" }
+//     (crearCheckoutTienda ya lo hace).
+//  2. Stripe llama a este endpoint al completarse el pago y se crea el pedido.
 //
-// Configuración (una sola vez por cliente):
-//  a) En el dashboard de Stripe del cliente: Developers → Webhooks → Add endpoint
-//     URL: https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookTienda
-//     Events: checkout.session.completed
-//  b) Copiar el "Signing secret" del webhook y guardarlo en functions/.env como
-//     STRIPE_TIENDA_WEBHOOK_SECRET (o reutilizar STRIPE_WEBHOOK_SECRET)
-//  c) En la web del cliente añadir empresa_id y tipo a los metadatos del session:
-//     metadata: { empresa_id: "XXXXX", tipo: "pedido_tienda" }
-//
+// Destino en Stripe (cuenta de Fluix):
+//   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookTienda
+//   Eventos: checkout.session.completed, checkout.session.async_payment_succeeded
+// Secreto de firma: STRIPE_WEBHOOK_SECRET_TIENDA ("whsec_live[,whsec_test]").
 export const stripeWebhookTienda = onRequest(
-  { region: REGION },
+  {
+    region: REGION,
+    secrets: [STRIPE_WEBHOOK_SECRET_TIENDA, STRIPE_SECRET_KEY, STRIPE_SECRET_KEY_TEST, RESEND_API_KEY],
+  },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).send("Method Not Allowed");
       return;
     }
 
-    const liveKey: string  = stripeSecretKey.value()         || "";
-    const testKey: string  = stripeSecretKeyTest.value()     || "";
-    const liveSec: string  = stripeTiendaWebhookSecret.value() || "";
-    const testSec: string  = stripeWebhookSecretTest.value() || "";
-
-    const sig     = req.headers["stripe-signature"] as string;
-    const rawBody = (req as unknown as { rawBody: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body));
-
-    if (!sig) { res.status(400).json({ error: "Firma ausente" }); return; }
-
-    let event!: Stripe.Event;
-    let isTestEvent = false;
-    const verifier = new Stripe(liveKey || testKey, { apiVersion: "2024-06-20" });
-    let verified = false;
-    if (liveSec) { try { event = verifier.webhooks.constructEvent(rawBody, sig, liveSec); verified = true; } catch (_) {} }
-    if (!verified && testSec) { try { event = verifier.webhooks.constructEvent(rawBody, sig, testSec); verified = true; isTestEvent = true; } catch (_) {} }
-    if (!verified) {
-      console.error("❌ Firma inválida en stripeWebhookTienda");
-      res.status(400).json({ error: "Firma inválida" }); return;
-    }
-
-    const stripe = new Stripe(isTestEvent ? (testKey || liveKey) : liveKey, { apiVersion: "2024-06-20" });
-    console.log(`📥 [stripeWebhookTienda] ${event.type} modo=${isTestEvent ? "TEST" : "LIVE"}`);
-
-    // ── IDEMPOTENCIA ATÓMICA ───────────────────────────────────────────────────
-    // Usamos create() (no set/get) para "reclamar" el evento. Firestore garantiza
-    // que solo UNA petición concurrente puede crear el documento; las demás reciben
-    // ALREADY_EXISTS (código gRPC 6) y terminan sin crear pedido duplicado.
-    const eventDocRef = db.collection("stripe_processed_events").doc(`tienda_${event.id}`);
-    try {
-      await eventDocRef.create({
-        event_id:      event.id,
-        event_type:    event.type,
-        claimed_at:    new Date().toISOString(),
-      });
-    } catch (claimErr: any) {
-      if (claimErr?.code === 6) {
-        // ALREADY_EXISTS — otro proceso ya reclamó este evento
-        console.log(`⏭️ Evento tienda ${event.id} ya reclamado/procesado`);
-        res.status(200).json({ received: true, duplicado: true });
-        return;
-      }
-      // Error inesperado al reclamar — dejar que Stripe reintente
-      console.error("❌ Error reclamando evento tienda:", claimErr);
-      res.status(500).json({ error: "Error interno" });
+    const event = verificarEvento(req, listaSecretos(STRIPE_WEBHOOK_SECRET_TIENDA.value()));
+    if (!event) {
+      console.error("❌ [stripeWebhookTienda] Firma ausente o inválida (revisa STRIPE_WEBHOOK_SECRET_TIENDA)");
+      await registrarIncidencia({
+        origen: "stripeWebhookTienda", tipo: "firma_invalida",
+        detalle: "Firma ausente o inválida: revisa que el destino de Stripe apunta aquí y STRIPE_WEBHOOK_SECRET_TIENDA",
+      }).catch(() => undefined);
+      res.status(400).json({ error: "Firma inválida" });
       return;
     }
+    console.log(`📥 [stripeWebhookTienda] ${event.type} [${event.id}] modo=${event.livemode ? "LIVE" : "TEST"}`);
 
-    try {
-      if (event.type === "checkout.session.completed") {
-        const session = event.data.object as Stripe.Checkout.Session;
-        const empresaId: string = session.metadata?.empresa_id || "";
-        const tipo: string      = session.metadata?.tipo        || "";
-
-        if (tipo === "pedido_nazari" || empresaId === NAZARI_EMPRESA_ID) {
-          await _procesarPedidoNazari(session, db);
-        } else if (empresaId && tipo === "pedido_tienda") {
-          await _procesarPedidoTienda(session, stripe, empresaId, db);
-        } else {
-          // Sin metadata → Payment Link de Nazarí sin tipo configurado.
-          // Este webhook es exclusivo de Nazarí, por lo que tratamos la sesión como suya.
-          console.log(`ℹ️ [stripeWebhookTienda] Sin metadata tipo/empresa — procesando como pedido Nazarí. Session: ${session.id}`);
-          await _procesarPedidoNazari(session, db);
-        }
+    await responderEvento(res, "stripeWebhookTienda", `tienda_${event.id}`, event, async () => {
+      if (event.type !== "checkout.session.completed" &&
+          event.type !== "checkout.session.async_payment_succeeded") return;
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (!sesionCobrada(session)) {
+        console.log(`⏳ [stripeWebhookTienda] ${session.id} aún sin cobrar (${session.payment_status}); se espera a async_payment_succeeded`);
+        return;
       }
+      const empresaId: string = session.metadata?.empresa_id || "";
+      const tipo: string      = session.metadata?.tipo        || "";
 
-      // Marcar como completado (el claim ya existe; update para añadir ts de fin)
-      await eventDocRef.update({ procesado: true, ts: admin.firestore.FieldValue.serverTimestamp() });
-      res.status(200).json({ received: true, tipo: event.type });
-    } catch (error) {
-      console.error("❌ Error en stripeWebhookTienda:", error);
-      res.status(500).json({ error: "Error interno procesando pedido de tienda" });
-    }
+      const sinMetadata = Object.keys(session.metadata ?? {}).length === 0;
+      if (tipo === "pedido_tienda" && empresaId && empresaId !== NAZARI_EMPRESA_ID) {
+        const key = event.livemode ? STRIPE_SECRET_KEY.value() : STRIPE_SECRET_KEY_TEST.value();
+        await _procesarPedidoTienda(session, new Stripe(key, { apiVersion: API_VERSION }), empresaId, db);
+      } else if (TIPOS_NAZARI.has(tipo) || empresaId === NAZARI_EMPRESA_ID || sinMetadata) {
+        // Pedido de Nazarí (metadata explícita, o Payment Link antiguo sin
+        // metadata: históricamente este destino solo recibía los de Nazarí).
+        // Si stripeWebhook también lo recibe, el id del pedido evita duplicarlo.
+        if (sinMetadata) {
+          console.log(`ℹ️ [stripeWebhookTienda] Sin metadata — se procesa como pedido Nazarí. Session: ${session.id}`);
+        }
+        await _procesarPedidoNazari(session, db);
+      } else {
+        // Venta de Fluix u otro cobro de la cuenta: no es de este webhook.
+        console.log(`ℹ️ [stripeWebhookTienda] ${session.id} (tipo="${tipo}") no es un pedido de tienda: ignorado`);
+      }
+    });
   }
 );
 
@@ -3132,17 +2715,9 @@ async function _procesarPedidoTienda(
     }];
   }
 
-  // ── Calcular número de ticket correlativo ─────────────────────────────────
-  const contadorRef = db.collection("empresas").doc(empresaId).collection("contadores").doc("tickets");
-  let numTicket = 1;
-  const contSnap = await contadorRef.get();
-  numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-  await contadorRef.set({ ultimo: numTicket }, { merge: true });
-
   // ── Crear pedido en Firestore ─────────────────────────────────────────────
   const pedidoData = {
     empresa_id: empresaId,
-    numero_ticket: numTicket,
     cliente_nombre: clienteNombre,
     cliente_email: clienteEmail,
     cliente_telefono: clienteTelefono,
@@ -3168,11 +2743,33 @@ async function _procesarPedidoTienda(
     fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  const pedidoRef = await db
-    .collection("empresas")
-    .doc(empresaId)
-    .collection("pedidos")
-    .add(pedidoData);
+  // Id determinista + transacción: contador, pedido y stock juntos. Un evento
+  // reenviado no duplica el pedido ni el descuento de stock, y no toca un
+  // pedido existente (su estado, p. ej. "enviado", se respeta).
+  const empresaRef  = db.collection("empresas").doc(empresaId);
+  const pedidoRef   = empresaRef.collection("pedidos").doc(`stripe_${session.id}`);
+  const contadorRef = empresaRef.collection("contadores").doc("tickets");
+  const numTicket = await db.runTransaction(async (tx) => {
+    const [pedidoSnap, contSnap] = await Promise.all([tx.get(pedidoRef), tx.get(contadorRef)]);
+    if (pedidoSnap.exists) return null;
+    const stockRefs = lineas
+      .filter((l) => l.productoId && !l.productoId.startsWith("stripe_"))
+      .flatMap((l) => ["catalogo", "catalogo_web", "libros"].map((col) => ({ l, ref: empresaRef.collection(col).doc(l.productoId) })));
+    const stockSnaps = await Promise.all(stockRefs.map((x) => tx.get(x.ref)));
+    const n = ((contSnap.data()?.ultimo as number) ?? 0) + 1;
+    tx.set(contadorRef, { ultimo: n }, { merge: true });
+    tx.create(pedidoRef, { ...pedidoData, numero_ticket: n });
+    stockRefs.forEach((x, i) => {
+      if (stockSnaps[i].exists && typeof stockSnaps[i].get("stock") === "number") {
+        tx.update(x.ref, { stock: admin.firestore.FieldValue.increment(-x.l.cantidad) });
+      }
+    });
+    return n;
+  });
+  if (numTicket === null) {
+    console.log(`⏭️ [TIENDA] Pedido de la sesión ${session.id} ya existía en ${empresaId}; no se toca`);
+    return;
+  }
 
   console.log(`✅ [TIENDA] Pedido #${numTicket} creado para empresa ${empresaId} — ${clienteNombre} — €${totalEuros} — id: ${pedidoRef.id}`);
 
@@ -3200,46 +2797,43 @@ async function _procesarPedidoTienda(
     console.warn("⚠️ [TIENDA] Error enviando notificación:", e);
   }
 
-  // ── Descontar stock (catalogo, catalogo_web y libros) ────────────────────
-  for (const linea of lineas) {
-    if (!linea.productoId || linea.productoId.startsWith("stripe_")) continue;
-    const decremento = admin.firestore.FieldValue.increment(-linea.cantidad);
-    const base = db.collection("empresas").doc(empresaId);
-    // Intentar en las tres colecciones posibles; cada una puede o no existir
-    for (const col of ["catalogo", "catalogo_web", "libros"]) {
-      try {
-        await base.collection(col).doc(linea.productoId).update({ stock: decremento });
-        console.log(`📦 Stock ${col} decrementado: ${linea.nombre} -${linea.cantidad}`);
-      } catch (_) { /* no existe en esta colección — silencioso */ }
-    }
-  }
-
   // ── Email de confirmación al cliente ─────────────────────────────────────
   if (clienteEmail) {
     try {
       const empresaDoc = await db.collection("empresas").doc(empresaId).get();
       const nombreEmpresa = empresaDoc.data()?.nombre || "La tienda";
       const lineasHtml = lineas.map((l) =>
-        `<tr><td style="padding:6px 0;">${l.nombre}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
+        `<tr><td style="padding:6px 0;">${escapeHtml(l.nombre)}</td><td style="text-align:right;padding:6px 0;">${l.cantidad}x ${l.precioUnitario.toFixed(2)} €</td></tr>`
       ).join("");
-      await enviarPdfGenerico({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      const r = await enviarPdfGenerico({
+        from: nombreEmpresa,
+        empresaId,
         to: clienteEmail,
         subject: `✅ Pedido #${numTicket} confirmado — ${nombreEmpresa}`,
         html: `
           <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
             <h2 style="color:#1B5E20;">¡Pedido recibido!</h2>
-            <p>Hola ${clienteNombre}, hemos recibido tu pedido correctamente.</p>
+            <p>Hola ${escapeHtml(clienteNombre)}, hemos recibido tu pedido correctamente.</p>
             <table style="width:100%;border-collapse:collapse;margin:16px 0;">${lineasHtml}</table>
             <p style="font-size:18px;font-weight:bold;">Total: ${totalEuros.toFixed(2)} €</p>
-            ${direccionEnvio ? `<p>📦 Envío a: ${direccionEnvio}</p>` : ""}
+            ${direccionEnvio ? `<p>📦 Envío a: ${escapeHtml(direccionEnvio)}</p>` : ""}
             <p>Te avisaremos cuando tu pedido esté preparado.</p>
-            <p style="color:#999;font-size:12px;">Pedido #${numTicket} · ${nombreEmpresa}</p>
+            <p style="color:#999;font-size:12px;">Pedido #${numTicket} · ${escapeHtml(nombreEmpresa)}</p>
           </div>
         `,
       });
+      await registrarEnvioEmail({
+        funcion: "stripeWebhookTienda/_procesarPedidoTienda", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: r, empresaId,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     } catch (e) {
-      console.warn("⚠️ Error enviando email de confirmación:", e);
+      console.error("❌ Error enviando email de confirmación:", e);
+      await registrarEnvioEmail({
+        funcion: "stripeWebhookTienda/_procesarPedidoTienda", tipo: "confirmacion_pedido",
+        destinatario: clienteEmail, resultado: resultadoDeError(e), empresaId,
+        ref: pedidoRef, campo: "emailConfirmacion",
+      });
     }
   }
 }
@@ -3754,7 +3348,8 @@ async function descargarArchivo(url: string): Promise<Buffer> {
  * documentos puede incluir: 'finiquito', 'carta_cese', 'certificado_sepe', 'ultima_nomina'
  */
 export const enviarDocumentacionFiniquito = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { finiquitoId, empresaId, emailDestino, documentos } = request.data;
 
@@ -3883,23 +3478,21 @@ export const enviarDocumentacionFiniquito = onCall(
 </body>
 </html>`;
 
-    // Enviar email con Resend
-    const { Resend } = await import("resend");
-    const resendClient = new Resend(process.env.RESEND_API_KEY);
-
     try {
-      const { error } = await resendClient.emails.send({
-        from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+      const r = await enviarEmail({
+        from: nombreEmpresa,
+        empresaId,
         to: emailDestino,
         subject: `Documentación de cese — ${nombreEmpresa}`,
         html: htmlEmail,
-        attachments: adjuntos.map((a) => ({
-          filename: a.filename,
-          content: a.content.toString("base64"),
-        })),
+        attachments: adjuntos.map((a) => ({ filename: a.filename, content: a.content })),
       });
-
-      if (error) throw new Error(error.message);
+      await registrarEnvioEmail({
+        funcion: "enviarDocumentacionFiniquito", tipo: "documentacion_finiquito",
+        destinatario: emailDestino, resultado: r, empresaId,
+        ref: finiqDoc.ref, campo: "emailDocumentacion",
+      });
+      if (!r.exito) throw new Error(r.error || "Error de Resend");
 
       // Actualizar finiquito con la fecha de envío
       await finiqDoc.ref.update({
@@ -4423,9 +4016,31 @@ function _bcsvFecha(val: unknown): string {
 // ──────────────────────────────────────────────────────────────────────────────
 
 export const enviarEmailsContactoInteres = onCall(
-  { region: REGION },
+  { region: REGION, secrets: [RESEND_API_KEY] },
   async (request) => {
-    const data = request.data;
+    const data = (request.data ?? {}) as Record<string, string>;
+
+    // Formulario público: solo se envía para un lead recién guardado en
+    // contactos_interesados, al mismo correo y una sola vez. Antes servía
+    // para mandar correos a cualquier dirección.
+    const leadId = String(data.leadId ?? "");
+    if (!leadId || leadId.length > 100 || leadId.includes("/")) {
+      throw new HttpsError("invalid-argument", "Falta leadId");
+    }
+    const leadRef = db.collection("contactos_interesados").doc(leadId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(leadRef);
+      const lead = snap.data();
+      if (!lead) throw new HttpsError("not-found", "Solicitud no encontrada");
+      if (lead.emails_enviados_at) throw new HttpsError("already-exists", "Ya se envió");
+      // Hora de creación del servidor (no la del móvil, que puede ir desajustada)
+      const creado = snap.createTime?.toMillis() ?? 0;
+      if (Date.now() - creado > 60 * 60 * 1000) throw new HttpsError("deadline-exceeded", "Solicitud caducada");
+      if (String(lead.correo ?? "").trim().toLowerCase() !== String(data.correo ?? "").trim().toLowerCase()) {
+        throw new HttpsError("permission-denied", "Los datos no coinciden");
+      }
+      tx.update(leadRef, { emails_enviados_at: admin.firestore.FieldValue.serverTimestamp() });
+    });
 
     // Importar funciones de Resend
     const {
@@ -4457,9 +4072,13 @@ export const enviarEmailsContactoInteres = onCall(
         fechaSolicitud: data.fechaSolicitud,
       });
 
-      console.log("✅ Emails de contacto enviados:", {
-        confirmacion: resultadoConfirmacion.exito,
-        notificacion: resultadoNotificacion.exito,
+      await registrarEnvioEmail({
+        funcion: "enviarEmailsContactoInteres", tipo: "confirmacion_contacto_interes",
+        destinatario: data.correo, resultado: resultadoConfirmacion,
+      });
+      await registrarEnvioEmail({
+        funcion: "enviarEmailsContactoInteres", tipo: "aviso_contacto_interes",
+        destinatario: "propietario", resultado: resultadoNotificacion,
       });
 
       return {
@@ -4564,8 +4183,6 @@ function _opcionesEnvioMundo(pesoGramos: number): Stripe.Checkout.SessionCreateP
 // ─────────────────────────────────────────────────────────────────────────────
 const NAZARI_EMPRESA_ID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
 
-// Secret para sincronizarLibroStripeTest — mover a STRIPE_SYNC_SECRET en .env
-const STRIPE_SYNC_SECRET = process.env.STRIPE_SYNC_SECRET ?? "fluix-stripe-test-2026";
 
 /** Lee un item de catalogo_web y valida que está disponible para venta. */
 async function _resolverItemCatalogoNazari(catalogoId: string): Promise<{
@@ -4682,7 +4299,7 @@ function _calcularOpcionesEnvioNazariES(
 async function getNazariStripeConfig(isTest: boolean) {
   const key  = isTest ? stripeSecretKeyTest.value() : stripeSecretKey.value();
   const mode = isTest ? "TEST" : "LIVE";
-  if (!key) throw new Error(`STRIPE_SECRET_KEY${isTest ? "_TEST" : ""} no configurada — añádela a functions/.env`);
+  if (!key) throw new Error(`STRIPE_SECRET_KEY${isTest ? "_TEST" : ""} no configurada — créala con firebase functions:secrets:set`);
 
   const stripe = new Stripe(key, { apiVersion: "2024-06-20" });
 
@@ -5053,7 +4670,7 @@ const _crearCheckoutNazari_REMOVED = onRequest(
 // Respuesta: { url: "https://checkout.stripe.com/..." }
 // ─────────────────────────────────────────────────────────────────────────────
 export const crearCheckoutTienda = onRequest(
-  { region: REGION, cors: true },
+  { region: REGION, cors: true, secrets: ["STRIPE_SECRET_KEY"] },
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method Not Allowed" });
@@ -5091,7 +4708,13 @@ export const crearCheckoutTienda = onRequest(
       if (empresaKey) secretKey = empresaKey;
     } catch (_) { /* usa la global como fallback */ }
 
-    if (!secretKey) { res.status(500).json({ error: "Pagos no configurados" }); return; }
+    if (!secretKey) {
+      await registrarIncidencia({
+        origen: "crearCheckoutTienda", tipo: "sin_clave",
+        detalle: "Sin clave de Stripe (STRIPE_SECRET_KEY / integraciones/stripe): no se puede cobrar", empresaId,
+      });
+      res.status(500).json({ error: "Pagos no configurados" }); return;
+    }
 
     const stripe = new Stripe(secretKey, { apiVersion: "2024-06-20" });
 
@@ -5139,6 +4762,11 @@ export const crearCheckoutTienda = onRequest(
       res.status(200).json({ url: session.url });
     } catch (error: any) {
       console.error("❌ Error creando checkout tienda:", error.message);
+      if (!(error.message?.includes("no encontrado") || error.message?.includes("no disponible"))) {
+        await registrarIncidencia({
+          origen: "crearCheckoutTienda", tipo: "error_checkout", detalle: String(error.message), empresaId,
+        });
+      }
       res.status(error.message?.includes("no encontrado") || error.message?.includes("no disponible") ? 404 : 500)
         .json({ error: error.message || "Error creando sesión de pago" });
     }
@@ -5161,7 +4789,7 @@ const _STRIPE_SYNC_FIELDS = new Set([
 ]);
 
 export const sincronizarLibroStripe = onDocumentWritten(
-  "empresas/{empresaId}/catalogo_web/{itemId}",
+  { document: "empresas/{empresaId}/catalogo_web/{itemId}", secrets: ["STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY_TEST"] },
   async (event) => {
     if (event.params.empresaId !== NAZARI_EMPRESA_ID) return;
     if (!stripeSecretKey.value()) return;
@@ -5329,271 +4957,6 @@ export const sincronizarLibroStripe = onDocumentWritten(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// sincronizarLibroStripeTest — Sincroniza UN libro específico de Nazarí en el
-//   entorno TEST de Stripe. Idempotente: omite si ya existe, --force lo rehace.
-//   Guarda los IDs TEST en campos _test separados, sin tocar los LIVE.
-//
-// Uso:
-//   curl -X POST \
-//     -H "x-sync-secret: fluix-stripe-test-2026" \
-//     -H "Content-Type: application/json" \
-//     -d '{"libroId":"ID_DEL_LIBRO"}' \
-//     https://REGION-planeaapp-4bea4.cloudfunctions.net/sincronizarLibroStripeTest
-//
-//   Añadir {"force":true} para regenerar aunque ya existan los IDs TEST.
-// ─────────────────────────────────────────────────────────────────────────────
-export const sincronizarLibroStripeTest = onRequest(
-  { region: REGION, cors: true },
-  async (req, res) => {
-    if (req.method !== "POST") { res.status(405).json({ error: "POST requerido" }); return; }
-    if (!STRIPE_SYNC_SECRET || req.headers["x-sync-secret"] !== STRIPE_SYNC_SECRET) {
-      res.status(401).json({ error: "No autorizado" }); return;
-    }
-
-    const libroId: string = req.body?.libroId || "";
-    const force:   boolean = req.body?.force === true;
-    if (!libroId) { res.status(400).json({ error: "Falta libroId" }); return; }
-
-    let stripe: Stripe;
-    let connOpts: Stripe.RequestOptions | undefined;
-    let mode: string;
-    try {
-      const cfg = await getNazariStripeConfig(true);
-      stripe    = cfg.stripe;
-      connOpts  = cfg.connOpts;
-      mode      = cfg.mode;
-    } catch (e: any) {
-      console.error("❌ [TEST] Config Stripe:", e.message);
-      res.status(500).json({ error: e.message }); return;
-    }
-
-    const libroRef  = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("libros").doc(libroId);
-    const libroSnap = await libroRef.get();
-    if (!libroSnap.exists) { res.status(404).json({ error: `Libro ${libroId} no encontrado` }); return; }
-    const libro = libroSnap.data()!;
-
-    console.log(`🧪 [${mode}] Sincronizando "${libro.titulo}" (${libroId})`);
-
-    const parsePrecio = (p: string) =>
-      Math.round(parseFloat((p || "0").replace(",", ".").replace(/[^0-9.]/g, "")) * 100);
-    const precioNum = parsePrecio(libro.precio);
-
-    // ── Producto ──────────────────────────────────────────────────────────────
-    let productId: string = libro.stripe_product_id_test || "";
-    if (!productId || force) {
-      const pd: Stripe.ProductCreateParams = {
-        name: libro.titulo || "Libro",
-        metadata: { catalogo_id: libroId, empresa_id: NAZARI_EMPRESA_ID, autor: libro.autor || "", isbn: libro.isbn || "", mode: "test" },
-      };
-      if (libro.sinopsis)   pd.description = (libro.sinopsis as string).slice(0, 500);
-      if (libro.imagen_url && /^https:\/\//.test(libro.imagen_url as string)) pd.images = [encodeURI(libro.imagen_url as string)];
-
-      if (productId && force) {
-        await stripe.products.update(productId, pd as unknown as Stripe.ProductUpdateParams, connOpts);
-        console.log(`🔄 [${mode}] Producto actualizado: ${productId}`);
-      } else {
-        const prod = await stripe.products.create(pd, connOpts);
-        productId  = prod.id;
-        console.log(`✅ [${mode}] Producto creado: ${productId}`);
-      }
-    } else {
-      console.log(`⏭  [${mode}] Producto ya existe: ${productId}`);
-    }
-
-    // ── Precio ────────────────────────────────────────────────────────────────
-    let priceId: string = libro.stripe_price_id_test || "";
-    if ((!priceId || force) && precioNum > 0) {
-      if (priceId && force) await stripe.prices.update(priceId, { active: false }, connOpts);
-      const price = await stripe.prices.create(
-        { product: productId, unit_amount: precioNum, currency: "eur" },
-        connOpts
-      );
-      priceId = price.id;
-      console.log(`💶 [${mode}] Precio: ${priceId} (${precioNum / 100} €)`);
-    } else {
-      console.log(`⏭  [${mode}] Precio ya existe: ${priceId}`);
-    }
-
-    // ── Payment Link ──────────────────────────────────────────────────────────
-    let paymentLinkUrl: string = libro.payment_link_test || "";
-    if ((!paymentLinkUrl || force) && priceId) {
-      const pl = await stripe.paymentLinks.create({
-        line_items: [{ price: priceId, quantity: 1 }],
-        metadata: {
-          empresa_id:    NAZARI_EMPRESA_ID,
-          tipo:          "pedido_nazari",
-          libro_id:      libroId,
-          libro_titulo:  (libro.titulo as string) || "Libro",
-          precio_str:    (libro.precio as string) || "",
-        },
-      }, connOpts);
-      paymentLinkUrl = pl.url;
-      console.log(`🔗 [${mode}] Payment Link: ${paymentLinkUrl}`);
-    } else {
-      console.log(`⏭  [${mode}] Payment Link ya existe: ${paymentLinkUrl}`);
-    }
-
-    // ── Firestore ─────────────────────────────────────────────────────────────
-    await libroRef.update({
-      stripe_product_id_test: productId,
-      stripe_price_id_test:   priceId,
-      payment_link_test:      paymentLinkUrl,
-      stripe_test_sync_ts:    admin.firestore.FieldValue.serverTimestamp(),
-    });
-    console.log(`📝 [${mode}] OK → product: ${productId} | price: ${priceId} | link: ${paymentLinkUrl}`);
-
-    res.status(200).json({
-      modo:          mode,
-      libro_id:      libroId,
-      titulo:        libro.titulo,
-      product_id:    productId,
-      price_id:      priceId,
-      payment_link:  paymentLinkUrl,
-    });
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// migrarLibrosStripe — Migración puntual: sube todos los libros existentes de
-//   Nazarí a Stripe. Llamar UNA sola vez via GET con el header secreto.
-//
-// Uso:
-//   curl -H "x-migration-secret: fluix-migrate-2026" \
-//     https://europe-west1-planeaapp-4bea4.cloudfunctions.net/migrarLibrosStripe
-// ─────────────────────────────────────────────────────────────────────────────
-// ── Test: crea pedido de prueba para verificar notificaciones ────────────────
-export const crearPedidoPruebaTest = onRequest(
-  { region: REGION },
-  async (req, res) => {
-    if (!STRIPE_SYNC_SECRET || req.headers["x-sync-secret"] !== STRIPE_SYNC_SECRET) {
-      res.status(401).json({ error: "No autorizado" }); return;
-    }
-    const libroId = (req.body?.libroId || "33-suenos") as string;
-    const libroSnap = await db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("libros").doc(libroId).get();
-    const libro = libroSnap.data() ?? {};
-    const totalEuros = parseFloat((libro.precio as string || "10").replace(",", ".").replace(/[^0-9.]/g, ""));
-    const contadorRef = db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("contadores").doc("tickets");
-    let numTicket = 1;
-    const contSnap = await contadorRef.get();
-    numTicket = contSnap.exists ? ((contSnap.data()?.ultimo as number) ?? 0) + 1 : 1;
-    await contadorRef.set({ ultimo: numTicket }, { merge: true });
-    const pedidoRef = await db.collection("empresas").doc(NAZARI_EMPRESA_ID).collection("pedidos").add({
-      empresa_id: NAZARI_EMPRESA_ID, numero_ticket: numTicket,
-      cliente_nombre: "Cliente Prueba TEST", cliente_correo: "test@test.com",
-      origen: "web_nazari", estado: "pendiente", estado_pago: "pagado", metodo_pago: "tarjeta",
-      lineas: [{ libro_id: libroId, producto_nombre: libro.titulo || libroId, cantidad: 1, precio_unitario: parseFloat((totalEuros/1.04).toFixed(2)), porcentaje_iva: 4 }],
-      subtotal: parseFloat((totalEuros/1.04).toFixed(2)), importe_iva: parseFloat((totalEuros - totalEuros/1.04).toFixed(2)), total: totalEuros,
-      livemode: false, notas_internas: "PEDIDO DE PRUEBA — borrar después",
-      fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_pedido: admin.firestore.FieldValue.serverTimestamp(),
-      fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    // Notificación directa (onNuevoPedido salta web_nazari para evitar duplicados)
-    const cuerpoTest = `Cliente Prueba TEST — €${totalEuros.toFixed(2)} (web Editorial Nazarí · TEST)`;
-    try {
-      await db.collection("notificaciones").doc(NAZARI_EMPRESA_ID).collection("items").add({
-        titulo: "📦 Nuevo Pedido Web (TEST)",
-        cuerpo: cuerpoTest,
-        tipo: "pedidoNuevo",
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
-        leida: false,
-        modulo_destino: "pedidos",
-        entidad_id: pedidoRef.id,
-        remitente_nombre: "Cliente Prueba TEST",
-        remitente_email: "test@test.com",
-      });
-      await enviarNotificacionEmpresa(NAZARI_EMPRESA_ID, "📦 Nuevo Pedido Web (TEST)", cuerpoTest,
-        { tipo: "nuevo_pedido", pedido_id: pedidoRef.id, origen: "web_nazari" });
-    } catch (_) {}
-    console.log(`🧪 Pedido prueba #${numTicket} creado: ${pedidoRef.id}`);
-    res.status(200).json({ pedido_id: pedidoRef.id, numero_ticket: numTicket, mensaje: "Pedido + notificación creados directamente" });
-  }
-);
-
-export const migrarLibrosStripe = onRequest(
-  { region: REGION, timeoutSeconds: 540 },
-  async (req, res) => {
-    if (req.headers["x-migration-secret"] !== "fluix-migrate-2026") {
-      res.status(401).json({ error: "No autorizado" });
-      return;
-    }
-
-    const secretKey: string = stripeSecretKey.value() || "";
-    if (!secretKey) {
-      res.status(500).json({ error: "STRIPE_SECRET_KEY no configurada" });
-      return;
-    }
-
-    const stripe = new Stripe(secretKey, { apiVersion: "2024-06-20" });
-    const parsePrecio = (p: string) =>
-      Math.round(parseFloat((p || "0").replace(",", ".").replace(/[^0-9.]/g, "")) * 100);
-
-    const snap = await db
-      .collection("empresas")
-      .doc(NAZARI_EMPRESA_ID)
-      .collection("libros")
-      .get();
-
-    const resultados: Array<{ id: string; titulo: string; estado: string; stripe_product_id?: string }> = [];
-
-    for (const doc of snap.docs) {
-      const libro = doc.data();
-
-      if (libro.stripe_product_id) {
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: "ya_sincronizado", stripe_product_id: libro.stripe_product_id });
-        continue;
-      }
-
-      try {
-        const productData: Stripe.ProductCreateParams = {
-          name:     libro.titulo || "Libro",
-          metadata: {
-            catalogo_id: doc.id,
-            empresa_id:  NAZARI_EMPRESA_ID,
-            autor:        libro.autor  || "",
-            isbn:         libro.isbn   || "",
-          },
-        };
-        if (libro.sinopsis)   productData.description = (libro.sinopsis as string).slice(0, 500);
-        if (libro.imagen_url) productData.images      = [encodeURI(libro.imagen_url as string)];
-
-        const prod = await stripe.products.create(productData);
-
-        let stripePriceId = "";
-        const precioNum = parsePrecio(libro.precio);
-        if (precioNum > 0) {
-          const price = await stripe.prices.create({
-            product:     prod.id,
-            unit_amount: precioNum,
-            currency:    "eur",
-          });
-          stripePriceId = price.id;
-        }
-
-        await doc.ref.update({
-          stripe_product_id: prod.id,
-          stripe_price_id:   stripePriceId,
-          stripe_sync_ts:    admin.firestore.FieldValue.serverTimestamp(),
-        });
-
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: "creado", stripe_product_id: prod.id });
-        // pequeña pausa para respetar rate limits de Stripe
-        await new Promise(r => setTimeout(r, 80));
-      } catch (e: any) {
-        resultados.push({ id: doc.id, titulo: libro.titulo, estado: `error: ${e.message}` });
-      }
-    }
-
-    const creados = resultados.filter(r => r.estado === "creado").length;
-    const yaSync  = resultados.filter(r => r.estado === "ya_sincronizado").length;
-    const errores = resultados.filter(r => r.estado.startsWith("error")).length;
-
-    console.log(`✅ Migración completada: ${creados} creados, ${yaSync} ya sincronizados, ${errores} errores`);
-    res.status(200).json({ resumen: { creados, ya_sincronizados: yaSync, errores }, detalle: resultados });
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
 // auditarStripeCatalogo — Audita y sincroniza Stripe vs catalogo_web.
 //
 // Callable desde Fluix (Firebase callable function).
@@ -5606,10 +4969,10 @@ export const migrarLibrosStripe = onRequest(
 //   "full"           → limpiar + crear_faltantes
 // ─────────────────────────────────────────────────────────────────────────────
 export const auditarStripeCatalogo = onCall(
-  { region: REGION },
+  { region: REGION, secrets: ["STRIPE_SECRET_KEY"] },
   async (request) => {
-    // Solo permite usuarios autenticados de la empresa Nazarí
-    if (!request.auth) throw new HttpsError("unauthenticated", "Autenticación requerida");
+    // Solo administradores de Nazarí (o de la plataforma): puede archivar productos en Stripe
+    await verificarAdminEmpresa(request, NAZARI_EMPRESA_ID);
 
     const modo: string = (request.data?.modo as string) || "diagnostico";
     const limpiar         = modo === "limpiar"   || modo === "full";
@@ -5765,7 +5128,7 @@ export const auditarStripeCatalogo = onCall(
 // =============================================================================
 
 export const crearLinkPackNazari = onRequest(
-  { region: REGION, timeoutSeconds: 120, memory: "256MiB", cors: false, invoker: "public" },
+  { region: REGION, timeoutSeconds: 120, memory: "256MiB", cors: false, invoker: "public", secrets: ["STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY_TEST"] },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).json({ error: "Method Not Allowed" }); return; }
 
@@ -5883,6 +5246,7 @@ export const crearLinkPackNazari = onRequest(
       res.status(200).json({ url: paymentLink.url, precio_pack: precioPackStr, precio_original: precioOriginalStr, libros_count: libros.length });
     } catch (e: any) {
       console.error("❌ crearLinkPackNazari:", e.message);
+      await registrarIncidencia({ origen: "crearLinkPackNazari", tipo: "error_checkout", detalle: String(e.message) });
       res.status(500).json({ error: e.message || "Error interno" });
     }
   }
@@ -6027,8 +5391,11 @@ export const ogProxy = onRequest(
 export const marcarPedidoWebNazariEnviado = onCall(
   { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
-    const { pedidoId, empresaId } = request.data as { pedidoId: string; empresaId: string };
+    const { pedidoId, empresaId, soloReenviarEmail } =
+      request.data as { pedidoId: string; empresaId: string; soloReenviarEmail?: boolean };
     if (!pedidoId || !empresaId) throw new HttpsError("invalid-argument", "Faltan parámetros");
+    // Antes no se comprobaba quién llamaba: cualquiera podía disparar emails.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const pedidoRef = db
       .collection("empresas").doc(empresaId)
@@ -6038,15 +5405,20 @@ export const marcarPedidoWebNazariEnviado = onCall(
     if (!snap.exists) throw new HttpsError("not-found", "Pedido no encontrado");
     const pedido = snap.data()!;
 
-    // Actualizar estado
-    await pedidoRef.update({
-      estado: "enviado",
-      fecha_envio: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    // Actualizar estado (al reenviar solo el email se conserva la fecha de envío)
+    if (!soloReenviarEmail) {
+      await pedidoRef.update({
+        estado: "enviado",
+        fecha_envio: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
 
     // Enviar email al comprador
-    const correo = pedido["email"] as string | null;
-    if (!correo) return { ok: true, emailEnviado: false };
+    const correo = ((pedido["email"] || pedido["cliente_email"] || "") as string).trim();
+    if (!correo) {
+      await pedidoRef.update({ emailEnvioError: "El pedido no tiene email del comprador" });
+      return { ok: true, emailEnviado: false, error: "El pedido no tiene email del comprador" };
+    }
 
     const empresa = await _getDatosEmpresa(empresaId);
     const ref     = (pedido["ref"] as string | null) ?? pedidoId.substring(0, 8).toUpperCase();
@@ -6067,11 +5439,15 @@ export const marcarPedidoWebNazariEnviado = onCall(
         .filter(Boolean).join(", ");
     }
 
-    await enviarNotificacionPedidoEnviado({
+    // Se envía desde noreply@fluixtech.com (dominio verificado en Resend) y las
+    // respuestas van al correo de la empresa. Antes se usaba el correo de la
+    // empresa como remitente y Resend lo rechazaba si su dominio no estaba
+    // verificado, sin que nadie se enterara.
+    const resultado = await enviarNotificacionPedidoEnviado({
       to:            correo,
-      clienteNombre: String(pedido["nombre"] || "Cliente"),
+      clienteNombre: String(pedido["nombre"] || pedido["nombre_comprador"] || "Cliente"),
       empresaNombre: empresa.nombre,
-      fromEmail:     empresa.email || undefined,
+      empresaId,
       numeroTicket:  0,
       lineas:        items,
       total:         Number(pedido["total"] || 0),
@@ -6079,7 +5455,13 @@ export const marcarPedidoWebNazariEnviado = onCall(
       notasEnvio:    `Referencia: #${ref}`,
     });
 
-    await pedidoRef.update({ emailEnvioEnviado: true, emailEnvioAt: admin.firestore.FieldValue.serverTimestamp() });
+    await registrarEnvioEmail({
+      funcion: "marcarPedidoWebNazariEnviado", tipo: "pedido_enviado",
+      destinatario: correo, resultado, empresaId, ref: pedidoRef, campo: "emailEnvio",
+    });
+    if (!resultado.exito) {
+      return { ok: true, emailEnviado: false, error: resultado.error || "Error de Resend" };
+    }
 
     return { ok: true, emailEnviado: true };
   }
@@ -6097,6 +5479,9 @@ export const enviarMensajePedidoWebNazari = onCall(
     if (!pedidoId || !empresaId || !mensaje?.trim()) {
       throw new HttpsError("invalid-argument", "Faltan parámetros");
     }
+    // Antes no se comprobaba quién llamaba: cualquiera podía enviar emails
+    // a los compradores en nombre de la empresa.
+    await verificarAuthYEmpresa(request, empresaId);
 
     const snap = await db
       .collection("empresas").doc(empresaId)
@@ -6195,21 +5580,21 @@ export const enviarMensajePedidoWebNazari = onCall(
 </body>
 </html>`;
 
-    const { Resend } = await import("resend");
-    const apiKey = process.env.RESEND_API_KEY || "";
-    if (!apiKey) throw new HttpsError("failed-precondition", "RESEND_API_KEY no configurada");
-
-    const resend = new Resend(apiKey);
-    const from = empresa.email
-      ? `${empresa.nombre} <${empresa.email}>`
-      : `${empresa.nombre} <noreply@editorialnazari.com>`;
-
-    await resend.emails.send({
-      from,
+    // Remitente verificado (noreply@fluixtech.com) y respuestas a la empresa.
+    // Antes salía con el correo de la empresa, Resend lo rechazaba y la
+    // función devolvía ok igualmente.
+    const r = await enviarEmail({
+      from: empresa.nombre,
+      empresaId,
       to: correo,
       subject: `Mensaje sobre tu pedido #${ref} — ${empresa.nombre}`,
       html,
     });
+    await registrarEnvioEmail({
+      funcion: "enviarMensajePedidoWebNazari", tipo: "mensaje_pedido",
+      destinatario: correo, resultado: r, empresaId, ref: snap.ref, campo: "emailMensaje",
+    });
+    if (!r.exito) throw new HttpsError("internal", `No se pudo enviar el email: ${r.error || "error de Resend"}`);
 
     return { ok: true };
   }
@@ -6219,7 +5604,8 @@ export const enviarMensajePedidoWebNazari = onCall(
 // enviarInformeFichajes — envía el PDF de horas mensual por email (Resend)
 // ─────────────────────────────────────────────────────────────────────────────
 export const enviarInformeFichajes = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla, la clave no llega a la función y todo envío falla.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     const { empresaId, email, asunto, mes, año, pdfBase64, nombreArchivo } =
       request.data as {
@@ -6235,6 +5621,7 @@ export const enviarInformeFichajes = onCall(
     if (!empresaId || !email || !pdfBase64) {
       throw new HttpsError("invalid-argument", "Faltan parámetros obligatorios");
     }
+    await verificarAdminEmpresa(request, empresaId);
 
     // Obtener nombre de la empresa
     const empSnap = await admin.firestore().collection("empresas").doc(empresaId).get();
@@ -6252,14 +5639,19 @@ export const enviarInformeFichajes = onCall(
         </p>
       </div>`;
 
-    await enviarPdfGenerico({
-      from: `${nombreEmpresa} <noreply@fluixtech.com>`,
+    const r = await enviarPdfGenerico({
+      from: nombreEmpresa,
+      empresaId,
       to: email,
       subject: asunto,
       html,
       pdf: pdfBuffer,
       nombreArchivo,
     });
+    await registrarEnvioEmail({
+      funcion: "enviarInformeFichajes", tipo: "informe_fichajes", destinatario: email, resultado: r, empresaId,
+    });
+    if (!r.exito) throw new HttpsError("internal", `No se pudo enviar el email: ${r.error || "error de Resend"}`);
 
     return { ok: true };
   }

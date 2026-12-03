@@ -1260,7 +1260,15 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
         minChildSize: 0.4,
         expand: false,
         builder: (ctx, scroll) => StatefulBuilder(
-          builder: (ctx2, setSheetState) => Container(
+          builder: (ctx2, setSheetState) {
+          // La hoja es un árbol aparte: el setState de la pantalla no la
+          // redibuja. Este setState local actualiza la pantalla y la hoja
+          // (si no, p. ej. las etiquetas se guardaban pero no aparecían).
+          void setState(VoidCallback fn) {
+            this.setState(fn);
+            if (ctx2.mounted) setSheetState(() {});
+          }
+          return Container(
             decoration: const BoxDecoration(
               color: Color(0xFFF8F9FA),
               borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -1536,7 +1544,8 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                 ),
               ),
             ]),
-          ),
+          );
+          },
         ),
       ),
     );

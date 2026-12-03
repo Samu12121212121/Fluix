@@ -69,7 +69,7 @@ class _ConfigurarAccesoStaffScreenState
       final activos = modulosEmpresaSnap
           .where((m) => m.activo)
           .map((m) => m.id)
-          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia'}.contains(id))
+          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia', 'whatsapp', 'tpv', 'clientes'}.contains(id))
           .where((id) =>
               activosPorDefecto.contains(id) ||
               modulosEnPlan.contains(id) ||
@@ -149,7 +149,8 @@ class _ConfigurarAccesoStaffScreenState
                   subtitulo: 'Qué secciones aparecen en el menú izquierdo',
                   icono: Icons.menu_rounded,
                   children: _sidebarInfo.entries
-                      .where((e) => _modulosEmpresa.contains(e.key))
+                      // Clientes: solo admin/propietario (datos personales).
+                      .where((e) => _modulosEmpresa.contains(e.key) && e.key != 'clientes')
                       .map((e) => _check(
                             id: e.key,
                             icono: e.value.icono,

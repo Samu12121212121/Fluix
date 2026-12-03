@@ -13,11 +13,12 @@
 import * as admin from "firebase-admin";
 import { onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { enviarPdfGenerico } from "./resend_service";
+import { registrarEnvioEmail, resultadoDeError } from "./utils/saludEnvios";
 
 const REGION     = "europe-west1";
 const NAZARI_EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3";
 const NOTIFY_TO  = "info@editorialnazari.com";
-const FROM       = "Editorial Nazarí <noreply@fluixtech.com>";
+const FROM       = "Editorial Nazarí";
 
 const db = admin.firestore();
 
@@ -201,6 +202,8 @@ export const onNuevoPedidoWebNazariEmail = onDocumentUpdated(
     try {
       const result = await enviarPdfGenerico({
         from: FROM,
+        // Aviso a la editorial: al responder, le contesta al comprador.
+        replyTo: (despues.email as string | undefined) ?? null,
         to: NOTIFY_TO,
         subject: `✅ Pedido pagado #${ref} — ${nombre} (${total} €)`,
         html,
@@ -215,11 +218,19 @@ export const onNuevoPedidoWebNazariEmail = onDocumentUpdated(
             emailNotificado:   true,
             emailNotificadoAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-      } else {
-        console.error(`❌ [nazariPedidoEmail] Resend error para ${pedidoId}:`, result.error);
       }
+      await registrarEnvioEmail({
+        funcion: "onNuevoPedidoWebNazariEmail", tipo: "aviso_pedido_pagado",
+        destinatario: NOTIFY_TO, resultado: result, empresaId: NAZARI_EID,
+        ref: event.data!.after.ref, campo: "emailAvisoInterno",
+      });
     } catch (err) {
       console.error(`❌ [nazariPedidoEmail] fallo para pedido ${pedidoId}:`, err);
+      await registrarEnvioEmail({
+        funcion: "onNuevoPedidoWebNazariEmail", tipo: "aviso_pedido_pagado",
+        destinatario: NOTIFY_TO, resultado: resultadoDeError(err), empresaId: NAZARI_EID,
+        ref: event.data!.after.ref, campo: "emailAvisoInterno",
+      });
     }
   }
 );

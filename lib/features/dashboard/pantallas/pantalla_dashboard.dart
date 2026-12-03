@@ -171,6 +171,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     _AppTile('dashboard',     Icons.grid_view_rounded,           'Dashboard',    Color(0xFF3B82F6)),
     _AppTile('facturacion',   Icons.receipt_long_rounded,        'Facturación',  Color(0xFF10B981)),
     _AppTile('clientes',      Icons.people_alt_rounded,          'Clientes',     Color(0xFF3B82F6)),
+    _AppTile('reservas',      Icons.calendar_month_rounded,      'Reservas',     Color(0xFF6366F1)),
     _AppTile('web',           Icons.language_rounded,            'Web',          Color(0xFF22D3EE)),
     _AppTile('tpv',           Icons.point_of_sale_rounded,       'TPV',          Color(0xFFF59E0B)),
     _AppTile('personal',      Icons.badge_rounded,               'Personal',     Color(0xFF8B5CF6)),
@@ -284,7 +285,6 @@ class _PantallaDashboardState extends State<PantallaDashboard>
   };
 
   static const _kFolderTiles = [
-    _AppTile('reservas',       Icons.calendar_month_rounded,      'Reservas',     Color(0xFF8B5CF6)),
     _AppTile('fichaje',        Icons.schedule_rounded,            'Fichaje',      Color(0xFF14B8A6)),
     _AppTile('vacaciones',     Icons.beach_access_rounded,        'Vacaciones',   Color(0xFF0EA5E9)),
     _AppTile('servicios',      Icons.build_rounded,               'Servicios',    Color(0xFFF97316)),
@@ -565,8 +565,57 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     );
   }
 
+  // ── Actividad reciente del negocio (empresas/{id}/actividad_negocio) ──────
+  // Lo que ha hecho el propio negocio o es informativo: no notifica, se
+  // muestra aquí. Se excluyen tipos que ya salen por otra consulta.
+  StreamSubscription<QuerySnapshot>? _subActividad;
+  String? _actividadEid;
+  List<({String tipo, String titulo, String? modulo, DateTime fecha})> _actividad = const [];
+  static const _actividadYaListada = {'nuevo_cliente', 'reservaNueva', 'pedido_interno'};
+
+  List<({String tipo, String titulo, String? modulo, DateTime fecha})> _actividadHoy() {
+    final eid = _empresaId;
+    if (eid == null) return const [];
+    if (_actividadEid != eid) {
+      _actividadEid = eid;
+      _subActividad?.cancel();
+      final h = DateTime.now();
+      _subActividad = FirebaseFirestore.instance
+          .collection('empresas').doc(eid).collection('actividad_negocio')
+          .where('fecha', isGreaterThanOrEqualTo: Timestamp.fromDate(DateTime(h.year, h.month, h.day)))
+          .orderBy('fecha', descending: true)
+          .limit(30)
+          .snapshots()
+          .listen((snap) {
+        if (!mounted) return;
+        setState(() => _actividad = snap.docs
+            .map((d) => d.data() as Map<String, dynamic>)
+            .where((d) => !_actividadYaListada.contains(d['tipo']))
+            .map((d) => (
+                  tipo: (d['tipo'] ?? '').toString(),
+                  titulo: (d['titulo'] ?? '').toString(),
+                  modulo: d['modulo'] as String?,
+                  fecha: (d['fecha'] as Timestamp?)?.toDate() ?? DateTime.now(),
+                ))
+            .toList());
+      }, onError: (_) {});
+    }
+    return _actividad;
+  }
+
+  (IconData, Color) _iconoActividad(String tipo) => switch (tipo) {
+        'reservaConfirmada' => (Icons.event_available_rounded, const Color(0xFF10B981)),
+        'reservaCancelada' => (Icons.event_busy_rounded, const Color(0xFFEF4444)),
+        'resena_positiva' || 'resenaPositiva' || 'valoracion_positiva' => (Icons.star_rounded, const Color(0xFFF59E0B)),
+        'venta_directa' || 'ventaDirecta' || 'pago_web' || 'pagoWeb' || 'transferencia' =>
+            (Icons.euro_rounded, const Color(0xFF10B981)),
+        'facturas_recibidas' || 'gastos' => (Icons.receipt_long_rounded, const Color(0xFF3B82F6)),
+        _ => (Icons.history_rounded, const Color(0xFF64748B)),
+      };
+
   @override
   void dispose() {
+    _subActividad?.cancel();
     AppSettings.darkMode.removeListener(_syncDarkMode);
     AppSettings.targetTab.removeListener(_syncTargetTab);
     _tabController?.dispose();
@@ -744,52 +793,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
         final empresaId =
             await MultisedeService().obtenerEmpresaActiva() ?? empresaIdPrincipal;
 
-        // Asegurar que el dueño de fluixtech siempre sea propietario.
-        // Solo aplica a cuentas sin rol explícito de staff/admin en esa empresa.
-        if (empresaId == ConstantesApp.empresaPropietariaId &&
-            data['rol'] != 'propietario' &&
-            data['rol'] != 'admin' &&
-            data['rol'] != 'staff' &&
-            !uid.startsWith('emp_fluix_')) {
-          try {
-            await FirebaseFirestore.instance
-                .collection('usuarios').doc(uid)
-                .update({'rol': 'propietario'});
-            debugPrint(' Rol forzado a propietario en _cargarDatosUsuario');
-          } catch (_) {}
-        }
-
-        // Si no hay admin/propietario en la empresa, promover al usuario actual.
-        // IMPORTANTE: 'propietario' es EXCLUSIVO de la empresa FluixTech.
-        // Para cualquier otra empresa el rol de fallback es 'admin'.
-        // Las cuentas demo NUNCA se promueven.
-        final esDemoAccount = (data['correo'] as String? ?? '')
-            .toLowerCase()
-            .contains('demo');
-        if (data['rol'] != 'propietario' && data['rol'] != 'admin' &&
-            data['rol'] != 'clienteFinal' &&
-            empresaId != null && empresaId.isNotEmpty && !esDemoAccount) {
-          try {
-            final adminSnap = await FirebaseFirestore.instance
-                .collection('usuarios')
-                .where('empresa_id', isEqualTo: empresaId)
-                .where('rol', whereIn: ['propietario', 'admin'])
-                .limit(1)
-                .get();
-            if (adminSnap.docs.isEmpty) {
-              // Solo FluixTech puede tener rol 'propietario'
-              final rolFallback = empresaId == ConstantesApp.empresaPropietariaId
-                  ? 'propietario'
-                  : 'admin';
-              await FirebaseFirestore.instance
-                  .collection('usuarios').doc(uid)
-                  .update({'rol': rolFallback});
-              debugPrint(' Promovido a $rolFallback (empresa sin dueño) uid=$uid');
-            }
-          } catch (e) {
-            debugPrint('ℹ️ Check admin/propietario omitido (permisos): $e');
-          }
-        }
+        // Los roles los asigna la plataforma (y las reglas impiden cambiarse
+        // el propio rol): aquí ya no se fuerza ni se promueve a nadie.
 
         // Cargar sesión con permisos
         final sesion = await PermisosService().cargarSesion();
@@ -1040,8 +1045,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           ? StreamBuilder<List<ModuloConfig>>(
               stream: _widgetService.obtenerModulosActivos(_empresaId!),
               builder: (context, snapshot) {
-                final esPropietario = _sesion?.esPropietario == true ||
-                    _empresaId == ConstantesApp.empresaPropietariaId;
+                // Propietario = el dueño de Fluix (cuenta de plataforma), nadie más.
+                final esPropietario = _sesion?.esPropietario == true;
 
                 final modulosActivos = snapshot.data ??
                     ModulosDisponibles.todos
@@ -1054,6 +1059,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 final esStaff = _sesion != null && !(_sesion!.esAdmin);
                 var modulosFiltrados = modulosActivos.where((m) {
                   if (m.id == 'propietario') return esPropietario;
+                  // Módulos aún no disponibles (p. ej. WhatsApp): solo el propietario
+                  if (modulosOcultosApp.contains(m.id)) return esPropietario;
+                  // TPV, clientes…: nunca para el staff
+                  if (esStaff && modulosVetadosStaff.contains(m.id)) return false;
                   // Nóminas: solo visible para staff (como "Mis Nóminas")
                   // Admin/propietario lo acceden desde el módulo de empleados
                   if (m.id == 'nominas') return esStaff;
@@ -1234,7 +1243,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                             if (_empresaId != null)
                               BannerSuscripcion(
                                 empresaId: _empresaId!,
-                                esPropietario: _sesion?.esPropietario ?? false,
+                                esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
                               ),
                             if (_sesion?.esPropietario == true)
                               _buildBotonesVistaPropietario(),
@@ -1265,7 +1274,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                       if (_empresaId != null)
                         BannerSuscripcion(
                           empresaId: _empresaId!,
-                          esPropietario: _sesion?.esPropietario ?? false,
+                          esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
                         ),
                       // Botones de cambio de vista: solo visibles para el Propietario (FluixTech)
                       if (_sesion?.esPropietario == true)
@@ -1459,7 +1468,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             if (_empresaId != null)
               BannerSuscripcion(
                 empresaId: _empresaId!,
-                esPropietario: _sesion?.esPropietario ?? false,
+                esPropietario: _sesion?.esAdmin ?? false, // el aviso de pago es para quien dirige la empresa
               ),
             Expanded(
               child: isPortraitMobile
@@ -1572,7 +1581,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     return FluixAppBar(
       esPropietarioPlatforma: esProp,
       empresaActiva:          _empresaId != _empresaIdPropia,
-      onCambiarEmpresa:       esProp ? () => _abrirSelectorEmpresa(dark) : null,
+      onCambiarEmpresa:       (esProp || _esMultiSede) ? () => _abrirSelectorEmpresa(dark) : null,
       onManejarMenu:          _manejarMenu,
       extraActions:           extraActions,
       notifWidget:            notifWidget,
@@ -2239,9 +2248,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 // Reservas de hoy
                 stream: FirebaseFirestore.instance.collection('empresas').doc(eid)
                     .collection('reservas')
-                    .where('creado_en', isGreaterThanOrEqualTo: tsInicio)
-                    .where('creado_en', isLessThan: tsFin)
-                    .orderBy('creado_en', descending: true).limit(4).snapshots(),
+                    .where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
+                    .where('fecha_creacion', isLessThan: tsFin)
+                    .orderBy('fecha_creacion', descending: true).limit(4).snapshots(),
                 builder: (_, rSnap) {
                   // (icono, color, desc, tiempo, ts real)
                   final items = <(IconData, Color, String, String, DateTime)>[];
@@ -2273,7 +2282,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                     final d = doc.data() as Map;
                     final cli  = d['nombre'] as String? ?? d['cliente'] as String? ?? '';
                     final hora = d['hora'] as String? ?? '';
-                    final ts   = (d['creado_en'] as Timestamp?)?.toDate() ?? ahora;
+                    final ts   = (d['fecha_creacion'] as Timestamp?)?.toDate() ?? ahora;
                     items.add((Icons.event_available_outlined, const Color(0xFF8B5CF6),
                         cli.isNotEmpty
                             ? 'Reserva: $cli${hora.isNotEmpty ? ' · $hora' : ''}'
@@ -2290,6 +2299,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                         Text('Sin actividad hoy', style: TextStyle(fontSize: 12, color: sub)),
                       ])),
                     );
+                  }
+                  for (final a in _actividadHoy()) {
+                    final ic = _iconoActividad(a.tipo);
+                    items.add((ic.$1, ic.$2, a.titulo, _tiempoRelativo(a.fecha), a.fecha));
                   }
                   items.sort((a, b) => b.$5.compareTo(a.$5));
                   return Column(
@@ -2528,12 +2541,16 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     final hoy = DateTime.now();
     final inicio = Timestamp.fromDate(DateTime(hoy.year, hoy.month, hoy.day));
     final fin    = Timestamp.fromDate(DateTime(hoy.year, hoy.month, hoy.day, 23, 59, 59));
+    // fecha_hora (formato único) y estado en cualquier formato
     return FirebaseFirestore.instance
         .collection('empresas').doc(_empresaId).collection('reservas')
-        .where('fecha', isGreaterThanOrEqualTo: inicio)
-        .where('fecha', isLessThanOrEqualTo: fin)
-        .where('estado', whereIn: ['confirmada', 'pendiente'])
-        .snapshots().map((s) => s.size);
+        .where('fecha_hora', isGreaterThanOrEqualTo: inicio)
+        .where('fecha_hora', isLessThanOrEqualTo: fin)
+        .snapshots()
+        .map((s) => s.docs.where((d) {
+              final e = (d.data()['estado'] ?? '').toString().toLowerCase();
+              return e == 'confirmada' || e == 'pendiente';
+            }).length);
   }
 
   Widget _buildModuleShortcutSection(bool dark) {
@@ -3255,6 +3272,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       if (_enPlan('dashboard'))                      _SidebarItem(Icons.dashboard_rounded,       'Dashboard',     'dashboard'),
       if (_enPlan('facturacion'))                    _SidebarItem(Icons.receipt_long_rounded,    'Facturación',   'facturacion'),
       if (_enPlan('clientes'))                       _SidebarItem(Icons.people_alt_rounded,      'Clientes',      'clientes'),
+      if (_enPlan('reservas') && !_esNazari)         _SidebarItem(Icons.calendar_month_rounded,  'Reservas',      'reservas'),
       if (_enPlan('pedidos'))                        _SidebarItem(Icons.inventory_2_rounded,     'Pedidos',       'pedidos'),
       if (_enPlan('tpv'))                            _SidebarItem(Icons.point_of_sale_rounded,   'TPV',           'tpv'),
       if (_enPlan('tareas') && !_esNazari)           _SidebarItem(Icons.task_alt_rounded,        'Tareas',        'tareas'),
@@ -6089,6 +6107,11 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 // Filtrar por fecha seleccionada
                 final fechaInicio = DateTime(_fechaFiltro.year, _fechaFiltro.month, _fechaFiltro.day);
                 final fechaFin = fechaInicio.add(const Duration(days: 1));
+                for (final a in _actividadHoy()) {
+                  final ic = _iconoActividad(a.tipo);
+                  eventos.add((tipo: a.tipo, desc: a.titulo, modulo: a.modulo ?? 'dashboard',
+                      icon: ic.$1, color: ic.$2, ts: Timestamp.fromDate(a.fecha)));
+                }
                 final filtrados = eventos.where((e) {
                   if (e.ts == null) return false;
                   final dt = e.ts!.toDate();
@@ -6676,14 +6699,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       decoration: BoxDecoration(
           color: bg, border: Border(left: BorderSide(color: border))),
       child: Column(children: [
-        // ── KPIs (solo admins) ────────────────────────────────────────────
-        if (esAdmin) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-            child: _buildKpiCarouselDoble(dark, text, sub),
-          ),
-          Divider(height: 1, color: border),
-        ],
+        // Sin tarjetas de cifras ni acciones rápidas para admins: ya están en
+        // el centro del inicio y aquí le quitaban casi todo el alto a
+        // «Actividad reciente».
         // ── Selector de pestaña (solo admins) ─────────────────────────────
         if (esAdmin) ...[
           Padding(
@@ -6710,7 +6728,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                         decoration: const BoxDecoration(color: Color(0xFF14B8A6), shape: BoxShape.circle)),
                     const SizedBox(width: 6),
                     Text('Actividad reciente',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: text)),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: text)),
                   ]),
                 ),
                 Expanded(child: _buildActividadRecientePanelDesktop(dark, text, sub, border)),
@@ -6718,8 +6736,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             )
           else
             Expanded(child: _buildStaffAlertasPanel(dark, text, sub, border)),
-          // ── Acciones rápidas (fijas abajo) ──────────────────────────────
-          if (acciones.isNotEmpty) ...[
+          // ── Acciones rápidas (fijas abajo; solo staff) ──────────────────
+          if (!esAdmin && acciones.isNotEmpty) ...[
             Divider(height: 1, color: border),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
@@ -6975,6 +6993,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
 
   // El carrusel KPI es un StatefulWidget aislado para que su timer
   // no provoque rebuilds del dashboard entero.
+  // ignore: unused_element
   Widget _buildKpiCarouselDoble(bool dark, Color text, Color sub) =>
       _KpiCarouselDoble(
         dark: dark, text: text, sub: sub,
@@ -7020,9 +7039,9 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             builder: (_, cSnap) => StreamBuilder<QuerySnapshot>(
               // Reservas de hoy
               stream: db.collection('empresas').doc(eid).collection('reservas')
-                  .where('creado_en', isGreaterThanOrEqualTo: tsInicio)
-                  .where('creado_en', isLessThan: tsFin)
-                  .orderBy('creado_en', descending: true).limit(5).snapshots(),
+                  .where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
+                  .where('fecha_creacion', isLessThan: tsFin)
+                  .orderBy('fecha_creacion', descending: true).limit(5).snapshots(),
               builder: (_, rSnap) {
                 // tipo: (icono, color, descripción, tiempo, orden)
                 final items = <(IconData, Color, String, String, DateTime)>[];
@@ -7073,7 +7092,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                   final d = doc.data() as Map;
                   final cli   = d['nombre'] as String? ?? d['cliente'] as String? ?? '';
                   final hora  = d['hora'] as String? ?? '';
-                  final ts    = (d['creado_en'] as Timestamp?)?.toDate() ?? ahora;
+                  final ts    = (d['fecha_creacion'] as Timestamp?)?.toDate() ?? ahora;
                   items.add((Icons.event_available_outlined, const Color(0xFF8B5CF6),
                       cli.isNotEmpty
                           ? 'Reserva: $cli${hora.isNotEmpty ? ' · $hora' : ''}'
@@ -7096,11 +7115,15 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 }
 
                 // Ordenar por tiempo real (más reciente primero)
+                for (final a in _actividadHoy()) {
+                  final ic = _iconoActividad(a.tipo);
+                  items.add((ic.$1, ic.$2, a.titulo, _tiempoRelativo(a.fecha), a.fecha));
+                }
                 items.sort((a, b) => b.$5.compareTo(a.$5));
 
                 return ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  itemCount: items.take(8).length,
+                  itemCount: items.take(20).length,
                   itemBuilder: (_, i) {
                     final e = items[i];
                     return Padding(
@@ -7398,7 +7421,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       case 'web':            screen = PantallaContenidoWeb(
                                empresaId: eid,
                                esPropietarioPlatforma: ses?.esPropietarioPlatforma ?? false,
-                               onCambiarEmpresa: ses?.esPropietarioPlatforma == true ? () => _abrirSelectorEmpresa(_darkMode) : null,
+                               onCambiarEmpresa: (ses?.esPropietarioPlatforma == true || _esMultiSede) ? () => _abrirSelectorEmpresa(_darkMode) : null,
                              ); break;
       case 'tpv':            screen = _LanzadorTpv(
                                empresaId: eid,
@@ -8022,6 +8045,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
   }
 
   Widget _buildWidgetItem(WidgetConfig widgetConfig, int index) {
+    // Eliminado: dependía de Google Places API (de pago).
+    if (widgetConfig.id == 'valoraciones_recientes') return const SizedBox.shrink();
     // Widgets con altura dinámica (sin restricción de height)
     if (widgetConfig.id == 'briefing_matutino' ||
         widgetConfig.id == 'alertas_fiscales' ||
@@ -8031,8 +8056,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           child: _safeBuildWidget(widgetConfig),
         );
     }
-    if (widgetConfig.id == 'reservas_hoy' ||
-        widgetConfig.id == 'valoraciones_recientes') {
+    if (widgetConfig.id == 'reservas_hoy') {
         return Container(
           height: 280,
           margin: const EdgeInsets.only(bottom: 16),
@@ -8438,14 +8462,27 @@ class _PantallaDashboardState extends State<PantallaDashboard>
           _sesion?.esPropietario == true;
       final idsPermitidos = _sesion?.empresasIds ?? [];
 
+      // Listar todas las empresas solo lo permite Firestore al admin de la
+      // plataforma. Si una cuenta tiene rol propietario sin serlo, se le
+      // deniega: entonces se cargan sus empresas asignadas como al resto.
+      var cargadas = false;
       if (esPropietario) {
-        // Propietario: ve todas las empresas
-        final snap = await FirebaseFirestore.instance.collection('empresas').get();
-        todas = snap.docs;
+        try {
+          final snap = await FirebaseFirestore.instance.collection('empresas').get();
+          todas = snap.docs;
+          cargadas = true;
+        } catch (_) {}
+      }
+      if (cargadas) {
+        // ya están todas
       } else if (idsPermitidos.isNotEmpty) {
-        // Admin con array de empresas: carga solo las de su lista
+        // Admin con array de empresas: su empresa principal + las de su lista
+        final ids = <String>{
+          if ((_sesion?.empresaId ?? '').isNotEmpty) _sesion!.empresaId,
+          ...idsPermitidos,
+        };
         final snaps = await Future.wait(
-          idsPermitidos.map((id) =>
+          ids.map((id) =>
               FirebaseFirestore.instance.collection('empresas').doc(id).get()),
         );
         todas = snaps.where((d) => d.exists).toList();
@@ -8989,10 +9026,8 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
   String? _tipoActivo;
   bool _haLanzadoLegacy = false;
 
-  // Solo sacoor80 puede ver el panel selector de todos los TPV
-  bool get _esSuperAdminTpv =>
-      widget.esPropietarioPlatforma &&
-      (FirebaseAuth.instance.currentUser?.email ?? '').startsWith('sacoor80');
+  // El selector de todos los TPV es solo para el propietario de Fluix
+  bool get _esSuperAdminTpv => widget.esPropietario;
 
   @override
   void initState() {

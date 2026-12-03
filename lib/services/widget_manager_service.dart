@@ -345,6 +345,9 @@ class WidgetManagerService {
         if (nuevos.isNotEmpty) {
           _migrarNuevosModulos(empresaId, saved, nuevos);
         }
+        if (data['reservas_unificado'] != true) {
+          _activarReservasSiSeUsan(empresaId, saved);
+        }
 
         return todosModulos.map((base) {
           final guardado = saved.firstWhere(
@@ -366,6 +369,34 @@ class WidgetManagerService {
         return <ModuloConfig>[];
       }
     });
+  }
+
+  final Set<String> _reservasRevisadas = {};
+
+  /// Las reservas web antes se veían en la pestaña Web; ahora están en el
+  /// módulo Reservas, que viene desactivado por defecto. Una sola vez por
+  /// empresa: si ya recibe reservas (o las tiene configuradas), lo activa.
+  /// Después respeta lo que decida el negocio.
+  Future<void> _activarReservasSiSeUsan(
+    String empresaId,
+    List<Map<String, dynamic>> saved,
+  ) async {
+    if (!_reservasRevisadas.add(empresaId)) return;
+    final empresa = _firestore.collection('empresas').doc(empresaId);
+    try {
+      final guardado = saved.where((m) => m['id'] == 'reservas').firstOrNull;
+      if (guardado?['activo'] != true) {
+        final hayReservas =
+            (await empresa.collection('reservas').limit(1).get()).docs.isNotEmpty;
+        final hayConfig = hayReservas ||
+            (await empresa.collection('configuracion').doc('reservas').get()).exists;
+        if (hayConfig) await toggleModulo(empresaId, 'reservas', true);
+      }
+      await empresa.collection('configuracion').doc('modulos')
+          .set({'reservas_unificado': true}, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('⚠️ No se pudo revisar el módulo Reservas: $e');
+    }
   }
 
   /// Añade al doc de Firestore los módulos nuevos que no estaban guardados.

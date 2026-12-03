@@ -1,294 +1,208 @@
-import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
+/**
+ * notificacionesReservas.ts
+ * Enlaces firmados «Aceptar / Rechazar» que llegan al negocio por email.
+ *
+ * - El email lo envía reservas/notificarReserva.ts (canal único).
+ * - Estas HTTP solo CAMBIAN EL ESTADO; las notificaciones al cliente las
+ *   envía el mismo disparador único al detectar el cambio.
+ * - Token HMAC con caducidad (exp) y de un solo uso (solo actúa sobre
+ *   reservas pendientes). Secreto obligatorio: RESERVAS_TOKEN_SECRET.
+ */
+
 import { onRequest } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
 import * as admin from "firebase-admin";
 import * as crypto from "crypto";
-import { enviarConfirmacionReserva, enviarCancelacionReserva } from "./resend_service";
+import { escapeHtml } from "./utils/html";
+import { leerReserva, formatearFechaHora } from "./reservas/modelo";
 
 const REGION = "europe-west1";
-const BASE_URL = "https://fluixtech.com";
+export const RESERVAS_TOKEN_SECRET = defineSecret("RESERVAS_TOKEN_SECRET");
 
-function generarToken(reservaId: string, empresaId: string, accion: string): string {
-  const secreto = process.env.RESERVAS_TOKEN_SECRET || "fluixcrm-reservas-2026";
-  return crypto.createHmac("sha256", secreto).update(`${reservaId}:${empresaId}:${accion}`).digest("hex").substring(0, 32);
+/** Validez de los enlaces del email. */
+const VALIDEZ_ENLACE_MS = 7 * 24 * 3600 * 1000;
+
+/** URL pública de las funciones HTTP (sin pasar por hosting). */
+const BASE_FUNCIONES = "https://europe-west1-planeaapp-4bea4.cloudfunctions.net";
+
+type Accion = "aceptar" | "rechazar";
+
+function firmar(reservaId: string, empresaId: string, accion: Accion, exp: number): string {
+  const secreto = RESERVAS_TOKEN_SECRET.value();
+  if (!secreto) throw new Error("RESERVAS_TOKEN_SECRET no configurado");
+  return crypto
+    .createHmac("sha256", secreto)
+    .update(`${reservaId}:${empresaId}:${accion}:${exp}`)
+    .digest("hex");
 }
 
-function buildEmailEmpresa(opts: {
-  negocioNombre: string; clienteNombre: string; clienteEmail?: string; fechaHora: string;
-  servicio: string; personas: string; notas: string;
-  camposExtra: Record<string, any>; urlAceptar: string; urlRechazar: string;
-}): string {
-  const extras = Object.entries(opts.camposExtra).map(([k, v]) =>
-    `<tr><td style="color:#666;padding:4px 0;width:140px;">${k}:</td><td>${v}</td></tr>`).join("");
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
-<body style="margin:0;padding:0;background:#f4f6fb;font-family:Arial,sans-serif;">
-<table width="100%"><tr><td align="center" style="padding:32px 16px;">
-<table width="600" style="background:white;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
-<tr><td style="background:linear-gradient(135deg,#0D47A1,#1976D2);padding:32px;text-align:center;">
-  <h1 style="margin:0;color:white;font-size:26px;">🎉 Nueva Reserva Recibida</h1>
-  <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;"><strong>${opts.negocioNombre}</strong> ha recibido una nueva reserva</p>
-</td></tr>
-<tr><td style="padding:32px;">
-  <table width="100%"><tr><td style="background:#f8f9fa;border-left:4px solid #0D47A1;padding:16px;border-radius:6px;">
-    <table width="100%">
-      <tr><td style="color:#666;width:140px;">👤 Cliente:</td><td><strong>${opts.clienteNombre}</strong></td></tr>
-      ${opts.clienteEmail ? `<tr><td style="color:#666;">📧 Email:</td><td>${opts.clienteEmail}</td></tr>` : ""}
-      <tr><td style="color:#666;">📅 Fecha:</td><td><strong>${opts.fechaHora}</strong></td></tr>
-      ${opts.servicio ? `<tr><td style="color:#666;">✂️ Servicio:</td><td>${opts.servicio}</td></tr>` : ""}
-      ${opts.personas ? `<tr><td style="color:#666;">👥 Personas:</td><td>${opts.personas}</td></tr>` : ""}
-      ${opts.notas ? `<tr><td style="color:#666;">💬 Notas:</td><td>${opts.notas}</td></tr>` : ""}
-      ${extras}
-    </table>
-  </td></tr></table>
-  <h3 style="text-align:center;color:#0D47A1;margin:28px 0 16px;">¿Qué deseas hacer?</h3>
-  <table width="100%"><tr>
-    <td align="center" width="50%" style="padding:0 8px;">
-      <a href="${opts.urlAceptar}" style="display:block;background:#2E7D32;color:white;text-decoration:none;padding:16px;border-radius:10px;font-size:16px;font-weight:bold;text-align:center;">✅ ACEPTAR RESERVA</a>
-    </td>
-    <td align="center" width="50%" style="padding:0 8px;">
-      <a href="${opts.urlRechazar}" style="display:block;background:#C62828;color:white;text-decoration:none;padding:16px;border-radius:10px;font-size:16px;font-weight:bold;text-align:center;">❌ RECHAZAR RESERVA</a>
-    </td>
-  </tr></table>
-  <p style="text-align:center;color:#999;font-size:12px;margin-top:20px;">Gestiona también desde <a href="https://fluixtech.com" style="color:#0D47A1;">fluixtech.com</a></p>
-</td></tr>
-<tr><td style="background:#263238;padding:16px;text-align:center;"><p style="margin:0;color:#B0BEC5;font-size:12px;">Fluix CRM · Sistema de Reservas</p></td></tr>
-</table></td></tr></table></body></html>`;
+function tokenValido(rid: string, eid: string, accion: Accion, exp: string, token: string): boolean {
+  const expNum = Number(exp);
+  if (!Number.isFinite(expNum) || expNum < Date.now()) return false;
+  const esperado = firmar(rid, eid, accion, expNum);
+  const a = Buffer.from(esperado);
+  const b = Buffer.from(String(token));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// ── TRIGGER GENÉRICO: email al cliente cuando admin confirma o cancela ────────
-// Se dispara para CUALQUIER empresa cuando el estado cambia en Fluix.
-// La pantalla de detalle de reserva en la app actualiza el campo 'estado'.
-export const onReservaEstadoCambiadoEmail = onDocumentUpdated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const antes = event.data?.before?.data();
-    const despues = event.data?.after?.data();
-    if (!antes || !despues) return;
+/** Enlaces Aceptar/Rechazar para el email al negocio. */
+export function enlacesGestionReserva(reservaId: string, empresaId: string): { aceptar: string; rechazar: string } {
+  const exp = Date.now() + VALIDEZ_ENLACE_MS;
+  const q = (accion: Accion) =>
+    `id=${encodeURIComponent(reservaId)}&empresa=${encodeURIComponent(empresaId)}` +
+    `&exp=${exp}&token=${firmar(reservaId, empresaId, accion, exp)}`;
+  return {
+    aceptar: `${BASE_FUNCIONES}/confirmarReserva?${q("aceptar")}`,
+    rechazar: `${BASE_FUNCIONES}/rechazarReserva?${q("rechazar")}`,
+  };
+}
 
-    const estadoAntes = (antes.estado || "").toLowerCase();
-    const estadoDespues = (despues.estado || "").toLowerCase();
-    if (estadoAntes === estadoDespues) return;
+// ── HTTP: Aceptar / Rechazar ──────────────────────────────────────────────────
 
-    const esConfirmada = estadoDespues === "confirmada";
-    const esCancelada = estadoDespues === "cancelada" || estadoDespues === "rechazada";
-    if (!esConfirmada && !esCancelada) return;
-
-    // Evitar reenvíos
-    if (despues.email_cliente_notificado === true) return;
-
-    const emailCliente: string =
-      despues.email_cliente || despues.email || despues.usuario_email ||
-      despues.cliente_email || despues.correo || "";
-    if (!emailCliente) {
-      console.log(`[reservaEmail] Sin email de cliente en reserva ${event.params.reservaId}`);
+function crearHandler(accion: Accion) {
+  return async (req: any, res: any) => {
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    const q = req.query as Record<string, string>;
+    const { id: rid, empresa: eid, token, exp } = q;
+    if (!rid || !eid || !token || !exp) {
+      res.status(400).send(landing("r", "Enlace inválido", "Faltan parámetros."));
+      return;
+    }
+    if (!tokenValido(rid, eid, accion, exp, token)) {
+      res.status(403).send(landing("r", "Enlace no válido o caducado",
+        "Gestiona la reserva desde la app de Fluix."));
       return;
     }
 
-    const nombreCliente: string =
-      despues.nombre_cliente || despues.nombre || despues.usuario_nombre ||
-      despues.cliente_nombre || "Cliente";
-
-    let fechaHora = "";
+    const ref = admin.firestore().collection("empresas").doc(eid).collection("reservas").doc(rid);
     try {
-      const fh = despues.fecha_hora?.toDate
-        ? despues.fecha_hora.toDate()
-        : new Date(despues.fecha_hora || Date.now());
-      fechaHora = fh.toLocaleString("es-ES", {
-        weekday: "long", day: "numeric", month: "long",
-        hour: "2-digit", minute: "2-digit",
-        timeZone: "Europe/Madrid",
-      });
-    } catch (_) {}
+      const snap = await ref.get();
+      if (!snap.exists) { res.status(404).send(landing("r", "No encontrada", "Esta reserva no existe.")); return; }
+      const r = leerReserva(snap.data()!);
 
-    const db = admin.firestore();
-    const empresaId = event.params.empresaId;
-
-    // Obtener nombre del negocio
-    let empresaNombre = "El negocio";
-    try {
-      const ns = await db.collection("negocios_publicos")
-        .where("empresaIdVinculada", "==", empresaId).limit(1).get();
-      if (!ns.empty) empresaNombre = ns.docs[0].data().nombre || empresaNombre;
-      else {
-        const emp = await db.collection("empresas").doc(empresaId).get();
-        empresaNombre = emp.data()?.nombre || emp.data()?.nombre_empresa || empresaNombre;
+      // Un solo uso: solo se gestiona una reserva pendiente.
+      if (r.estado !== "pendiente") {
+        res.send(landing("o", "Ya gestionada", `Esta reserva ya está ${escapeHtml(r.estado)}.`));
+        return;
       }
-    } catch (_) {}
 
-    try {
-      const _servicio = despues.servicio_nombre || despues.servicio || "";
-      const _personas =
-        despues.personas ? `${despues.personas} personas`
-        : despues.numero_personas ? `${despues.numero_personas} personas`
-        : despues.comensales ? `${despues.comensales} comensales` : "";
-      const _zona  = despues.zona  || despues.sala  || despues.ubicacion || "";
-      const _notas = despues.notas || despues.nota  || despues.nota_interna || despues.mensaje || "";
+      const ft = formatearFechaHora(r.fechaHora);
+      if (req.method === "GET") { res.send(formulario(accion, q, r, ft)); return; }
 
-      if (esConfirmada) {
-        await enviarConfirmacionReserva({
-          to: emailCliente,
-          clienteNombre: nombreCliente,
-          empresaNombre,
-          fechaHora: fechaHora || "Próximamente",
-          servicio: _servicio,
-          personas: _personas,
-          zona: _zona,
-          notas: _notas,
+      const texto = String((req.body?.mensaje ?? req.body?.motivo ?? "")).slice(0, 500);
+      if (accion === "aceptar") {
+        await ref.update({
+          estado: "confirmada",
+          confirmado_en: admin.firestore.FieldValue.serverTimestamp(),
+          gestionado_por: "email",
+          ...(texto ? { mensaje_negocio: texto } : {}),
         });
-        console.log(`[reservaEmail] Confirmación → ${emailCliente}`);
+        res.send(landing("g", "¡Reserva confirmada!", "El cliente recibirá la confirmación."));
       } else {
-        await enviarCancelacionReserva({
-          to: emailCliente,
-          clienteNombre: nombreCliente,
-          empresaNombre,
-          fechaHora: fechaHora || "Próximamente",
-          servicio: _servicio,
-          personas: _personas,
-          motivoCancelacion: despues.motivo_cancelacion || "Sin motivo especificado",
+        await ref.update({
+          estado: "cancelada",
+          motivo_cancelacion: texto || "El negocio no puede atender la reserva",
+          rechazado_en: admin.firestore.FieldValue.serverTimestamp(),
+          gestionado_por: "email",
         });
-        console.log(`[reservaEmail] Cancelación → ${emailCliente}`);
+        res.send(landing("o", "Reserva rechazada", "Se ha avisado al cliente."));
       }
-      await event.data!.after.ref.update({ email_cliente_notificado: true });
     } catch (err) {
-      console.error("[reservaEmail] Error:", err);
+      console.error(`[${accion}Reserva]`, err);
+      res.status(500).send(landing("r", "Error", "No se pudo procesar. Inténtalo desde la app."));
     }
-  }
-);
-
-// ── EMAIL al crear reserva de app_cliente (push/in-app está en index.ts) ─────
-export const onNuevaReservaEmail = onDocumentCreated(
-  { document: "empresas/{empresaId}/reservas/{reservaId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const snap = event.data; if (!snap) return;
-    const r = snap.data(); const empresaId = event.params.empresaId; const reservaId = event.params.reservaId;
-    const origen: string = r.origen || "";
-    if (!["app_cliente", "web_publica", "fluix_b2c"].includes(origen)) return;
-    const db = admin.firestore();
-    let ft = "";
-    try { const d = r.fecha_hora?.toDate ? r.fecha_hora.toDate() : new Date(r.fecha_hora); ft = d.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" }); } catch (_) {}
-    const cn = r.nombre_cliente || r.cliente_nombre || r.usuario_nombre || "Un cliente";
-    try {
-      const ns = await db.collection("negocios_publicos").where("empresaIdVinculada", "==", empresaId).limit(1).get();
-      if (ns.empty) return;
-      const nd = ns.docs[0].data(); const email: string = nd.emailNotificaciones || ""; if (!email) return;
-      const nn: string = nd.nombre || "Tu Negocio";
-      const ta = generarToken(reservaId, empresaId, "aceptar"); const tr = generarToken(reservaId, empresaId, "rechazar");
-      const ce = r.email_cliente || r.usuario_email || r.cliente_email || "";
-      const html = buildEmailEmpresa({ negocioNombre: nn, clienteNombre: cn, clienteEmail: ce, fechaHora: ft || "No especificada", servicio: r.servicio_nombre || r.servicio || "", personas: r.numero_personas ? `${r.numero_personas} personas` : "", notas: r.notas || "", camposExtra: r.campos_extra || {}, urlAceptar: `${BASE_URL}/confirmar?id=${reservaId}&empresa=${empresaId}&token=${ta}`, urlRechazar: `${BASE_URL}/rechazar?id=${reservaId}&empresa=${empresaId}&token=${tr}` });
-      const { Resend } = await import("resend"); const c = new Resend(process.env.RESEND_API_KEY);
-      await c.emails.send({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `${nn} ha recibido una nueva reserva de ${cn}`, html });
-      await db.collection("reservas_tokens").doc(reservaId).set({ token_aceptar: ta, token_rechazar: tr, empresa_id: empresaId, reserva_id: reservaId, expira_en: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 7 * 86400000)), creado_en: admin.firestore.FieldValue.serverTimestamp() });
-      console.log(`[email] Enviado a ${email}`);
-    } catch (err) { console.error("[email]", err); }
-  }
-);
-
-// ── TRIGGER colección notificaciones_reservas (desde Flutter) ────────────────
-export const onNuevaNotificacionReserva = onDocumentCreated(
-  { document: "notificaciones_reservas/{docId}", region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (event) => {
-    const snap = event.data; if (!snap) return;
-    const data = snap.data(); if (data.procesado) return;
-    await snap.ref.update({ procesado: true });
-    const db = admin.firestore();
-    const reservaId: string = data.reserva_id; const empresaId: string = data.empresa_id;
-    const email: string = data.email_notificaciones || ""; if (!email) return;
-    const nn: string = data.negocio_nombre || "Tu Negocio"; const dr: Record<string, any> = data.datos_reserva || {};
-    let ft = "";
-    try { const fh = dr.fecha_hora?.toDate ? dr.fecha_hora.toDate() : new Date(dr.fecha_hora); ft = fh.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" }); } catch (_) {}
-    const cn = dr.usuario_nombre || dr.nombre_cliente || "Cliente";
-    const ta = generarToken(reservaId, empresaId, "aceptar"); const tr = generarToken(reservaId, empresaId, "rechazar");
-    const html = buildEmailEmpresa({ negocioNombre: nn, clienteNombre: cn, fechaHora: ft || "No especificada", servicio: dr.servicio_nombre || "", personas: dr.numero_personas ? `${dr.numero_personas} personas` : "", notas: dr.notas || "", camposExtra: dr.campos_extra || {}, urlAceptar: `${BASE_URL}/confirmar?id=${reservaId}&empresa=${empresaId}&token=${ta}`, urlRechazar: `${BASE_URL}/rechazar?id=${reservaId}&empresa=${empresaId}&token=${tr}` });
-    try {
-      const { Resend } = await import("resend"); const c = new Resend(process.env.RESEND_API_KEY);
-      await c.emails.send({ from: `${nn} vía Fluix <noreply@fluixtech.com>`, to: email, subject: `🎉 Nueva reserva de ${cn} — ${ft}`, html });
-      await db.collection("reservas_tokens").doc(reservaId).set({ token_aceptar: ta, token_rechazar: tr, empresa_id: empresaId, reserva_id: reservaId, expira_en: admin.firestore.Timestamp.fromDate(new Date(Date.now() + 7 * 86400000)), creado_en: admin.firestore.FieldValue.serverTimestamp() });
-    } catch (err) { console.error("[notif_reserva]", err); }
-  }
-);
-
-function setCors(res: any): void {
-  res.set("Access-Control-Allow-Origin", "https://fluixtech.com");
-  res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.set("Access-Control-Allow-Headers", "Content-Type");
+  };
 }
 
-// ── HTTP: Confirmar reserva ───────────────────────────────────────────────────
 export const confirmarReserva = onRequest(
-  { region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (req, res) => {
-    setCors(res);
-    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
-    const { id: rid, empresa: eid, token } = req.query as Record<string, string>;
-    const mensaje = (req.body?.mensaje as string) || (req.query.mensaje as string) || "";
-    if (!rid || !eid || !token) { res.status(400).send(_land("error", "Enlace inválido", "Faltan parámetros.", "")); return; }
-    if (token !== generarToken(rid, eid, "aceptar")) { res.status(403).send(_land("error", "Token inválido", "Enlace no válido.", "")); return; }
-    const db = admin.firestore();
-    try {
-      const ref = db.collection("empresas").doc(eid).collection("reservas").doc(rid);
-      const s = await ref.get(); if (!s.exists) { res.status(404).send(_land("error", "No encontrada", "Esta reserva no existe.", "")); return; }
-      const rd = s.data()!;
-      if (rd.estado === "confirmada") { res.send(_land("ya_confirmada", "Ya confirmada", "Ya fue confirmada anteriormente.", "green")); return; }
-      let ft = ""; try { const fh = rd.fecha_hora?.toDate ? rd.fecha_hora.toDate() : new Date(rd.fecha_hora); ft = fh.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" }); } catch (_) {}
-      if (req.method === "GET") { res.send(_formConfirmar(rid, eid, token, rd, ft)); return; }
-      await ref.update({ estado: "confirmada", confirmado_en: admin.firestore.FieldValue.serverTimestamp() });
-      const ec: string = rd.email_cliente || rd.usuario_email || rd.cliente_email || "";
-      if (ec) {
-        const ns = await db.collection("negocios_publicos").where("empresaIdVinculada", "==", eid).limit(1).get();
-        const nn = ns.empty ? "El negocio" : ns.docs[0].data().nombre;
-        await enviarConfirmacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, servicio: rd.servicio_nombre || "", notas: mensaje || undefined });
-      }
-      res.send(_land("confirmada", "¡Reserva Confirmada!", "El cliente recibirá un email.", "green"));
-    } catch (err) { console.error("[confirmar]", err); res.status(500).send(_land("error", "Error", String(err), "")); }
-  }
+  { region: REGION, secrets: [RESERVAS_TOKEN_SECRET] },
+  crearHandler("aceptar")
 );
 
-// ── HTTP: Rechazar reserva ────────────────────────────────────────────────────
 export const rechazarReserva = onRequest(
-  { region: REGION, secrets: ["RESEND_API_KEY"] },
-  async (req, res) => {
-    setCors(res);
-    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
-    const { id: rid, empresa: eid, token } = req.query as Record<string, string>;
-    const motivo = (req.body?.motivo as string) || (req.query.motivo as string) || "";
-    if (!rid || !eid || !token) { res.status(400).send(_land("error", "Enlace inválido", "Faltan parámetros.", "")); return; }
-    if (token !== generarToken(rid, eid, "rechazar")) { res.status(403).send(_land("error", "Token inválido", "Enlace no válido.", "")); return; }
-    const db = admin.firestore();
-    try {
-      const ref = db.collection("empresas").doc(eid).collection("reservas").doc(rid);
-      const s = await ref.get(); if (!s.exists) { res.status(404).send(_land("error", "No encontrada", "Esta reserva no existe.", "")); return; }
-      const rd = s.data()!;
-      if (rd.estado === "cancelada" || rd.estado === "rechazada") { res.send(_land("ya_gestionada", "Ya gestionada", "Ya fue rechazada.", "orange")); return; }
-      let ft = ""; try { const fh = rd.fecha_hora?.toDate ? rd.fecha_hora.toDate() : new Date(rd.fecha_hora); ft = fh.toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" }); } catch (_) {}
-      if (req.method === "GET") { res.send(_formRechazar(rid, eid, token, rd, ft)); return; }
-      await ref.update({ estado: "cancelada", motivo_cancelacion: motivo, rechazado_en: admin.firestore.FieldValue.serverTimestamp() });
-      const ec: string = rd.email_cliente || rd.usuario_email || rd.cliente_email || "";
-      if (ec) {
-        const ns = await db.collection("negocios_publicos").where("empresaIdVinculada", "==", eid).limit(1).get();
-        const nn = ns.empty ? "El negocio" : ns.docs[0].data().nombre;
-        await enviarCancelacionReserva({ to: ec, clienteNombre: rd.nombre_cliente || rd.usuario_nombre || rd.cliente_nombre || "Cliente", empresaNombre: nn, fechaHora: ft, motivoCancelacion: motivo || "Sin motivo especificado" });
-      }
-      res.send(_land("rechazada", "Reserva No Aceptada", "Se ha notificado al cliente.", "orange"));
-    } catch (err) { console.error("[rechazar]", err); res.status(500).send(_land("error", "Error", String(err), "")); }
-  }
+  { region: REGION, secrets: [RESERVAS_TOKEN_SECRET] },
+  crearHandler("rechazar")
 );
 
-// ── Landing pages ─────────────────────────────────────────────────────────────
-const _CSS = `<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;background:linear-gradient(135deg,#0D47A1,#1976D2,#0097A7);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}.card{background:white;padding:40px;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.25);max-width:520px;width:100%}h1{font-size:26px;margin-bottom:10px}.info{background:#f8f9fa;padding:16px;border-radius:10px;margin:20px 0;font-size:14px;line-height:1.7}textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:10px;font-size:14px;font-family:inherit;min-height:100px;resize:vertical;margin:10px 0}label{font-weight:600;color:#333;font-size:14px}button{width:100%;padding:16px;font-size:16px;font-weight:700;border:none;border-radius:10px;cursor:pointer;margin-top:8px}.btn-g{background:#2E7D32;color:white}.btn-r{background:#C62828;color:white}.badge{display:inline-block;padding:8px 16px;border-radius:20px;font-size:13px;font-weight:600;margin-bottom:16px}.g{background:#C8E6C9;color:#1B5E20}.o{background:#FFE0B2;color:#BF360C}.r{background:#FFCDD2;color:#B71C1C}</style>`;
+// ── Plantillas HTML (todo dato del cliente va escapado) ───────────────────────
 
-function _land(tipo: string, titulo: string, msg: string, color: string): string {
-  const cls = color === "green" ? "g" : color === "orange" ? "o" : "r";
-  const em = color === "green" ? "✅" : color === "orange" ? "⚠️" : "❌";
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${_CSS}</head><body><div class="card"><span class="badge ${cls}">${em} ${tipo.replace(/_/g," ").toUpperCase()}</span><h1>${titulo}</h1><p style="color:#666;margin-top:8px;">${msg}</p><p style="margin-top:24px;color:#999;font-size:12px;text-align:center;">Puedes cerrar esta ventana.</p></div></body></html>`;
+const CSS = `<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Segoe UI',Arial,sans-serif;background:linear-gradient(135deg,#0D47A1,#1976D2,#0097A7);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}.card{background:white;padding:40px;border-radius:20px;box-shadow:0 20px 60px rgba(0,0,0,.25);max-width:520px;width:100%}h1{font-size:26px;margin-bottom:10px}.info{background:#f8f9fa;padding:16px;border-radius:10px;margin:20px 0;font-size:14px;line-height:1.7}textarea{width:100%;padding:12px;border:2px solid #ddd;border-radius:10px;font-size:14px;font-family:inherit;min-height:100px;resize:vertical;margin:10px 0}label{font-weight:600;color:#333;font-size:14px}button{width:100%;padding:16px;font-size:16px;font-weight:700;border:none;border-radius:10px;cursor:pointer;margin-top:8px}.btn-g{background:#2E7D32;color:white}.btn-r{background:#C62828;color:white}.badge{display:inline-block;padding:8px 16px;border-radius:20px;font-size:13px;font-weight:600;margin-bottom:16px}.g{background:#C8E6C9;color:#1B5E20}.o{background:#FFE0B2;color:#BF360C}.r{background:#FFCDD2;color:#B71C1C}</style>`;
+
+function pagina(cuerpo: string): string {
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${CSS}</head><body><div class="card">${cuerpo}</div></body></html>`;
 }
 
-function _infoBox(d: Record<string, any>, ft: string): string {
-  return `<div class="info"><strong>👤</strong> ${d.nombre_cliente || d.usuario_nombre || "Cliente"}<br><strong>📅</strong> ${ft}${d.servicio_nombre ? `<br><strong>✂️</strong> ${d.servicio_nombre}` : ""}${d.numero_personas ? `<br><strong>👥</strong> ${d.numero_personas} personas` : ""}${d.notas ? `<br><strong>💬</strong> ${d.notas}` : ""}</div>`;
+/** `msg` debe venir ya escapado si contiene datos externos. */
+function landing(color: "g" | "o" | "r", titulo: string, msg: string): string {
+  const em = color === "g" ? "✅" : color === "o" ? "⚠️" : "❌";
+  return pagina(`<span class="badge ${color}">${em}</span><h1>${escapeHtml(titulo)}</h1>` +
+    `<p style="color:#666;margin-top:8px;">${msg}</p>` +
+    `<p style="margin-top:24px;color:#999;font-size:12px;text-align:center;">Puedes cerrar esta ventana.</p>`);
 }
 
-function _formConfirmar(id: string, emp: string, tok: string, d: Record<string, any>, ft: string): string {
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${_CSS}</head><body><div class="card"><span class="badge g">✅ CONFIRMAR</span><h1>Confirmar Reserva</h1>${_infoBox(d, ft)}<form method="POST" action="/confirmarReserva?id=${id}&empresa=${emp}&token=${tok}"><label>Mensaje al cliente (opcional):</label><textarea name="mensaje" placeholder="Ej: ¡Te esperamos!"></textarea><button type="submit" class="btn-g">✅ Confirmar y Notificar</button></form></div></body></html>`;
+function formulario(accion: Accion, q: Record<string, string>, r: ReturnType<typeof leerReserva>, ft: string): string {
+  const action = `/${accion === "aceptar" ? "confirmarReserva" : "rechazarReserva"}?` +
+    ["id", "empresa", "exp", "token"].map((k) => `${k}=${encodeURIComponent(q[k])}`).join("&");
+  const info = `<div class="info"><strong>👤</strong> ${escapeHtml(r.nombre || "Cliente")}<br>` +
+    `<strong>📅</strong> ${escapeHtml(ft)}` +
+    (r.servicio ? `<br><strong>✂️</strong> ${escapeHtml(r.servicio)}` : "") +
+    (r.personas ? `<br><strong>👥</strong> ${escapeHtml(r.personas)} personas` : "") +
+    (r.notas ? `<br><strong>💬</strong> ${escapeHtml(r.notas)}` : "") + `</div>`;
+  if (accion === "aceptar") {
+    return pagina(`<span class="badge g">✅ CONFIRMAR</span><h1>Confirmar reserva</h1>${info}` +
+      `<form method="POST" action="${escapeHtml(action)}"><label>Mensaje al cliente (opcional):</label>` +
+      `<textarea name="mensaje" maxlength="500" placeholder="Ej: ¡Te esperamos!"></textarea>` +
+      `<button type="submit" class="btn-g">✅ Confirmar y avisar</button></form>`);
+  }
+  return pagina(`<span class="badge r">❌ RECHAZAR</span><h1>Rechazar reserva</h1>${info}` +
+    `<form method="POST" action="${escapeHtml(action)}"><label>Motivo:</label>` +
+    `<textarea name="motivo" maxlength="500" placeholder="Ej: No hay disponibilidad." required></textarea>` +
+    `<button type="submit" class="btn-r">❌ Rechazar y avisar</button></form>`);
 }
 
-function _formRechazar(id: string, emp: string, tok: string, d: Record<string, any>, ft: string): string {
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${_CSS}</head><body><div class="card"><span class="badge r">❌ RECHAZAR</span><h1>Rechazar Reserva</h1>${_infoBox(d, ft)}<form method="POST" action="/rechazarReserva?id=${id}&empresa=${emp}&token=${tok}"><label>Motivo del rechazo:</label><textarea name="motivo" placeholder="Ej: No hay disponibilidad." required></textarea><button type="submit" class="btn-r">❌ Rechazar y Notificar</button></form></div></body></html>`;
+// ── Email al negocio (lo usa notificarReserva) ────────────────────────────────
+
+export function htmlEmailNuevaReservaNegocio(opts: {
+  negocioNombre: string;
+  canalLabel: string;
+  r: ReturnType<typeof leerReserva>;
+  fechaHora: string;
+  enlaces?: { aceptar: string; rechazar: string };
+}): string {
+  const { r } = opts;
+  const fila = (k: string, v?: string | null) =>
+    v ? `<tr><td style="color:#666;padding:4px 0;width:140px;">${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>` : "";
+  const extras = Object.entries(r.camposExtra).map(([k, v]) => fila(`${k}:`, String(v))).join("");
+  const botones = opts.enlaces
+    ? `<h3 style="text-align:center;color:#0D47A1;margin:28px 0 16px;">¿Qué deseas hacer?</h3>
+  <table width="100%"><tr>
+    <td align="center" width="50%" style="padding:0 8px;"><a href="${escapeHtml(opts.enlaces.aceptar)}" style="display:block;background:#2E7D32;color:white;text-decoration:none;padding:16px;border-radius:10px;font-size:16px;font-weight:bold;text-align:center;">✅ ACEPTAR</a></td>
+    <td align="center" width="50%" style="padding:0 8px;"><a href="${escapeHtml(opts.enlaces.rechazar)}" style="display:block;background:#C62828;color:white;text-decoration:none;padding:16px;border-radius:10px;font-size:16px;font-weight:bold;text-align:center;">❌ RECHAZAR</a></td>
+  </tr></table>`
+    : `<p style="text-align:center;color:#2E7D32;font-weight:bold;margin-top:20px;">Confirmada automáticamente.</p>`;
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
+<body style="margin:0;padding:0;background:#f4f6fb;font-family:Arial,sans-serif;">
+<table width="100%"><tr><td align="center" style="padding:32px 16px;">
+<table width="600" style="background:white;border-radius:16px;overflow:hidden;">
+<tr><td style="background:linear-gradient(135deg,#0D47A1,#1976D2);padding:32px;text-align:center;">
+  <h1 style="margin:0;color:white;font-size:26px;">📅 Nueva reserva</h1>
+  <p style="color:rgba(255,255,255,0.85);margin:8px 0 0;"><strong>${escapeHtml(opts.negocioNombre)}</strong> · vía ${escapeHtml(opts.canalLabel)}</p>
+</td></tr>
+<tr><td style="padding:32px;">
+  <table width="100%">
+    ${fila("👤 Cliente:", r.nombre || "Cliente")}
+    ${fila("📧 Email:", r.email)}
+    ${fila("📞 Teléfono:", r.telefono)}
+    ${fila("📅 Fecha:", opts.fechaHora)}
+    ${fila("✂️ Servicio:", r.servicio)}
+    ${fila("👥 Personas:", r.personas)}
+    ${fila("📍 Zona:", r.zona)}
+    ${fila("⚠️ Alérgenos:", r.alergenos)}
+    ${fila("💬 Notas:", r.notas)}
+    ${extras}
+  </table>
+  ${botones}
+  <p style="text-align:center;color:#999;font-size:12px;margin-top:20px;">También puedes gestionarla desde Fluix › Reservas.</p>
+</td></tr>
+</table></td></tr></table></body></html>`;
 }

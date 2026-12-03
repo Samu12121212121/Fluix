@@ -333,6 +333,7 @@ void main() {
       final fecha = AntiguedadCalculator.calcularProximoCambio(
         fechaInicioContrato: DateTime(2023, 5, 1),
         convenio: AntiguedadCalculator.convHosteleria,
+        hoy: DateTime(2026, 1, 1),
       );
       expect(fecha, DateTime(2026, 5, 1));
     });
@@ -341,6 +342,7 @@ void main() {
       final fecha = AntiguedadCalculator.calcularProximoCambio(
         fechaInicioContrato: DateTime(2025, 3, 15),
         convenio: AntiguedadCalculator.convComercio,
+        hoy: DateTime(2026, 1, 1),
       );
       expect(fecha, DateTime(2027, 3, 15));
     });
@@ -374,6 +376,7 @@ void main() {
       final fechaCambio = AntiguedadCalculator.calcularProximoCambio(
         fechaInicioContrato: DateTime(2024, 5, 20),
         convenio: AntiguedadCalculator.convComercio,
+        hoy: DateTime(2026, 4, 25), // a menos de 30 días del bienio
       );
       expect(fechaCambio, DateTime(2026, 5, 20));
 

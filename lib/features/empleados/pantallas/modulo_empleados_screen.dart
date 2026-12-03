@@ -1206,6 +1206,13 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
                     ),
                   ]),
                   const SizedBox(height: 8),
+                  // Acceso a otras empresas (antes solo en la vista de móvil)
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    _actionBtn(Icons.business_outlined, 'Empresas',
+                        const Color(0xFF7C3AED),
+                        () => _gestionarEmpresasEmpleado(id, nombre, d)),
+                  ]),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -1775,13 +1782,39 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
     }
   }
 
+  Future<List<SedeInfo>> _todasLasEmpresas() async {
+    final snap = await _firestore.collection('empresas').get();
+    final lista = snap.docs.map((d) {
+      final data = d.data();
+      final nombre = (data['perfil']?['nombre'] ?? data['nombre'] ?? d.id).toString();
+      return SedeInfo(empresaId: d.id, nombre: nombre, esPrincipal: false);
+    }).toList()
+      ..sort((a, b) => a.nombre.toLowerCase().compareTo(b.nombre.toLowerCase()));
+    return lista;
+  }
+
   /// Muestra un diálogo para gestionar a qué empresas tiene acceso el empleado.
   /// Solo disponible para admins. Carga todas las empresas que el admin gestiona
   /// y permite activar/desactivar el acceso del empleado a cada una.
   Future<void> _gestionarEmpresasEmpleado(
       String uid, String nombre, Map<String, dynamic> data) async {
-    // Empresas que gestiona el admin actual
-    final sedes = await MultisedeService().obtenerSedes();
+    // Propietario de la plataforma: todas las empresas.
+    // Resto de admins: las empresas que gestionan.
+    final esPlataforma =
+        PermisosService().sesion?.esPropietarioPlatforma == true;
+    final List<SedeInfo> sedes;
+    try {
+      List<SedeInfo>? todas;
+      if (esPlataforma) {
+        // Solo el admin de la plataforma puede listar todas; si Firestore
+        // lo deniega, se usan las empresas del usuario actual.
+        try { todas = await _todasLasEmpresas(); } catch (_) {}
+      }
+      sedes = todas ?? await MultisedeService().obtenerSedes();
+    } catch (e) {
+      if (mounted) FluxToast.error(context, 'No se pudieron cargar las empresas: $e');
+      return;
+    }
     if (sedes.isEmpty || !mounted) return;
 
     // empresa_ids actuales del empleado
@@ -1804,7 +1837,7 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
               overflow: TextOverflow.ellipsis)),
         ]),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Activa las empresas a las que puede acceder este empleado.',
               style: TextStyle(fontSize: 12, color: Color(0xFF6B7280))),
           const SizedBox(height: 12),
@@ -1827,7 +1860,7 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
               contentPadding: EdgeInsets.zero,
             );
           }),
-        ]),
+        ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
           FilledButton(
@@ -2491,7 +2524,7 @@ class _ModulosEmpleadoSheetState extends State<_ModulosEmpleadoSheet> {
       final activos = modulosEmpresaSnap
           .where((m) => m.activo)
           .map((m) => m.id)
-          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia'}.contains(id))
+          .where((id) => !const {'propietario', 'explorar', 'citas_del_dia', 'whatsapp'}.contains(id))
           .where((id) => activosPorDefecto.contains(id) || modulosEnPlan.contains(id)
               || (id == 'web' && modulosEnPlan.contains('contenido_web')))
           .toList();
@@ -2525,7 +2558,7 @@ class _ModulosEmpleadoSheetState extends State<_ModulosEmpleadoSheet> {
     'propietario' => List.from(_modulosEmpresa),
     'admin'       => [
       'dashboard', 'reservas', 'citas', 'clientes', 'valoraciones',
-      'estadisticas', 'servicios', 'pedidos', 'whatsapp', 'tareas', 'nominas',
+      'estadisticas', 'servicios', 'pedidos', 'tareas', 'nominas',
     ],
     'staff'       => ['reservas', 'citas', 'clientes', 'valoraciones'],
     _             => ['reservas', 'citas'],

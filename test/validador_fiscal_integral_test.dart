@@ -24,7 +24,9 @@ void main() {
           tipo: TipoFactura.venta_directa,
           estado: EstadoFactura.pendiente,
           clienteNombre: 'Cliente SL',
-          datosFiscales: null, // SIN NIF
+          // B2B: el cliente tiene datos fiscales pero sin NIF (> 400 €).
+          // Sin datos fiscales se trata como factura simplificada (B2C).
+          datosFiscales: const DatosFiscales(razonSocial: 'Cliente SL'),
           lineas: const [
             LineaFactura(
               descripcion: 'Producto',

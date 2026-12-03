@@ -20,23 +20,25 @@
 
 import * as admin from "firebase-admin";
 import { onRequest, onCall, HttpsError } from "firebase-functions/v2/https";
+import { verificarAuthYEmpresa } from "./utils/authGuard";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import Stripe from "stripe";
 import { enviarDescargaEbook, enviarPdfGenerico } from "./resend_service";
 import { enviarNotificacionEmpresa } from "./utils/notificaciones";
+import { registrarEnvioEmail, registrarIncidencia, resultadoDeError } from "./utils/saludEnvios";
+import {
+  RESEND_API_KEY, STRIPE_SECRET_KEY_NAZARI, STRIPE_WEBHOOK_SECRET_NAZARI,
+  IBAN_TRANSFERENCIA, TITULAR_CUENTA, BIZUM_NUMERO,
+} from "./config/secretos";
+import { listaSecretos, verificarEvento, responderEvento } from "./stripe/webhookComun";
 
 const db = admin.firestore();
 const REGION = "europe-west1";
 const EID = "0PoomHYDUJf5w8tDFRLhFi9iURF3"; // Editorial Nazarí empresa ID
 const BASE_URL = "https://www.editorialnazari.com";
 
-const stripeKey = () => process.env.STRIPE_SECRET_KEY_NAZARI ?? process.env.STRIPE_SECRET_KEY ?? "";
-const webhookSecret = () => process.env.STRIPE_WEBHOOK_SECRET ?? "";
-
-const IBAN_TRANSFERENCIA = (process.env.IBAN_TRANSFERENCIA ?? "ES86 3058 3007 1127 2030 7780") as string;
-const TITULAR_CUENTA     = (process.env.TITULAR_CUENTA    ?? "Editorial Nazarí") as string;
-const BIZUM_NUMERO       = (process.env.BIZUM_NUMERO       ?? "+34 620 32 75 27") as string;
+const stripeKey = () => STRIPE_SECRET_KEY_NAZARI.value();
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 
@@ -47,25 +49,32 @@ function genToken(): string {
   ).join("");
 }
 
+/**
+ * Entrega los ebooks de un pedido. Idempotente por libro: el token tiene id
+ * `{referencia}_{libro}` y guarda `email_enviado`; si se repite la entrega
+ * (reintento de Stripe, vigilante nocturno) no se crean tokens ni emails de
+ * más. `fallidos` > 0 significa que conviene reintentar.
+ */
 async function _entregarEbooks(opts: {
   email: string;
   nombre: string;
   items: Array<{ catalogo_id: string; titulo?: string }>;
   referencia: string; // session_id o pedido_id
-}): Promise<{ entregados: number; omitidos: number }> {
+  /** Pedido donde dejar constancia (emailEbookEnviado / emailEbookError). */
+  pedidoRef?: admin.firestore.DocumentReference;
+}): Promise<{ entregados: number; omitidos: number; fallidos: number }> {
   const { email, nombre, items, referencia } = opts;
-  if (!email || !items.length) return { entregados: 0, omitidos: 0 };
-  let entregados = 0, omitidos = 0;
+  if (!email || !items.length) return { entregados: 0, omitidos: 0, fallidos: 0 };
+  let entregados = 0, omitidos = 0, fallidos = 0;
+  const errores: string[] = [];
 
   for (const item of items) {
     const slugId = item.catalogo_id;
     if (!slugId) continue;
 
-    // Leer datos del libro en Firestore (campo ebook_storage_path)
     let ebookPath = "";
     let libroTitulo = item.titulo || "";
     let libroAutor = "";
-
     try {
       const libroSnap = await db
         .collection("empresas").doc(EID)
@@ -78,7 +87,9 @@ async function _entregarEbooks(opts: {
         libroAutor = (l.autor as string) || (l.campo_autor as string) || "";
       }
     } catch (e) {
-      console.warn(`_entregarEbooks: error leyendo libro ${slugId}`, e);
+      console.error(`_entregarEbooks: error leyendo libro ${slugId}`, e);
+      fallidos++;
+      continue;
     }
 
     if (!ebookPath) {
@@ -87,13 +98,23 @@ async function _entregarEbooks(opts: {
       continue;
     }
 
-    const token = genToken();
-    const expiracion = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 días
-
+    const tokenRef = db.collection("empresas").doc(EID).collection("descargas_ebook")
+      .doc(`${referencia}_${slugId}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 1400));
+    let token: string;
+    let expiracion: Date;
     try {
-      await db.collection("empresas").doc(EID)
-        .collection("descargas_ebook")
-        .add({
+      const previo = await tokenRef.get();
+      if (previo.exists && previo.get("email_enviado") === true) {
+        entregados++;
+        continue;
+      }
+      if (previo.exists) {
+        token = previo.get("token") as string;
+        expiracion = (previo.get("fecha_expiracion") as admin.firestore.Timestamp).toDate();
+      } else {
+        token = genToken();
+        expiracion = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 días
+        await tokenRef.create({
           token,
           libro_slug: slugId,
           libro_titulo: libroTitulo,
@@ -107,10 +128,13 @@ async function _entregarEbooks(opts: {
           fecha_expiracion: admin.firestore.Timestamp.fromDate(expiracion),
           referencia,
           activo: true,
+          email_enviado: false,
         });
+      }
     } catch (e) {
       console.error(`_entregarEbooks: error guardando token para ${slugId}:`, e);
-      omitidos++;
+      fallidos++;
+      errores.push(`${libroTitulo}: no se pudo crear el enlace`);
       continue;
     }
 
@@ -119,24 +143,43 @@ async function _entregarEbooks(opts: {
     const downloadUrl = `${BASE_URL}/descarga.html?token=${token}`
       + `&titulo=${encodeURIComponent(libroTitulo)}`
       + `&autor=${encodeURIComponent(libroAutor)}`;
-    try {
-      await enviarDescargaEbook({
-        to: email,
-        clienteNombre: nombre || email,
-        libroTitulo,
-        libroAutor,
-        downloadUrl,
-        fechaExpiracion: expiracion.toLocaleDateString("es-ES"),
-        maxDescargas: 3,
-      });
+    // Antes se contaba como entregado aunque Resend rechazara el email.
+    const r = await enviarDescargaEbook({
+      to: email,
+      clienteNombre: nombre || email,
+      libroTitulo,
+      libroAutor,
+      downloadUrl,
+      fechaExpiracion: expiracion.toLocaleDateString("es-ES"),
+      maxDescargas: 3,
+      empresaId: EID,
+    }).catch(resultadoDeError);
+    const ok = await registrarEnvioEmail({
+      funcion: "nazariEbooks/_entregarEbooks", tipo: "descarga_ebook",
+      destinatario: email, resultado: r, empresaId: EID,
+      ref: tokenRef, campo: "email",
+    });
+    if (ok) {
+      await tokenRef.update({ email_enviado: true });
       entregados++;
-      console.log(`✅ Token generado para ${email} — ${libroTitulo}`);
-    } catch (e) {
-      console.error(`Error enviando email descarga a ${email}:`, e);
-      omitidos++;
+      console.log(`✅ Ebook entregado a ${email} — ${libroTitulo}`);
+    } else {
+      fallidos++;
+      errores.push(`${libroTitulo}: ${r.error || "error de Resend"}`);
     }
   }
-  return { entregados, omitidos };
+
+  if (opts.pedidoRef && (entregados > 0 || fallidos > 0)) {
+    await opts.pedidoRef.update(fallidos > 0
+      ? { emailEbookEnviado: false, emailEbookError: errores.join(" | ").slice(0, 1000) }
+      : {
+          emailEbookEnviado: true,
+          emailEbookError: admin.firestore.FieldValue.delete(),
+          emailEbookAt: admin.firestore.FieldValue.serverTimestamp(),
+        }
+    ).catch((e) => console.error("_entregarEbooks: no se pudo guardar el estado en el pedido:", e));
+  }
+  return { entregados, omitidos, fallidos };
 }
 
 // ── Helper: email de confirmación al cliente ──────────────────────────────────
@@ -148,7 +191,7 @@ async function _enviarConfirmacionPedido(opts: {
   total?: number;
   subtotal?: number;
   envio?: number;
-}): Promise<void> {
+}): Promise<{ exito: boolean; error?: string }> {
   const { email, nombre, pedidoId, items, total, subtotal, envio } = opts;
   const ref = pedidoId.slice(0, 8).toUpperCase();
 
@@ -206,12 +249,21 @@ async function _enviarConfirmacionPedido(opts: {
 </body>
 </html>`;
 
-  await enviarPdfGenerico({
-    from: "Editorial Nazarí <noreply@fluixtech.com>",
+  const resultado = await enviarPdfGenerico({
+    from: "Editorial Nazarí",
+    empresaId: EID,
     to: email,
     subject: `✅ Pedido confirmado #${ref} — Editorial Nazarí`,
     html,
   });
+  // Dejar constancia en el pedido: antes un fallo de Resend no se veía en ningún sitio.
+  const pedidoRef = db.collection("empresas").doc(EID)
+    .collection("pedidos_web_nazari").doc(pedidoId);
+  await registrarEnvioEmail({
+    funcion: "nazariEbooks/_enviarConfirmacionPedido", tipo: "confirmacion_pedido",
+    destinatario: email, resultado, empresaId: EID, ref: pedidoRef, campo: "emailConfirmacion",
+  });
+  return { exito: resultado.exito, error: resultado.error };
 }
 
 // ── 1. CREAR CHECKOUT EBOOK (sustituye al Cloud Run para ebooks) ───────────────
@@ -519,7 +571,7 @@ export const crearCheckoutNazari = onRequest(
         const conceptoCorto = ordenRef.id.slice(0, 8).toUpperCase();
         res.json({
           tipo: "bizum", pedido_id: ordenRef.id, total: totalStr, envio: envioStr,
-          bizum_numero: BIZUM_NUMERO,
+          bizum_numero: BIZUM_NUMERO.value(),
           redirect_url: `${BASE_URL}/gracias.html?tipo=bizum&pedido=${ordenRef.id}&total=${encodeURIComponent(totalStr)}&concepto=${conceptoCorto}`,
         });
         return;
@@ -552,8 +604,8 @@ export const crearCheckoutNazari = onRequest(
           pedido_id: ordenRef.id,
           total: totalStr,
           envio: envioStr,
-          iban: IBAN_TRANSFERENCIA,
-          titular: TITULAR_CUENTA,
+          iban: IBAN_TRANSFERENCIA.value(),
+          titular: TITULAR_CUENTA.value(),
           redirect_url: `${BASE_URL}/gracias.html?tipo=transferencia&pedido=${ordenRef.id}&total=${encodeURIComponent(totalStr)}&concepto=${conceptoCorto}`,
         });
         return;
@@ -636,216 +688,237 @@ export const crearCheckoutNazari = onRequest(
       res.json({ url: session.url });
     } catch (err: any) {
       console.error("crearCheckoutNazari error:", err.message);
+      // Un cliente no ha podido pagar: que llegue al informe diario.
+      await registrarIncidencia({
+        origen: "crearCheckoutNazari", tipo: "error_checkout", detalle: String(err.message), empresaId: EID,
+      });
       res.status(500).json({ error: err.message });
     }
   }
 );
 
 // ── 2. STRIPE WEBHOOK ──────────────────────────────────────────────────────────
+// Destino en Stripe (cuenta de Editorial Nazarí):
+//   https://europe-west1-planeaapp-4bea4.cloudfunctions.net/stripeWebhookNazari
+//   Eventos: checkout.session.completed, checkout.session.async_payment_succeeded
+// Secreto de firma: STRIPE_WEBHOOK_SECRET_NAZARI ("whsec_live[,whsec_test]").
 export const stripeWebhookNazari = onRequest(
-  { region: REGION, cors: false, secrets: ["RESEND_API_KEY", "STRIPE_SECRET_KEY_NAZARI"] },
+  {
+    region: REGION, cors: false,
+    secrets: [STRIPE_WEBHOOK_SECRET_NAZARI, STRIPE_SECRET_KEY_NAZARI, RESEND_API_KEY],
+  },
   async (req, res) => {
     if (req.method !== "POST") { res.status(405).send("POST only"); return; }
 
-    const sig = req.headers["stripe-signature"] as string;
-    const secret = webhookSecret();
-    if (!secret || !sig) { res.status(400).send("Missing signature"); return; }
-
-    const stripe = new Stripe(stripeKey());
-    let event: Stripe.Event;
-
-    try {
-      const rawBody = (req as any).rawBody as Buffer;
-      event = stripe.webhooks.constructEvent(rawBody, sig, secret);
-    } catch (err: any) {
-      console.error("Webhook signature error:", err.message);
-      res.status(400).send(`Webhook Error: ${err.message}`);
+    const event = verificarEvento(req, listaSecretos(STRIPE_WEBHOOK_SECRET_NAZARI.value()));
+    if (!event) {
+      console.error("❌ [stripeWebhookNazari] Firma ausente o inválida (revisa STRIPE_WEBHOOK_SECRET_NAZARI)");
+      // Al informe diario: así se perdieron semanas de confirmaciones sin que nadie lo viera.
+      await registrarIncidencia({
+        origen: "stripeWebhookNazari", tipo: "firma_invalida",
+        detalle: "Firma ausente o inválida. ¿El destino de Stripe apunta aquí y STRIPE_WEBHOOK_SECRET_NAZARI es su clave?",
+        empresaId: EID,
+      }).catch(() => undefined);
+      res.status(400).send("Firma inválida");
       return;
     }
 
-    if (event.type === "checkout.session.completed") {
+    await responderEvento(res, "stripeWebhookNazari", `nazari_${event.id}`, event, async () => {
+      if (event.type !== "checkout.session.completed" &&
+          event.type !== "checkout.session.async_payment_succeeded") return;
       const session = event.data.object as Stripe.Checkout.Session;
       const ordenId = session.metadata?.orden_id;
-      const email = session.customer_email || session.customer_details?.email || "";
-      const nombre = session.customer_details?.name || "";
-
-      if (!ordenId || !email) {
-        console.warn("Webhook sin orden_id o email — sesión:", session.id);
-        res.json({ received: true });
+      if (!ordenId) {
+        console.warn("[stripeWebhookNazari] Sesión sin orden_id — nada que hacer:", session.id);
         return;
       }
-
-      try {
-        const ordenRef = db.collection("empresas").doc(EID)
-          .collection("pedidos_web_nazari").doc(ordenId);
-        const ordenSnap = await ordenRef.get();
-
-        if (!ordenSnap.exists) {
-          console.warn("Orden no encontrada:", ordenId);
-          res.json({ received: true });
-          return;
-        }
-
-        // shipping_details (API ≥2022-08-01) o shipping (API legacy) — cast para compatibilidad de tipos
-        const _s = session as any;
-        let shippingRaw = _s.shipping_details || _s.shipping;
-        if (!shippingRaw?.address) {
-          // Fallback: recuperar sesión completa de Stripe API por si el webhook
-          // usa una versión antigua que no incluye shipping_details en el payload.
-          try {
-            const fullSess = await stripe.checkout.sessions.retrieve(session.id) as any;
-            shippingRaw = fullSess.shipping_details || fullSess.shipping;
-          } catch (_e) {
-            console.warn("No se pudo recuperar sesión completa:", _e);
-          }
-        }
-        const dir = shippingRaw?.address ? {
-          nombre:  shippingRaw.name || nombre,
-          linea1:  shippingRaw.address.line1  || "",
-          linea2:  shippingRaw.address.line2  || "",
-          ciudad:  shippingRaw.address.city   || "",
-          cp:      shippingRaw.address.postal_code || "",
-          pais:    shippingRaw.address.country || "",
-        } : null;
-
-        // Extraer totales reales de Stripe (incluye envío elegido por el cliente)
-        const _s2 = session as any;
-        const amountTotalCents    = typeof _s2.amount_total    === "number" ? _s2.amount_total    : null;
-        const amountSubtotalCents = typeof _s2.amount_subtotal === "number" ? _s2.amount_subtotal : null;
-        const totalPagado    = amountTotalCents    != null ? Math.round(amountTotalCents    / 100 * 100) / 100 : undefined;
-        const subtotalPagado = amountSubtotalCents != null ? Math.round(amountSubtotalCents / 100 * 100) / 100 : undefined;
-
-        // Envío: leer shipping_cost.amount_total (campo dedicado de Stripe, más fiable
-        // que amount_total - amount_subtotal que puede incluir impuestos o descuentos).
-        // Fallback: diferencia total - subtotal si shipping_cost no está disponible.
-        const shippingCostCents: number | null =
-          typeof _s2.shipping_cost?.amount_total === "number"
-            ? _s2.shipping_cost.amount_total
-            : null;
-        const envioPagado: number | undefined =
-          shippingCostCents != null
-            ? Math.round(shippingCostCents / 100 * 100) / 100
-            : (totalPagado != null && subtotalPagado != null)
-              ? Math.round((totalPagado - subtotalPagado) * 100) / 100
-              : undefined;
-
-        console.log(`[Nazarí Webhook] total=${totalPagado} subtotal=${subtotalPagado} shipping_cost_cents=${shippingCostCents} envioPagado=${envioPagado}`);
-
-        await ordenRef.update({
-          estado: "pagado",
-          estado_pago: "pagado",
-          stripe_session_id: session.id,
-          email,
-          nombre_comprador: nombre,
-          ...(dir ? { direccion_envio: dir } : {}),
-          fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
-          ...(totalPagado    != null ? { total:    totalPagado    } : {}),
-          ...(subtotalPagado != null ? { subtotal: subtotalPagado } : {}),
-          ...(envioPagado    != null ? { envio:    envioPagado    } : {}),
-        });
-
-        const orden = ordenSnap.data()!;
-        await _entregarEbooks({
-          email,
-          nombre,
-          items: orden.items || [],
-          referencia: session.id,
-        });
-
-        // Email de confirmación al cliente (libros físicos — ebooks ya tienen su propio email)
-        const tieneLibroFisico = ((orden.items || []) as Array<{ es_ebook?: boolean }>).some(i => !i.es_ebook);
-        if (tieneLibroFisico) {
-          try {
-            await _enviarConfirmacionPedido({
-              email, nombre,
-              pedidoId: ordenId,
-              items: orden.items || [],
-              total:    totalPagado    ?? (orden.total    as number | undefined),
-              subtotal: subtotalPagado ?? (orden.subtotal as number | undefined),
-              envio:    envioPagado    ?? (orden.envio    as number | undefined),
-            });
-          } catch (confErr) {
-            console.warn("[Nazarí] Email confirmación cliente fallido (no crítico):", confErr);
-          }
-        }
-
-        // ── Mirror a `pedidos` para que aparezca en Fluix ─────────────────────
-        // Los pedidos web viven en pedidos_web_nazari; Fluix lee de pedidos.
-        // Evitar duplicado si ya fue migrado anteriormente.
-        try {
-          if (!orden.pedido_fluix_id) {
-            const total = totalPagado ?? (orden.total as number | undefined) ?? 0;
-            const subtotal = subtotalPagado ?? (orden.subtotal as number | undefined) ?? 0;
-            const envio = envioPagado ?? (orden.envio as number | undefined) ?? 0;
-            const lineas = ((orden.items || []) as Array<{ catalogo_id?: string; titulo?: string; cantidad?: number; precio?: number }>).map(i => ({
-              libro_id:        i.catalogo_id || "",
-              producto_nombre: i.titulo || "",
-              descripcion:     i.titulo || "",
-              cantidad:        i.cantidad || 1,
-              precio_unitario: i.precio || 0,
-              porcentaje_iva:  4,
-            }));
-            const pedidoFluixRef = await db.collection("empresas").doc(EID).collection("pedidos").add({
-              empresa_id:            EID,
-              cliente_nombre:        nombre || email,
-              cliente_correo:        email,
-              origen:                "web_nazari",
-              estado:                "pendiente",
-              estado_pago:           "pagado",
-              metodo_pago:           "tarjeta",
-              lineas,
-              total,
-              subtotal,
-              gastos_envio:          envio,
-              stripe_session_id:     session.id,
-              pedido_web_id:         ordenId,
-              ...(dir ? { direccion_envio: dir } : {}),
-              fecha_creacion:        admin.firestore.FieldValue.serverTimestamp(),
-              fecha_pedido:          admin.firestore.FieldValue.serverTimestamp(),
-              fecha_actualizacion:   admin.firestore.FieldValue.serverTimestamp(),
-              notas_internas:        `Compra online via Stripe. Web ID: ${ordenId}`,
-            });
-            // Guardar referencia cruzada para no duplicar
-            await ordenRef.update({ pedido_fluix_id: pedidoFluixRef.id });
-            console.log(`✅ Pedido web ${ordenId} → pedidos/${pedidoFluixRef.id}`);
-          }
-        } catch (mirrorErr) {
-          console.warn("Mirror a pedidos fallido (no crítico):", mirrorErr);
-        }
-
-        // Notificar a Fluix — igual que Bizum/Transferencia en onNuevoPedidoWeb
-        try {
-          const total = totalPagado ?? (orden.total as number | undefined) ?? 0;
-          const items = (orden.items as { titulo?: string }[]) ?? [];
-          const primerTitulo = items[0]?.titulo ?? "artículo web";
-          const cuerpo = `${nombre || email} — ${total.toFixed(2)} € por tarjeta/Bizum · ${primerTitulo}`;
-          await db.collection("notificaciones").doc(EID).collection("items").add({
-            titulo:          "✅ Pedido pagado (tarjeta/Bizum)",
-            cuerpo,
-            tipo:            "pedidoNuevo",
-            timestamp:       admin.firestore.FieldValue.serverTimestamp(),
-            leida:           false,
-            modulo_destino:  "pedidos",
-            entidad_id:      ordenId,
-            remitente_email: email,
-          });
-          await enviarNotificacionEmpresa(
-            EID,
-            "✅ Pedido pagado (tarjeta/Bizum)",
-            cuerpo,
-            { tipo: "nuevo_pedido", pedido_id: ordenId, origen: "web_nazari" }
-          );
-        } catch (notifErr) {
-          console.warn("Notificación Fluix fallida (no crítico):", notifErr);
-        }
-      } catch (e) {
-        console.error("Error procesando checkout.session.completed:", e);
+      if (session.payment_status && session.payment_status !== "paid") {
+        // Métodos asíncronos: el pago llegará en checkout.session.async_payment_succeeded.
+        console.log(`[stripeWebhookNazari] Sesión ${session.id} aún sin pagar (${session.payment_status})`);
+        return;
       }
-    }
-
-    res.json({ received: true });
+      await _confirmarPagoStripeNazari(ordenId, session, nuevoStripeNazari(), "webhook");
+    });
   }
 );
+
+function nuevoStripeNazari(): Stripe {
+  return new Stripe(STRIPE_SECRET_KEY_NAZARI.value(), { apiVersion: "2024-06-20" as any });
+}
+
+/**
+ * Confirma el pago Stripe de un pedido web y ejecuta sus efectos. Idempotente
+ * por pasos (`pasos_pago` en el pedido), así que el webhook, sus reintentos y
+ * el vigilante nocturno pueden llamarla sin duplicar nada:
+ *  - pago: marca pagado UNA vez; nunca pisa un estado posterior (enviado…).
+ *  - espejo: pedido en `pedidos` con id `web_{ordenId}`.
+ *  - ebooks: tokens y emails de descarga (idempotentes por libro).
+ *  - email / aviso: confirmación al cliente y notificación a Fluix (si fallan
+ *    se registra el error y no se reintenta para no duplicarlos).
+ * Lanza si falla un paso imprescindible (pago, espejo o ebooks).
+ */
+async function _confirmarPagoStripeNazari(
+  ordenId: string,
+  session: Stripe.Checkout.Session,
+  stripe: Stripe,
+  origen: "webhook" | "vigilante",
+): Promise<"no_existe" | "ya_procesado" | "ok"> {
+  const ordenRef = db.collection("empresas").doc(EID).collection("pedidos_web_nazari").doc(ordenId);
+
+  // Datos del pago (fuera de la transacción: puede llamar a la API de Stripe)
+  const s = session as any;
+  let shippingRaw = s.shipping_details || s.shipping;
+  if (!shippingRaw?.address) {
+    try {
+      const full = await stripe.checkout.sessions.retrieve(session.id) as any;
+      shippingRaw = full.shipping_details || full.shipping;
+    } catch (e) {
+      console.warn("[Nazarí] No se pudo recuperar la sesión completa:", e);
+    }
+  }
+  const email  = session.customer_email || session.customer_details?.email || "";
+  const nombre = session.customer_details?.name || "";
+  const dir = shippingRaw?.address ? {
+    nombre: shippingRaw.name || nombre,
+    linea1: shippingRaw.address.line1 || "",
+    linea2: shippingRaw.address.line2 || "",
+    ciudad: shippingRaw.address.city || "",
+    cp:     shippingRaw.address.postal_code || "",
+    pais:   shippingRaw.address.country || "",
+  } : null;
+  const cent = (v: unknown) => typeof v === "number" ? Math.round(v) / 100 : undefined;
+  const totalPagado    = cent(s.amount_total);
+  const subtotalPagado = cent(s.amount_subtotal);
+  const envioPagado    = cent(s.shipping_cost?.amount_total) ??
+    (totalPagado != null && subtotalPagado != null ? Math.round((totalPagado - subtotalPagado) * 100) / 100 : undefined);
+
+  // Paso «pago»
+  const r = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ordenRef);
+    if (!snap.exists) return { estado: "no_existe" as const };
+    const o = snap.data()!;
+    if (o.estado_pago === "pagado") {
+      // Pedidos pagados antes de este sistema (sin pasos_pago): ya completos.
+      return o.pasos_pago ? { estado: "seguir" as const, o } : { estado: "ya_procesado" as const };
+    }
+    const cambios: Record<string, unknown> = {
+      estado_pago: "pagado",
+      stripe_session_id: session.id,
+      fecha_pago: admin.firestore.FieldValue.serverTimestamp(),
+      pasos_pago: { pago: true },
+      ...(email ? { email } : {}),
+      ...(nombre ? { nombre_comprador: nombre } : {}),
+      ...(dir ? { direccion_envio: dir } : {}),
+      ...(totalPagado    != null ? { total:    totalPagado    } : {}),
+      ...(subtotalPagado != null ? { subtotal: subtotalPagado } : {}),
+      ...(envioPagado    != null ? { envio:    envioPagado    } : {}),
+    };
+    // Solo se avanza el estado desde «pendiente de pago»: nunca se pisa
+    // uno posterior (p. ej. «enviado» marcado desde Fluix).
+    if (!o.estado || o.estado === "pendiente_pago") cambios.estado = "pagado";
+    tx.update(ordenRef, cambios);
+    return { estado: "seguir" as const, o: { ...o, ...cambios } };
+  });
+  if (r.estado !== "seguir") {
+    console.log(`[Nazarí] Pedido ${ordenId}: ${r.estado} (${origen})`);
+    return r.estado;
+  }
+  const o = r.o as Record<string, any>;
+  const pasos = (o.pasos_pago ?? {}) as Record<string, boolean>;
+  const items = (o.items || []) as Array<{ catalogo_id: string; titulo?: string; cantidad?: number; precio?: number; es_ebook?: boolean }>;
+  const correo = (o.email as string) || email;
+  const nombreC = (o.nombre_comprador as string) || nombre;
+  const total = (o.total as number | undefined) ?? 0;
+  const marcar = (paso: string) => ordenRef.update({ [`pasos_pago.${paso}`]: true });
+
+  // Paso «espejo» en `pedidos` (lo que ve Fluix)
+  if (!pasos.espejo && !o.pedido_fluix_id) {
+    const espejoRef = db.collection("empresas").doc(EID).collection("pedidos").doc(`web_${ordenId}`);
+    await db.runTransaction(async (tx) => {
+      const e = await tx.get(espejoRef);
+      if (!e.exists) {
+        tx.create(espejoRef, {
+          empresa_id:          EID,
+          cliente_nombre:      nombreC || correo,
+          cliente_correo:      correo,
+          origen:              "web_nazari",
+          estado:              "pendiente",
+          estado_pago:         "pagado",
+          metodo_pago:         "tarjeta",
+          lineas: items.map((i) => ({
+            libro_id:        i.catalogo_id || "",
+            producto_nombre: i.titulo || "",
+            descripcion:     i.titulo || "",
+            cantidad:        i.cantidad || 1,
+            precio_unitario: i.precio || 0,
+            porcentaje_iva:  4,
+          })),
+          total,
+          subtotal:            (o.subtotal as number | undefined) ?? 0,
+          gastos_envio:        (o.envio as number | undefined) ?? 0,
+          stripe_session_id:   session.id,
+          pedido_web_id:       ordenId,
+          ...(o.direccion_envio ? { direccion_envio: o.direccion_envio } : {}),
+          fecha_creacion:      admin.firestore.FieldValue.serverTimestamp(),
+          fecha_pedido:        admin.firestore.FieldValue.serverTimestamp(),
+          fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+          notas_internas:      `Compra online via Stripe (${origen}). Web ID: ${ordenId}`,
+        });
+      }
+      tx.update(ordenRef, { pedido_fluix_id: espejoRef.id, "pasos_pago.espejo": true });
+    });
+  }
+
+  // Paso «ebooks»
+  if (!pasos.ebooks) {
+    const { fallidos } = await _entregarEbooks({ email: correo, nombre: nombreC, items, referencia: session.id, pedidoRef: ordenRef });
+    if (fallidos > 0) throw new Error(`No se pudieron entregar ${fallidos} ebook(s) del pedido ${ordenId}`);
+    await marcar("ebooks");
+  }
+
+  // Paso «email» (libros físicos; los ebooks llevan su propio email)
+  if (!pasos.email) {
+    if (items.some((i) => !i.es_ebook) && correo) {
+      try {
+        await _enviarConfirmacionPedido({
+          email: correo, nombre: nombreC, pedidoId: ordenId, items,
+          total: o.total as number | undefined,
+          subtotal: o.subtotal as number | undefined,
+          envio: o.envio as number | undefined,
+        });
+      } catch (e) {
+        console.error(`[Nazarí] Email de confirmación del pedido ${ordenId} fallido:`, e);
+      }
+    }
+    await marcar("email");
+  }
+
+  // Paso «aviso» a Fluix
+  if (!pasos.aviso) {
+    try {
+      const primerTitulo = items[0]?.titulo ?? "artículo web";
+      const cuerpo = `${nombreC || correo} — ${total.toFixed(2)} € por tarjeta/Bizum · ${primerTitulo}`;
+      await db.collection("notificaciones").doc(EID).collection("items").add({
+        titulo:          "✅ Pedido pagado (tarjeta/Bizum)",
+        cuerpo,
+        tipo:            "pedidoNuevo",
+        timestamp:       admin.firestore.FieldValue.serverTimestamp(),
+        leida:           false,
+        modulo_destino:  "pedidos",
+        entidad_id:      ordenId,
+        remitente_email: correo,
+      });
+      await enviarNotificacionEmpresa(EID, "✅ Pedido pagado (tarjeta/Bizum)", cuerpo,
+        { tipo: "nuevo_pedido", pedido_id: ordenId, origen: "web_nazari" });
+    } catch (e) {
+      console.error(`[Nazarí] Aviso a Fluix del pedido ${ordenId} fallido:`, e);
+    }
+    await marcar("aviso");
+  }
+
+  console.log(`✅ [Nazarí] Pago del pedido ${ordenId} confirmado (${origen}) — ${correo} — ${total} €`);
+  return "ok";
+}
 
 // ── 3. VERIFICAR TOKEN Y DEVOLVER SIGNED URL ───────────────────────────────────
 export const verificarDescargaEbook = onRequest(
@@ -958,6 +1031,7 @@ export const onPedidoNazariPagado = onDocumentUpdated(
       nombre,
       items,
       referencia: `transferencia_${event.params.pedidoId}`,
+      pedidoRef: event.data!.after.ref,
     });
 
     // Email de confirmación al cliente (libros físicos)
@@ -992,7 +1066,9 @@ export const onPedidoNazariPagado = onDocumentUpdated(
           porcentaje_iva:  4,
         }));
         const metodo = (despues.metodo_pago as string) ?? "transferencia";
-        const pedidoFluixRef = await db.collection("empresas").doc(EID).collection("pedidos").add({
+        // Id determinista: un reintento del trigger no duplica el pedido.
+        const pedidoFluixRef = db.collection("empresas").doc(EID).collection("pedidos").doc(`web_${event.params.pedidoId}`);
+        await pedidoFluixRef.create({
           empresa_id:          EID,
           cliente_nombre:      nombre || email,
           cliente_correo:      email,
@@ -1009,7 +1085,7 @@ export const onPedidoNazariPagado = onDocumentUpdated(
           fecha_pedido:        admin.firestore.FieldValue.serverTimestamp(),
           fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
           notas_internas:      `Compra online via ${metodo}. Web ID: ${event.params.pedidoId}`,
-        });
+        }).catch((e: any) => { if (e?.code !== 6 /* ALREADY_EXISTS */) throw e; });
         await event.data?.after.ref.update({ pedido_fluix_id: pedidoFluixRef.id });
         console.log(`✅ Pedido web ${event.params.pedidoId} → pedidos/${pedidoFluixRef.id}`);
       } catch (mirrorErr) {
@@ -1122,6 +1198,7 @@ export const simularCompraEbook = onRequest(
         nombre: nombre || "Simulación Propietario",
         items: [{ catalogo_id }],
         referencia: `simulacion_${pedidoRef.id}`,
+        pedidoRef,
       });
 
       res.json({
@@ -1148,6 +1225,10 @@ export const recuperarDireccionPedidoNazari = onCall(
     };
     if (!empresaId || (!pedidoId && !pedidoWebId))
       throw new HttpsError("invalid-argument", "Faltan parámetros");
+    // Devuelve direcciones de clientes: solo miembros de la empresa (y de Nazarí
+    // si se pide un pedido web, que siempre vive en Nazarí).
+    await verificarAuthYEmpresa(request, empresaId);
+    if (pedidoWebId && empresaId !== EID) await verificarAuthYEmpresa(request, EID);
 
     const db2 = admin.firestore();
     let stripeSessionId = "";
@@ -1213,102 +1294,68 @@ export const recuperarDireccionPedidoNazari = onCall(
 
 // ── Vigilante nocturno: sincroniza pedidos Stripe pagados que el webhook se perdió ──
 export const sincronizarPedidosNazari = onSchedule(
-  { schedule: "every day 02:00", region: REGION, timeZone: "Europe/Madrid", secrets: ["STRIPE_SECRET_KEY_NAZARI"] },
+  {
+    schedule: "every day 02:00", region: REGION, timeZone: "Europe/Madrid",
+    secrets: [STRIPE_SECRET_KEY_NAZARI, RESEND_API_KEY],
+  },
   async () => {
-    const stripe = new Stripe(stripeKey(), { apiVersion: "2024-06-20" as any });
+    const stripe = nuevoStripeNazari();
 
     const snap = await db.collection("empresas").doc(EID)
       .collection("pedidos_web_nazari").get();
 
     const candidatos = snap.docs.filter(d => {
       const v = d.data();
-      // Solo Stripe pendientes con sesión, creados hace más de 10 min
-      if (v.metodo_pago !== "stripe" || v.estado_pago === "pagado" || !v.stripe_session_id) return false;
+      if (v.metodo_pago !== "stripe" || !v.stripe_session_id) return false;
+      // Pendientes de pago, o pagados por este sistema con algún paso a medias
+      const pasos = v.pasos_pago as Record<string, boolean> | undefined;
+      const aMedias = v.estado_pago === "pagado" && pasos && !(pasos.espejo && pasos.ebooks && pasos.email && pasos.aviso);
+      if (v.estado_pago === "pagado" && !aMedias) return false;
       const ts = (v.fecha_creacion as admin.firestore.Timestamp)?.toDate();
       return ts && (Date.now() - ts.getTime()) > 10 * 60 * 1000;
     });
 
-    let reparados = 0;
+    let reparados = 0, errores = 0;
     for (const doc of candidatos) {
-      const d = doc.data();
       try {
-        const session = await (stripe.checkout.sessions.retrieve as Function)(d.stripe_session_id);
+        const session = await stripe.checkout.sessions.retrieve(doc.get("stripe_session_id"));
         if (session.payment_status !== "paid") continue;
-
-        const nombre = session.customer_details?.name || d.nombre || "";
-        const email  = session.customer_email || session.customer_details?.email || d.email || "";
-        const _s     = session as any;
-        const shippingRaw = _s.shipping_details || _s.shipping;
-        const dir = shippingRaw?.address ? {
-          nombre:  shippingRaw.name || nombre,
-          linea1:  shippingRaw.address.line1          || "",
-          linea2:  shippingRaw.address.line2          || "",
-          ciudad:  shippingRaw.address.city           || "",
-          cp:      shippingRaw.address.postal_code    || "",
-          pais:    shippingRaw.address.country        || "",
-        } : null;
-
-        const totalPagado    = typeof _s.amount_total    === "number" ? _s.amount_total    / 100 : d.total;
-        const subtotalPagado = typeof _s.amount_subtotal === "number" ? _s.amount_subtotal / 100 : d.subtotal;
-        const envioCents     = typeof _s.shipping_cost?.amount_total === "number" ? _s.shipping_cost.amount_total : null;
-        const envioPagado    = envioCents != null ? envioCents / 100 : (totalPagado - subtotalPagado) || 0;
-
-        await doc.ref.update({
-          estado:           "pendiente",
-          estado_pago:      "pagado",
-          nombre_comprador: nombre,
-          email,
-          total:            totalPagado,
-          subtotal:         subtotalPagado,
-          envio:            envioPagado,
-          fecha_pago:       admin.firestore.FieldValue.serverTimestamp(),
-          ...(dir ? { direccion_envio: dir } : {}),
-        });
-
-        // Mirror en pedidos si no existe
-        if (!d.pedido_fluix_id) {
-          const dirStr = dir
-            ? [dir.nombre, dir.linea1, dir.linea2, `${dir.cp} ${dir.ciudad}`.trim(), dir.pais].filter(Boolean).join(", ")
-            : undefined;
-          const lineas = ((d.items || []) as Array<{ catalogo_id?: string; titulo?: string; cantidad?: number; precio?: number }>).map(i => ({
-            libro_id:        i.catalogo_id || "",
-            producto_nombre: i.titulo || "",
-            cantidad:        i.cantidad || 1,
-            precio_unitario: i.precio || 0,
-            porcentaje_iva:  4,
-          }));
-          const fluixRef = await db.collection("empresas").doc(EID).collection("pedidos").add({
-            empresa_id:          EID,
-            cliente_nombre:      nombre || email,
-            cliente_correo:      email,
-            origen:              "web_nazari",
-            estado:              "pendiente",
-            estado_pago:         "pagado",
-            metodo_pago:         "tarjeta",
-            lineas,
-            total:               totalPagado,
-            subtotal:            subtotalPagado,
-            gastos_envio:        envioPagado,
-            stripe_session_id:   d.stripe_session_id,
-            pedido_web_id:       doc.id,
-            ...(dirStr ? { direccion_envio: dirStr } : {}),
-            fecha_creacion:      admin.firestore.FieldValue.serverTimestamp(),
-            fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-            notas_internas:      `Recuperado automáticamente (webhook perdido). Web ID: ${doc.id}`,
-          });
-          await doc.ref.update({ pedido_fluix_id: fluixRef.id });
-        }
-
-        // Entregar ebooks si los hay
-        const orden = doc.data();
-        await _entregarEbooks({ email, nombre, items: orden.items || [], referencia: d.stripe_session_id });
-
-        reparados++;
-        console.log(`[sincronizarPedidosNazari] Reparado: ${doc.id} — ${email} — ${totalPagado} €`);
+        if (await _confirmarPagoStripeNazari(doc.id, session, stripe, "vigilante") === "ok") reparados++;
       } catch (e) {
-        console.warn(`[sincronizarPedidosNazari] Error en ${doc.id}:`, e);
+        errores++;
+        console.error(`[sincronizarPedidosNazari] Error en ${doc.id}:`, e);
       }
     }
-    console.log(`[sincronizarPedidosNazari] ${reparados} pedidos reparados de ${candidatos.length} revisados`);
+    console.log(`[sincronizarPedidosNazari] ${reparados} reparados, ${errores} con error, de ${candidatos.length} revisados`);
+  }
+);
+
+// ── Reenviar confirmación de pedido (botón en Fluix) ─────────────────────────
+// Para pedidos cuya confirmación no salió (p. ej. el webhook de Stripe no llegó
+// y el pago lo recuperó la tarea nocturna).
+export const reenviarConfirmacionPedidoNazari = onCall(
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
+  async (request) => {
+    const { pedidoId } = (request.data || {}) as { pedidoId?: string };
+    if (!pedidoId) throw new HttpsError("invalid-argument", "Falta pedidoId");
+    await verificarAuthYEmpresa(request, EID);
+
+    const snap = await db.collection("empresas").doc(EID)
+      .collection("pedidos_web_nazari").doc(pedidoId).get();
+    if (!snap.exists) throw new HttpsError("not-found", "Pedido no encontrado");
+    const d = snap.data()!;
+    const email = String(d.email || d.cliente_email || "").trim();
+    if (!email) return { ok: false, error: "El pedido no tiene email del comprador" };
+
+    const r = await _enviarConfirmacionPedido({
+      email,
+      nombre: String(d.nombre_comprador || d.nombre || d.cliente_nombre || ""),
+      pedidoId,
+      items: d.items || [],
+      total: d.total as number | undefined,
+      subtotal: d.subtotal as number | undefined,
+      envio: d.envio as number | undefined,
+    });
+    return r.exito ? { ok: true, email } : { ok: false, error: r.error || "Error de Resend" };
   }
 );

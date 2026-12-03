@@ -287,6 +287,8 @@ class _PedidoNazariCard extends StatelessWidget {
                   _badge(badgeLabel, badgeColor),
                   _badge(pagoLabel, pagoColor),
                   if (enviado) _badge('Enviado', const Color(0xFF0EA5E9)),
+                  if (data['emailConfirmacionEnviado'] == false || data['emailEnvioEnviado'] == false)
+                    _badge('Email falló', const Color(0xFFDC2626)),
                 ]),
               ),
               const SizedBox(width: 8),
@@ -462,6 +464,46 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
     if (mounted && snap.exists) setState(() => _data = snap.data() as Map<String, dynamic>);
   }
 
+  Future<void> _reenviarEmailEnvio() async {
+    setState(() => _enviandoAccion = true);
+    try {
+      final r = await _callCF('marcarPedidoWebNazariEnviado', {
+        'pedidoId': widget.docId,
+        'empresaId': widget.empresaId,
+        'soloReenviarEmail': true,
+      });
+      await _actualizarLocal();
+      if (!mounted) return;
+      if (r['emailEnviado'] == true) {
+        _dialogo('✅ Email enviado', 'Se ha enviado al comprador el aviso de que su pedido está en camino.');
+      } else {
+        _dialogo('No se pudo enviar', 'Motivo: ${r['error'] ?? 'desconocido'}');
+      }
+    } catch (e) {
+      if (mounted) _dialogo('Error', 'No se pudo enviar el email: $e');
+    } finally {
+      if (mounted) setState(() => _enviandoAccion = false);
+    }
+  }
+
+  Future<void> _reenviarConfirmacion() async {
+    setState(() => _enviandoAccion = true);
+    try {
+      final r = await _callCF('reenviarConfirmacionPedidoNazari', {'pedidoId': widget.docId});
+      await _actualizarLocal();
+      if (!mounted) return;
+      if (r['ok'] == true) {
+        _dialogo('✅ Confirmación enviada', 'Email de confirmación enviado a ${r['email'] ?? 'el cliente'}.');
+      } else {
+        _dialogo('No se pudo enviar', 'Motivo: ${r['error'] ?? 'desconocido'}');
+      }
+    } catch (e) {
+      if (mounted) _dialogo('Error', 'No se pudo enviar la confirmación: $e');
+    } finally {
+      if (mounted) setState(() => _enviandoAccion = false);
+    }
+  }
+
   Future<void> _marcarEnviado() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -481,11 +523,18 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
     if (ok != true || !mounted) return;
     setState(() => _enviandoAccion = true);
     try {
-      await _callCF('marcarPedidoWebNazariEnviado',
+      final r = await _callCF('marcarPedidoWebNazariEnviado',
           {'pedidoId': widget.docId, 'empresaId': widget.empresaId});
       await _actualizarLocal();
       widget.onCambioEstado();
-      if (mounted) _dialogo('✅ Enviado', 'Pedido marcado como enviado. Email enviado al comprador.');
+      if (!mounted) return;
+      if (r['emailEnviado'] == false) {
+        _dialogo('⚠️ Enviado, pero sin email',
+            'El pedido se ha marcado como enviado, pero el email al comprador NO se ha podido enviar.\n\n'
+            'Motivo: ${r['error'] ?? 'desconocido'}');
+      } else {
+        _dialogo('✅ Enviado', 'Pedido marcado como enviado. Email enviado al comprador.');
+      }
     } on FirebaseFunctionsException catch (e) {
       // Refrescar aunque falle — la CF puede haber actualizado estado antes de fallar en el email
       await _actualizarLocal();
@@ -502,7 +551,8 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
   }
 
   // Cloud Functions no tiene plugin nativo en Windows → llamada HTTP directa
-  Future<void> _callCF(String nombre, Map<String, dynamic> params) async {
+  /// Llama a la Cloud Function y devuelve su resultado (mapa) si lo hay.
+  Future<Map<String, dynamic>> _callCF(String nombre, Map<String, dynamic> params) async {
     if (!kIsWeb && Platform.isWindows) {
       final user = FirebaseAuth.instance.currentUser;
       final token = await user?.getIdToken();
@@ -522,10 +572,15 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
         final error = body['error'] as Map<String, dynamic>?;
         throw Exception(error?['message'] ?? 'Error HTTP ${res.statusCode}');
       }
+      final body = jsonDecode(res.body);
+      final result = body is Map ? body['result'] : null;
+      return result is Map ? Map<String, dynamic>.from(result) : <String, dynamic>{};
     } else {
-      await FirebaseFunctions.instanceFor(region: 'europe-west1')
+      final r = await FirebaseFunctions.instanceFor(region: 'europe-west1')
           .httpsCallable(nombre)
           .call(params);
+      final data = r.data;
+      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
     }
   }
 
@@ -830,6 +885,12 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
                 if (tsCreacion != null) _fila('Fecha pedido', _fmtLarga(tsCreacion), Icons.calendar_today_outlined),
                 if (tsPago != null) _fila('Fecha pago', _fmtLarga(tsPago), Icons.event_available_outlined),
                 if (tsEnvio != null) _fila('Fecha envío', _fmtLarga(tsEnvio), Icons.local_shipping_outlined),
+                // Resultado de los emails al cliente (lo guardan las Cloud Functions).
+                _fila('Email confirmación', _estadoEmail(_data['emailConfirmacionEnviado'], _data['emailConfirmacionError']),
+                    Icons.mark_email_read_outlined),
+                if (enviado || _data['emailEnvioEnviado'] != null)
+                  _fila('Email de envío', _estadoEmail(_data['emailEnvioEnviado'], _data['emailEnvioError']),
+                      Icons.forward_to_inbox_outlined),
               ]),
             ),
             const SizedBox(height: 10),
@@ -908,8 +969,35 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
                   onTap: _enviandoAccion ? null : _marcarEnviado,
                   loading: _enviandoAccion,
                 )
-              else
+              else ...[
                 _enviadoNotice(),
+                if (email.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  _accionBtn(
+                    label: 'Reenviar email de envío',
+                    icon: Icons.forward_to_inbox_outlined,
+                    color: const Color(0xFF0EA5E9),
+                    onTap: _enviandoAccion ? null : _reenviarEmailEnvio,
+                    loading: false,
+                    outlined: true,
+                  ),
+                ],
+              ],
+              // Confirmación al cliente: se puede reenviar si no salió
+              // (p. ej. el aviso de Stripe no llegó).
+              if (estadoPago == 'pagado' && email.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _accionBtn(
+                  label: _data['emailConfirmacionEnviado'] == true
+                      ? 'Reenviar confirmación'
+                      : 'Enviar confirmación al cliente',
+                  icon: Icons.mark_email_read_outlined,
+                  color: const Color(0xFF059669),
+                  onTap: _enviandoAccion ? null : _reenviarConfirmacion,
+                  loading: false,
+                  outlined: true,
+                ),
+              ],
               const SizedBox(height: 8),
               _accionBtn(
                 label: 'Mover a…',
@@ -1068,6 +1156,12 @@ class _DetallePedidoNazariSheetState extends State<DetallePedidoNazariSheet> {
       child,
     ]),
   );
+
+  String _estadoEmail(dynamic enviado, dynamic error) {
+    if (enviado == true) return 'Enviado ✓';
+    if (enviado == false) return 'Falló: ${error ?? 'error desconocido'}';
+    return 'Sin registro';
+  }
 
   Widget _fila(String label, String valor, IconData icon) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 3),

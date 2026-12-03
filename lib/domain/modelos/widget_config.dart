@@ -369,7 +369,6 @@ class WidgetConfig {
       WidgetConfig(id: 'proximos_dias',         nombre: 'Próximos 3 Días',       descripcion: 'Reservas y alertas de los próximos días',                     icono: Icons.event_note,       activo: true,  orden: 2),
       WidgetConfig(id: 'alertas_fiscales',      nombre: 'Alertas Fiscales',      descripcion: 'Alertas de obligaciones fiscales próximas',                   icono: Icons.account_balance,  activo: true,  orden: 3),
       WidgetConfig(id: 'reservas_hoy',          nombre: 'Reservas de Hoy',       descripcion: 'Reservas y citas del día en curso',                           icono: Icons.calendar_today,   activo: true,  orden: 4),
-      WidgetConfig(id: 'valoraciones_recientes',nombre: 'Valoraciones Recientes',descripcion: 'Últimas reseñas y puntuaciones de clientes',                  icono: Icons.star,             activo: true,  orden: 5),
       WidgetConfig(id: 'kpis_rapidos',           nombre: 'KPIs Rápidos',          descripcion: 'Reservas de hoy, ingresos de la semana y rating promedio',    icono: Icons.analytics,        activo: true,  orden: 6),
       WidgetConfig(id: 'resumen_facturacion',   nombre: 'Resumen Facturación',   descripcion: 'Total facturado hoy y del mes, pendientes de cobro',          icono: Icons.receipt_long,     activo: true,  orden: 7),
       WidgetConfig(id: 'resumen_pedidos',       nombre: 'Resumen Pedidos',       descripcion: 'Pedidos y ventas del día',                                    icono: Icons.shopping_bag,     activo: true,  orden: 8),
@@ -385,7 +384,6 @@ class WidgetConfig {
   //   proximos_dias          → Reservas y alertas próximos 3 días
   //   reservas_hoy           → Reservas y citas del día en curso
   //   alertas_fiscales       → Avisos AEAT / plazos tributarios
-  //   valoraciones_recientes → Últimas reseñas de clientes
   //   kpis_rapidos           → Reservas hoy, ingresos semana, rating
   //   ingresos_mes           → Total del mes vs mes anterior
   //
@@ -397,7 +395,6 @@ class WidgetConfig {
     'proximos_dias',
     'alertas_fiscales',
     'reservas_hoy',
-    'valoraciones_recientes',
     'kpis_rapidos',
     'resumen_facturacion',
     'resumen_pedidos',

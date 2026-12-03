@@ -211,8 +211,9 @@ void main() {
       expect(ConfigTipoDocPdf.albaran.etiquetaCliente, 'Entregar a');
     });
 
-    test('presupuesto: sin pago, sin Verifactu, "Válido hasta" implícito', () {
-      expect(ConfigTipoDocPdf.presupuesto.mostrarPago, isFalse);
+    // Desde la v1.0.30 el presupuesto muestra la forma de pago (IBAN).
+    test('presupuesto: con pago, sin Verifactu, "Válido hasta" implícito', () {
+      expect(ConfigTipoDocPdf.presupuesto.mostrarPago, isTrue);
       expect(ConfigTipoDocPdf.presupuesto.mostrarVerifactu, isFalse);
       expect(ConfigTipoDocPdf.presupuesto.diasVencimiento, greaterThan(0));
     });

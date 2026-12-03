@@ -1621,11 +1621,12 @@ class _PasoProfesional extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Cargar empleados desde la colección usuarios (sistema real de empleados)
+    // Equipo con cuenta (usuarios) — perfil público sin datos personales
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
-          .collection('usuarios')
-          .where('empresa_id', isEqualTo: negocio.empresaIdVinculada)
+          .collection('empresas').doc(negocio.empresaIdVinculada)
+          .collection('profesionales_publicos')
+          .where('origen', isEqualTo: 'usuarios')
           .where('activo', isEqualTo: true)
           .snapshots(),
       builder: (_, snap) {

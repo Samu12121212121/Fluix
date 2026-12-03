@@ -7,7 +7,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: PantallaLogin()));
 
     expect(find.byType(TextFormField), findsNWidgets(2)); // Email + Pass
-    expect(find.text('Iniciar Sesión'), findsOneWidget);
+    // Título y botón usan «Iniciar sesión» (minúscula, criterio de la app).
+    expect(find.text('Iniciar sesión'), findsWidgets);
   });
 }
 

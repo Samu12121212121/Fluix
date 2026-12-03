@@ -15,6 +15,8 @@ import 'pantalla_notificaciones_cliente.dart';
 import '../widgets/carrusel_flash_slots.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 import '../../../core/widgets/flux_toast.dart';
+import '../../../services/notificaciones_service.dart';
+import '../../reservas_cliente/pantallas/mis_reservas_screen.dart';
 
 // ═══════════════════════════════════════════════════════════════════════
 // PALETA GLOBAL - Light theme (alineada con empresas modo claro)
@@ -460,10 +462,13 @@ class _TabExplorarState extends State<_TabExplorar> {
   bool _cargandoNegocios = true;
   StreamSubscription<QuerySnapshot>? _negociosSub;
 
+  StreamSubscription<Map<String, dynamic>>? _tapSub;
+
   @override
   void initState() {
     super.initState();
     _cargarPosicion();
+    _iniciarNotificaciones();
     _negociosSub = FirebaseFirestore.instance
         .collection('negocios_publicos')
         .where('activo', isEqualTo: true)
@@ -483,10 +488,28 @@ class _TabExplorarState extends State<_TabExplorar> {
     });
   }
 
+  /// Registra el token del cliente (sin esto no le llega ninguna push:
+  /// confirmaciones, recordatorios…) y abre «Mis reservas» al tocar un aviso.
+  void _iniciarNotificaciones() {
+    if (FirebaseAuth.instance.currentUser == null) return;
+    NotificacionesService().inicializar();
+    _tapSub = NotificacionesService().onTap.listen((data) {
+      final tipo = (data['tipo'] ?? '').toString();
+      if (!mounted) return;
+      if (data['para'] == 'cliente' &&
+          (tipo.startsWith('reserva') || tipo == 'recordatorio_reserva')) {
+        Navigator.push(context, MaterialPageRoute(
+          builder: (_) => MisReservasScreen(reservaId: data['reserva_id']?.toString()),
+        ));
+      }
+    });
+  }
+
   @override
   void dispose() {
     _searchCtrl.dispose();
     _negociosSub?.cancel();
+    _tapSub?.cancel();
     super.dispose();
   }
 

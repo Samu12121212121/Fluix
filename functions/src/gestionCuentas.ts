@@ -14,6 +14,11 @@
 
 import * as admin from "firebase-admin";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
+import { notificarPropietarioPlataforma } from "./utils/notificaciones";
+import { registrarEnvioEmail, registrarIncidencia } from "./utils/saludEnvios";
+import { enviarEmail, NOMBRE_FLUIX, replyToFluix } from "./resend_service";
+import { FLUIX_WEBHOOK_SECRET, RESEND_API_KEY } from "./config/secretos";
+import { claveValida } from "./utils/claves";
 
 // Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
 if (!admin.apps.length) admin.initializeApp();
@@ -119,15 +124,18 @@ async function verificarPropietarioPlatforma(uid: string): Promise<void> {
   }
 }
 
-/** Envía email de bienvenida con credenciales usando Resend */
+/**
+ * Envía email de bienvenida con credenciales usando Resend. No lanza: deja
+ * constancia en empresas/{empresaId} (emailBienvenidaEnviado/Error) y en
+ * registro_emails, y devuelve si salió.
+ */
 async function enviarEmailBienvenida(
   email: string,
   nombreEmpresa: string,
   tempPassword: string,
-  planNombre: string
-): Promise<void> {
-  const { Resend } = await import("resend");
-  const resend = new Resend(process.env.RESEND_API_KEY);
+  planNombre: string,
+  ctx: { funcion: string; empresaId: string }
+): Promise<boolean> {
 
   const html = `<!DOCTYPE html>
 <html lang="es">
@@ -174,14 +182,18 @@ async function enviarEmailBienvenida(
 </body>
 </html>`;
 
-  const { error } = await resend.emails.send({
-    from: "Fluix CRM <hola@fluixtech.com>",
+  const resultado = await enviarEmail({
+    from: NOMBRE_FLUIX,
+    replyTo: replyToFluix(),
     to: email,
     subject: `🚀 Tu cuenta Fluix CRM está lista — ${planNombre}`,
     html,
   });
-
-  if (error) throw new Error(error.message);
+  return registrarEnvioEmail({
+    funcion: ctx.funcion, tipo: "bienvenida_cuenta", destinatario: email, resultado,
+    empresaId: ctx.empresaId,
+    ref: admin.firestore().collection("empresas").doc(ctx.empresaId), campo: "emailBienvenida",
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -200,7 +212,8 @@ async function enviarEmailBienvenida(
  * }
  */
 export const crearCuentaConPlan = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: sin declararla el email de bienvenida nunca salía.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;
@@ -340,7 +353,9 @@ export const crearCuentaConPlan = onCall(
         nombre: nombrePropietario || nombreEmpresa,
         correo: email,
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_creacion: admin.firestore.FieldValue.serverTimestamp(),
         modulos_personalizados: null,
@@ -359,16 +374,15 @@ export const crearCuentaConPlan = onCall(
       );
     }
 
-    // 7. Enviar email de bienvenida (no bloquea si falla)
-    try {
-      await enviarEmailBienvenida(email, nombreEmpresa, tempPassword, plan.nombre);
-      console.log(`📧 Email de bienvenida enviado a ${email}`);
-    } catch (emailErr) {
-      console.warn("⚠️ Email de bienvenida no enviado:", emailErr);
-    }
+    // 7. Enviar email de bienvenida (no bloquea si falla, pero se informa)
+    const emailBienvenidaEnviado = await enviarEmailBienvenida(
+      email, nombreEmpresa, tempPassword, plan.nombre,
+      { funcion: "crearCuentaConPlan", empresaId }
+    );
 
     return {
       ok: true,
+      emailBienvenidaEnviado,
       empresaId,
       uid,
       email,
@@ -640,7 +654,7 @@ export const obtenerStatsPlataforma = onCall(
  * }
  */
 export const webhookPagoWeb = onRequest(
-  { region: REGION, cors: false },
+  { region: REGION, cors: false, secrets: [FLUIX_WEBHOOK_SECRET, RESEND_API_KEY] },
   async (req, res) => {
     // Solo POST
     if (req.method !== "POST") {
@@ -649,11 +663,18 @@ export const webhookPagoWeb = onRequest(
     }
 
     // Validar token secreto
-    const secretEnv = process.env.FLUIX_WEBHOOK_SECRET ?? "";
     const secretHeader = req.headers["x-fluix-secret"] as string | undefined;
 
-    if (!secretEnv || secretHeader !== secretEnv) {
+    const secretEnv = FLUIX_WEBHOOK_SECRET.value();
+    if (!claveValida(secretHeader, secretEnv)) {
       console.warn("🔒 Webhook rechazado: token inválido");
+      await registrarIncidencia({
+        origen: "webhookPagoWeb",
+        tipo: secretEnv ? "token_invalido" : "sin_clave",
+        detalle: secretEnv
+          ? "Petición con X-Fluix-Secret ausente o incorrecto"
+          : "FLUIX_WEBHOOK_SECRET vacío: se rechazan todos los avisos de pago",
+      });
       res.status(401).json({ error: "No autorizado" });
       return;
     }
@@ -699,48 +720,20 @@ export const webhookPagoWeb = onRequest(
         fecha: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // 2. Notificar al propietario de la plataforma (buscar sus dispositivos)
-      const adminsSnap = await db
-        .collection("usuarios")
-        .where("es_plataforma_admin", "==", true)
-        .get();
-
-      for (const adminDoc of adminsSnap.docs) {
-        const adminData = adminDoc.data();
-        const adminEmpresaId = adminData.empresa_id;
-        if (!adminEmpresaId) continue;
-
-        // Obtener tokens de FCM del admin
-        const dispositivosSnap = await db
-          .collection("empresas")
-          .doc(adminEmpresaId)
-          .collection("dispositivos")
-          .where("activo", "==", true)
-          .get();
-
-        const tokens: string[] = [];
-        dispositivosSnap.forEach((d) => {
-          const token = d.data().token as string | undefined;
-          if (token) tokens.push(token);
-        });
-
-        if (tokens.length > 0) {
-          await admin.messaging().sendEachForMulticast({
-            tokens,
-            notification: {
-              title: "💰 Nuevo pago recibido en la web",
-              body: `${nombreEmpresa ?? email} — ${planNombre} — €${importe}`,
-            },
-            data: {
-              tipo: "pago_web",
-              email,
-              plan_id: planId,
-              importe: String(importe),
-              referencia: referenciaPago,
-            },
-          });
-        }
-      }
+      // 2. Notificar SOLO al propietario de la plataforma (antes se enviaba a
+      //    todos los dispositivos de la empresa de cada admin).
+      await notificarPropietarioPlataforma({
+        titulo: "💰 Nuevo pago recibido en la web",
+        cuerpo: `${nombreEmpresa ?? email} — ${planNombre} — €${importe}`,
+        bandeja: { tipo: "pago_web" },
+        data: {
+          tipo: "pago_web",
+          email,
+          plan_id: planId,
+          importe: String(importe),
+          referencia: referenciaPago,
+        },
+      });
 
       // 3. Si crearCuentaAuto, intentar crear la cuenta automáticamente
       let cuentaCreada = false;
@@ -830,8 +823,9 @@ export const webhookPagoWeb = onRequest(
             email,
             nombreEmpresa ?? email,
             tempPassword,
-            plan.nombre
-          ).catch((e) => console.warn("⚠️ Email bienvenida no enviado:", e));
+            plan.nombre,
+            { funcion: "webhookPagoWeb", empresaId }
+          );
 
           console.log(`✅ [webhookPago] Cuenta creada automáticamente: ${empresaId}`);
         } catch (autoErr) {
@@ -869,7 +863,8 @@ export const webhookPagoWeb = onRequest(
  * }
  */
 export const vincularPropietarioAEmpresaExistente = onCall(
-  { region: REGION },
+  // RESEND_API_KEY: email de bienvenida si la cuenta es nueva.
+  { region: REGION, secrets: ["RESEND_API_KEY"] },
   async (request) => {
     // 1. Autenticación
     const callerUid = request.auth?.uid;
@@ -926,7 +921,9 @@ export const vincularPropietarioAEmpresaExistente = onCall(
         nombre: nombrePropietario || empresaData.nombre || email,
         correo: email.toLowerCase().trim(),
         empresa_id: empresaId,
-        rol: "propietario",
+        // Quien dirige una empresa cliente es admin; «propietario» es solo
+        // el dueño de Fluix (cuenta de plataforma).
+        rol: "admin",
         es_plataforma_admin: false,
         fecha_vinculacion: admin.firestore.FieldValue.serverTimestamp(),
         ...(cuentaNueva && {
@@ -945,17 +942,13 @@ export const vincularPropietarioAEmpresaExistente = onCall(
     if (cuentaNueva) {
       const planId = empresaData.plan_id ?? "profesional";
       const planNombre = PLANES_CONFIG[planId]?.nombre ?? "Plan Profesional";
-      try {
-        await enviarEmailBienvenida(
-          email.toLowerCase().trim(),
-          empresaData.nombre || "Tu negocio",
-          tempPassword,
-          planNombre
-        );
-        console.log(`📧 Email de bienvenida enviado a ${email}`);
-      } catch (emailErr) {
-        console.warn("⚠️ Email de bienvenida no enviado:", emailErr);
-      }
+      await enviarEmailBienvenida(
+        email.toLowerCase().trim(),
+        empresaData.nombre || "Tu negocio",
+        tempPassword,
+        planNombre,
+        { funcion: "vincularPropietarioAEmpresaExistente", empresaId }
+      );
     }
 
     return {

@@ -207,17 +207,34 @@
              form.querySelector('button').disabled = true;
              form.querySelector('button').innerText = "Enviando...";
 
-             db.collection("empresas").doc(empresaId).collection("reservas").add({
-                nombre_cliente: fd.get("nombre"),
-                telefono_cliente: fd.get("telefono"),
-                fecha: firebase.firestore.Timestamp.fromDate(fecha),
-                fecha_hora: fecha.toISOString(),
-                estado: "PENDIENTE",
-                origen: "web",
-                fecha_creacion: firebase.firestore.FieldValue.serverTimestamp()
-             }).then(function(){
-                 document.getElementById('fluix-msg').innerHTML = "<strong style='color:green'>✅ Solicitud enviada</strong>";
+             // Puerta única de entrada (Cloud Function crearReservaWeb): valida,
+             // anti-spam, aforo, confirmación según el negocio y avisos.
+             var msg = document.getElementById('fluix-msg');
+             fetch("https://europe-west1-planeaapp-4bea4.cloudfunctions.net/crearReservaWeb", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    empresaId: empresaId,
+                    nombre: fd.get("nombre"),
+                    telefono: fd.get("telefono"),
+                    email: fd.get("email") || null,
+                    fechaHora: fecha.toISOString(),
+                    website: fd.get("website") || ""
+                })
+             }).then(function(res){
+                 return res.json().catch(function(){ return {}; }).then(function(r){
+                     if (!res.ok || !r.ok) throw new Error(r.error || "Error");
+                     return r;
+                 });
+             }).then(function(r){
+                 msg.innerHTML = r.estado === "confirmada"
+                     ? "<strong style='color:green'>✅ Reserva confirmada</strong>"
+                     : "<strong style='color:green'>✅ Solicitud enviada</strong>";
                  form.reset();
+             }).catch(function(err){
+                 msg.textContent = "❌ " + (err && err.message ? err.message : "No se pudo enviar") +
+                     ". Inténtalo de nuevo o llámanos.";
+             }).finally(function(){
                  form.querySelector('button').disabled = false;
                  form.querySelector('button').innerText = "RESERVAR";
              });

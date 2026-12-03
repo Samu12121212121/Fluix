@@ -76,7 +76,11 @@ class DatosSuscripcion {
 
   /// Módulos activos: usa override si está definido, si no calcula desde packs/addons
   List<String> get modulosActivos {
-    if (modulosOverride.isNotEmpty) return modulosOverride;
+    // Reservas es del plan base. Antes se gestionaban dentro de Web, así que
+    // las listas manuales guardadas entonces no lo incluyen: se añade siempre.
+    if (modulosOverride.isNotEmpty) {
+      return modulosOverride.contains('reservas') ? modulosOverride : [...modulosOverride, 'reservas'];
+    }
     return PlanesConfig.getModulosActivos(
       packsActivos: packsActivos,
       addonsActivos: addonsActivos,
