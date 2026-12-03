@@ -14,10 +14,15 @@ import 'package:planeag_flutter/features/multisede/servicios/multisede_service.d
 ///   ve y lo puede todo, elige cualquier TPV y cambia de vista para probar.
 ///   Un documento con `rol: propietario` sin `es_plataforma_admin` se trata
 ///   como admin (cuentas de clientes creadas antes del cambio de roles).
-/// * admin: quien dirige una empresa cliente. Todos sus módulos, TPV incluido.
+/// * admin: el titular de una empresa cliente. Todos sus módulos, TPV incluido,
+///   suscripción, facturación, fiscalidad y nóminas.
+/// * encargado: lleva el día a día: TPV y caja, reservas, clientes, equipo
+///   (fichajes, vacaciones, horarios) y tareas. Sin suscripción, facturación,
+///   fiscalidad ni nóminas ajenas.
 /// * staff: empleados. Módulos de trabajo diario (reservas, web, fichaje…);
-///   nunca TPV ni datos de clientes.
-enum RolApp { propietario, admin, staff, clienteFinal, desconocido }
+///   nunca abre el TPV ni ve datos de clientes: cobra con su PIN en una
+///   pantalla del TPV que abrió el encargado.
+enum RolApp { propietario, admin, encargado, staff, clienteFinal, desconocido }
 
 /// Rol que se aplica en la app: `propietario` solo para la cuenta de
 /// plataforma (el dueño de Fluix); cualquier otra cuenta con ese rol es admin.
@@ -58,6 +63,9 @@ class SesionUsuario {
 
   bool get esPropietario => rol == RolApp.propietario;
   bool get esAdmin => rol == RolApp.admin || rol == RolApp.propietario;
+  bool get esEncargado => rol == RolApp.encargado;
+  /// Titular, admin o encargado: quien puede abrir el TPV y llevar el equipo.
+  bool get esEncargadoOSuperior => esAdmin || esEncargado;
   bool get esStaff => rol == RolApp.staff;
   bool get esClienteFinal => rol == RolApp.clienteFinal;
 
@@ -65,21 +73,23 @@ class SesionUsuario {
   bool get puedeGestionarEmpleados => esAdmin;
   bool get puedeConfigurarDashboard => esAdmin;
   bool get puedeGestionarServicios => esAdmin;
-  bool get puedeGestionarClientes => esAdmin;
-  bool get puedeGestionarReservas => esAdmin;
+  bool get puedeGestionarClientes => esEncargadoOSuperior;
+  bool get puedeGestionarReservas => esEncargadoOSuperior;
   bool get puedeGestionarCitas => puedeGestionarReservas;
   bool get puedeVerReservas => true;
   bool get puedeCambiarEstadoReserva => true;
-  bool get puedeGestionarPedidos => esAdmin;
+  bool get puedeGestionarPedidos => esEncargadoOSuperior;
   bool get puedeCrearFacturas => esAdmin;
   bool get puedeGestionarNominas => esAdmin;
   bool get puedeVerResumenFiscal => esAdmin;
   bool get puedeEditarWeb => esAdmin;
-  bool get puedeVerTareas => esAdmin;
-  bool get puedeAsignarTareas => esAdmin;
+  bool get puedeVerTareas => esEncargadoOSuperior;
+  bool get puedeAsignarTareas => esEncargadoOSuperior;
   bool get puedeGestionarSuscripcion => esAdmin;
+  bool get puedeUsarTpv => esEncargadoOSuperior;
+  bool get puedeGestionarEquipo => esEncargadoOSuperior;
   bool get puedeVerValoraciones => true;
-  bool get puedeGestionarValoraciones => esAdmin;
+  bool get puedeGestionarValoraciones => esEncargadoOSuperior;
 
   List<String> get _modulosPorRol {
     switch (rol) {
@@ -97,6 +107,13 @@ class SesionUsuario {
           'facturacion', 'nominas', 'vacaciones', 'fichaje', 'web',
           'operaciones',
         ];
+      case RolApp.encargado:
+        // Igual que MODULOS_ENCARGADO() en firestore.rules.
+        return [
+          'dashboard', 'reservas', 'clientes', 'valoraciones', 'estadisticas',
+          'servicios', 'pedidos', 'tpv', 'tareas', 'empleados', 'vacaciones',
+          'fichaje', 'nominas', // nominas = «Mis nóminas» (solo las suyas)
+        ];
       case RolApp.staff:
         // Sin «clientes»: los datos de clientes son solo para admin/propietario.
         return ['reservas', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas'];
@@ -108,7 +125,8 @@ class SesionUsuario {
   }
 
   List<String> get modulosVisibles {
-    if (rol == RolApp.propietario || rol == RolApp.admin) {
+    // El encargado tiene módulos fijos: no se recortan por modulos_permitidos.
+    if (rol == RolApp.propietario || rol == RolApp.admin || rol == RolApp.encargado) {
       return _modulosPorRol;
     }
     if (modulosPersonalizados != null && modulosPersonalizados!.isNotEmpty) {
@@ -130,7 +148,8 @@ class SesionUsuario {
   String get rolNombre {
     switch (rol) {
       case RolApp.propietario:  return 'Propietario';
-      case RolApp.admin:        return 'Administrador';
+      case RolApp.admin:        return 'Titular';
+      case RolApp.encargado:    return 'Encargado';
       case RolApp.staff:        return 'Staff';
       case RolApp.clienteFinal: return 'Cliente';
       default:                  return 'Usuario';
@@ -141,6 +160,7 @@ class SesionUsuario {
     switch (rol) {
       case RolApp.propietario:  return '👑';
       case RolApp.admin:        return '🛡️';
+      case RolApp.encargado:    return '🧑‍💼';
       case RolApp.staff:        return '👤';
       case RolApp.clienteFinal: return '🙋';
       default:                  return '❓';
@@ -279,6 +299,7 @@ class PermisosService {
     switch (rol.toLowerCase()) {
       case 'propietario':   return RolApp.propietario;
       case 'admin':         return RolApp.admin;
+      case 'encargado':     return RolApp.encargado;
       case 'staff':         return RolApp.staff;
       case 'clientefinal':  return RolApp.clienteFinal;
       default:              return RolApp.desconocido;

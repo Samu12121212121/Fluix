@@ -118,7 +118,30 @@ service cloud.firestore {
 
   function esStaffOSuperior(empresaId) {
     return perteneceAEmpresa(empresaId)
-      && (getRol() == 'staff' || getRol() == 'admin' || getRol() == 'propietario');
+      && getRol() in ['staff', 'encargado', 'admin', 'propietario'];
+  }
+
+  // Encargado: lleva el día a día (TPV, caja, reservas, clientes, equipo),
+  // pero no la suscripción, la fiscalidad, la facturación ni nóminas ajenas.
+  function esEncargado(empresaId) {
+    return perteneceAEmpresa(empresaId) && getRol() == 'encargado';
+  }
+
+  function esEncargadoOSuperior(empresaId) {
+    return perteneceAEmpresa(empresaId)
+      && getRol() in ['encargado', 'admin', 'propietario'];
+  }
+
+  // Módulos del encargado (igual que _modulosPorRol en permisos_service.dart).
+  function MODULOS_ENCARGADO() {
+    return ['reservas', 'citas', 'clientes', 'valoraciones', 'estadisticas',
+            'servicios', 'pedidos', 'tpv', 'tareas', 'empleados',
+            'vacaciones', 'fichaje', 'catalogo'];
+  }
+
+  // Módulos que el staff nunca usa aunque se le asignen (modulosVetadosStaff).
+  function MODULOS_VETADOS_STAFF() {
+    return ['clientes', 'tpv', 'whatsapp'];
   }
 
   function esPlataformaAdmin() {
@@ -134,36 +157,23 @@ service cloud.firestore {
     return esPlataformaAdmin();
   }
 
-  // ── HELPERS DE JERARQUÍA (Custom Claims — sin coste de lectura) ───────────
-  // La CF actualizarClaimsEmpleado setea nivel_jerarquico en el JWT.
-  // 1 = Director, 2 = Jefe/Mando intermedio, 3-5 = empleados.
-  function nivelClaim() {
-    return request.auth.token.get('nivel_jerarquico', 99);
-  }
-
-  function deptIdClaim() {
-    return request.auth.token.get('departamento_id', '');
-  }
-
-  // Nivel ≤ 2 → puede ver datos de su equipo (Director o Jefe de Base)
-  function esJefeOSuperior(empresaId) {
-    return perteneceAEmpresa(empresaId) && nivelClaim() <= 2;
-  }
-
+  // Por defecto, los mismos módulos que da la app al staff sin configurar.
   function modulosStaff() {
     return getUserData().get('modulos_permitidos',
-      ['reservas', 'citas', 'clientes', 'valoraciones']);
+      ['reservas', 'citas', 'valoraciones', 'fichaje', 'empleados', 'web', 'tareas']);
   }
 
   function staffTieneModulo(empresaId, moduloId) {
     return perteneceAEmpresa(empresaId)
       && getRol() == 'staff'
+      && !(moduloId in MODULOS_VETADOS_STAFF())
       && modulosStaff().hasAny([moduloId]);
   }
 
   function puedeVerModulo(empresaId, moduloId) {
     return esAdminOPropietario(empresaId)
       || esPlataformaAdmin()
+      || (esEncargado(empresaId) && moduloId in MODULOS_ENCARGADO())
       || staffTieneModulo(empresaId, moduloId);
   }
 
@@ -208,7 +218,7 @@ service cloud.firestore {
   function accesoModuloPremium(empresaId, packId) {
     return esPlataformaAdmin()
       || esDemoSuscripcion(empresaId)
-      || (packId == 'gestion' && modulosOverride(empresaId).hasAny(['vacaciones', 'fichaje', 'facturacion', 'tpv']))
+      || (packId == 'gestion' && modulosOverride(empresaId).hasAny(['vacaciones', 'fichaje', 'facturacion']))
       || (packId == 'fiscal'  && modulosOverride(empresaId).hasAny(['fiscal', 'contabilidad', 'verifactu']))
       || (packId == 'tienda'  && modulosOverride(empresaId).hasAny(['pedidos']))
       || (suscripcionValida(empresaId) && tienePackActivo(empresaId, packId));
@@ -220,6 +230,17 @@ service cloud.firestore {
       || esDemoSuscripcion(empresaId)
       || modulosOverride(empresaId).hasAny([addonId])
       || (suscripcionValida(empresaId) && tieneAddonActivo(empresaId, addonId));
+  }
+
+  // TPV contratado: pantallas vendidas a medida (suscripcion.tpv_pantallas),
+  // módulo suelto en modulos_override, o el Pack Gestión antiguo (transición).
+  function tpvContratado(empresaId) {
+    return esPlataformaAdmin()
+      || esDemoSuscripcion(empresaId)
+      || (exists(suscRef(empresaId))
+          && (get(suscRef(empresaId)).data.get('tpv_pantallas', 0) > 0
+              || get(suscRef(empresaId)).data.get('modulos_override', []).hasAny(['tpv'])))
+      || (suscripcionValida(empresaId) && tienePackActivo(empresaId, 'gestion'));
   }
 
   // ── VALIDACIÓN DE CAMPOS DE TRACKING ─────────────────────────────────────
@@ -258,10 +279,15 @@ service cloud.firestore {
       && resource.data.get('empresa_id', '') != ''
       && (resource.data.empresa_id == getUserData().get('empresa_id', '')
           || getUserData().get('empresa_ids', []).hasAny([resource.data.empresa_id]))
-      && getRol() in ['propietario', 'admin', 'staff', 'empleado'];
+      && getRol() in ['propietario', 'admin', 'encargado', 'staff', 'empleado'];
     allow list: if (esUsuarioReal() && existeUsuarioDoc()
         && (getRol() == 'admin' || getRol() == 'propietario'))
       || esPlataformaAdmin();
+    // El encargado lista solo usuarios de sus sedes (la consulta debe filtrar
+    // por empresa_id).
+    allow list: if esUsuarioReal() && existeUsuarioDoc()
+      && getRol() == 'encargado'
+      && resource.data.empresa_id in misSedes();
 
     // Admin de plataforma puede crear cualquier usuario (alta de nuevas cuentas)
     allow create: if esPlataformaAdmin();
@@ -519,9 +545,10 @@ service cloud.firestore {
   // ════════════════════════════════════════════════════════════════════
 
   match /vacaciones/{empresaId}/{document=**} {
-    allow read: if (esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
+    // El encargado también aprueba y gestiona las vacaciones del equipo.
+    allow read: if (esEncargadoOSuperior(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
       || esPlataformaAdmin();
-    allow write: if (esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
+    allow write: if (esEncargadoOSuperior(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
       || esPlataformaAdmin();
   }
 
@@ -563,7 +590,7 @@ service cloud.firestore {
       && (getRol() == 'admin' || getRol() == 'propietario')
       && request.resource.data.keys().hasAll(['email', 'rol', 'empresa_id', 'creado_por'])
       && request.resource.data.empresa_id == getUserData().empresa_id
-      && request.resource.data.rol in ['admin', 'staff']
+      && request.resource.data.rol in ['admin', 'encargado', 'staff']
       && request.resource.data.get('es_plataforma_admin', false) == false;
 
     // El invitado la marca como usada (una sola vez, con su email).
@@ -622,11 +649,11 @@ service cloud.firestore {
     }
 
     match /clientes/{clienteId} {
-      // Datos personales de clientes: solo admin/propietario. El rol staff
+      // Datos personales de clientes: titular y encargado. El rol staff
       // no los lee aunque tenga el módulo marcado (en el TPV escribe el
       // nombre a mano).
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     match /reservas/{reservaId} {
@@ -744,7 +771,7 @@ service cloud.firestore {
     match /valoraciones/{valoracionId} {
       // Lectura pública para que clientes B2C vean reseñas
       allow read: if true;
-      allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
       // Cualquier usuario autenticado puede crear una reseña
       allow create: if isAuth()
         && request.resource.data.keys().hasAll(['estrellas'])
@@ -800,14 +827,14 @@ service cloud.firestore {
 
     match /productos/{productoId} {
       allow read: if true;
-      allow write: if esAdminOPropietario(empresaId)
+      allow write: if esEncargadoOSuperior(empresaId)
         || esPlataformaAdmin()
         || staffTieneModulo(empresaId, 'catalogo');
     }
 
     match /catalogo/{productoId} {
       allow read: if true;
-      allow write: if esAdminOPropietario(empresaId)
+      allow write: if esEncargadoOSuperior(empresaId)
         || esPlataformaAdmin()
         || staffTieneModulo(empresaId, 'catalogo');
     }
@@ -833,6 +860,14 @@ service cloud.firestore {
       allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
       allow write: if (esAdminOPropietario(empresaId) && accesoModuloPremium(empresaId, 'gestion'))
         || esPlataformaAdmin();
+      // Facturas del TPV (ticket/factura de una venta): las emite quien cobra.
+      // El encargado no tiene el módulo Facturación, pero al facturar una
+      // venta la app comprueba las del trimestre y añade los datos VeriFactu.
+      allow read: if esEncargado(empresaId);
+      allow create: if (esEncargadoOSuperior(empresaId) && tpvContratado(empresaId))
+        && request.resource.data.get('tipo', '') == 'venta_directa';
+      allow update: if esEncargadoOSuperior(empresaId) && tpvContratado(empresaId)
+        && resource.data.get('tipo', '') == 'venta_directa';
     }
 
     match /facturas_recibidas/{facturaId} {
@@ -873,9 +908,7 @@ service cloud.firestore {
     match /nominas/{nominaId} {
       allow read: if (esAdminOPropietario(empresaId) && accesoAddonPremium(empresaId, 'nominas'))
         || esPlataformaAdmin()
-        || (perteneceAEmpresa(empresaId) && resource.data.empleado_id == request.auth.uid)
-        // Jefes (nivel ≤ 2) pueden ver nóminas de su equipo (requiere addon activo)
-        || (esJefeOSuperior(empresaId) && accesoAddonPremium(empresaId, 'nominas'));
+        || (perteneceAEmpresa(empresaId) && resource.data.empleado_id == request.auth.uid);
       allow write: if (esAdminOPropietario(empresaId) && accesoAddonPremium(empresaId, 'nominas'))
         || esPlataformaAdmin();
     }
@@ -893,9 +926,8 @@ service cloud.firestore {
       allow read: if esAdminOPropietario(empresaId)
         || esPlataformaAdmin()
         || (perteneceAEmpresa(empresaId) && resource.data.empleado_id == request.auth.uid)
-        // Jefes (nivel ≤ 2) ven todos los fichajes de su empresa.
-        // TODO: acotar a departamento_id cuando se propague el campo a fichajes.
-        || esJefeOSuperior(empresaId);
+        // El encargado ve y corrige los fichajes del equipo.
+        || esEncargadoOSuperior(empresaId);
 
       // Empleado crea su propia jornada (fichar entrada — esquema jornada única)
       allow create: if perteneceAEmpresa(empresaId)
@@ -904,8 +936,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(
             ['empleado_id', 'empleado_nombre', 'fecha', 'entrada', 'es_correccion']);
 
-      // Admin/propietario puede crear cualquier fichaje o corrección
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Titular o encargado puede crear cualquier fichaje o corrección
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
 
       // Empleado puede actualizar su propio fichaje (fichar salida, iniciar/finalizar pausa)
       // salida solo se puede escribir si aún no tiene valor (no se puede reabrir una jornada cerrada)
@@ -916,21 +948,21 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['salida', 'pausas', 'firma_salida']);
 
-      // Admin puede corregir o modificar cualquier fichaje
-      allow update: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      // Titular o encargado puede corregir o modificar cualquier fichaje
+      allow update: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
 
       allow delete: if false;
 
       match /historial/{entradaId} {
-        allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-        allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+        allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+        allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
         allow update, delete: if false;
       }
 
       // audit_log — trazabilidad de correcciones (RDL 8/2019)
       // Solo lectura para admin/propietario; escritura exclusiva de Cloud Functions via Admin SDK
       match /audit_log/{entradaId} {
-        allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+        allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
         allow create, update, delete: if false;
       }
     }
@@ -1139,6 +1171,27 @@ service cloud.firestore {
     // Solo la plataforma (Gestión de cuentas) y las Cloud Functions (Admin SDK)
     // pueden cambiar estado, fecha_fin, módulos o precio. Antes el admin/
     // propietario de la empresa podía editarla y darse acceso sin pagar.
+    // Pantallas del TPV abiertas (licencia por pantallas). Las crea, renueva
+    // y cierra solo la Cloud Function (Admin SDK); la empresa las consulta.
+    match /tpv_pantallas/{pantallaId} {
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow write: if false;
+    }
+
+    // PIN de cobro de cada empleado en el TPV (hash, nunca el PIN).
+    // Lo fija el propio empleado o el titular/encargado; lo lee la pantalla
+    // del TPV (sesión del encargado) para validar sin conexión.
+    match /pines_tpv/{empleadoUid} {
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow create, update: if (esPlataformaAdmin()
+          || esEncargadoOSuperior(empresaId)
+          || (perteneceAEmpresa(empresaId) && uid() == empleadoUid))
+        && request.resource.data.keys().hasOnly(['hash', 'nombre', 'actualizado'])
+        && request.resource.data.hash is string
+        && request.resource.data.hash.size() == 64;
+      allow delete: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+    }
+
     match /suscripcion/{docId} {
       allow read: if perteneceAEmpresa(empresaId) || esPlataformaAdmin();
       allow create, update: if esPlataformaAdmin();
@@ -1426,6 +1479,11 @@ service cloud.firestore {
       allow create, update: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
         && docId != 'certificado_verifactu'
         && !request.resource.data.keys().hasAny(CAMPOS_SECRETOS());
+      // Encargado: preferencias del TPV (zonas, tema) y el contador de
+      // facturas que usa al facturar una venta. El resto, solo el titular.
+      allow create, update: if esEncargado(empresaId)
+        && docId in ['tpv_zonas', 'peluqueria_tema', 'tpv', 'facturacion']
+        && !request.resource.data.keys().hasAny(CAMPOS_SECRETOS());
       allow delete: if (esAdminOPropietario(empresaId) || esPlataformaAdmin())
         && docId != 'certificado_verifactu';
     }
@@ -1456,15 +1514,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // TPV: solo admin de la empresa (y la plataforma); el staff no usa el TPV.
+    // TPV: titular y encargado (y la plataforma). El staff no abre el TPV:
+    // cobra con su PIN en una pantalla que abrió el encargado.
     match /cierres_caja/{cierreId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
           || (perteneceAEmpresa(empresaId) && esDemoSuscripcion(empresaId));
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
           || (perteneceAEmpresa(empresaId) && esDemoSuscripcion(empresaId));
       // Permite añadir el campo 'cierre' por primera vez (flujo legacy peluquería)
       // Mismos roles que create: admin, plataforma y cuentas demo
-      allow update: if (esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow update: if (esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
               || (perteneceAEmpresa(empresaId) && esDemoSuscripcion(empresaId)))
           && !resource.data.keys().hasAny(['cierre'])
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cierre', 'fecha']);
@@ -1472,9 +1531,9 @@ service cloud.firestore {
     }
 
     match /aperturas_caja/{aperturaId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
           || (perteneceAEmpresa(empresaId) && esDemoSuscripcion(empresaId));
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
           || (perteneceAEmpresa(empresaId) && esDemoSuscripcion(empresaId));
       // fondo_inicial inmutable — solo plataforma puede corregir errores graves
       allow update: if esPlataformaAdmin();
@@ -1482,24 +1541,24 @@ service cloud.firestore {
     }
 
     match /registros_verifactu/{registroId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
       // Inalterabilidad total exigida por RD 1007/2023 art. 4.1.a
       allow update, delete: if false;
     }
 
     // ── VERIFACTU — legado (VerifactuService interno) ────────────────────────
     match /facturas_verifactu/{facturaId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
       // Inalterabilidad — no se permite modificar registros Verifactu
       allow update, delete: if false;
     }
 
     // ── COLA DE REMISIÓN AEAT ─────────────────────────────────────────────────
     match /cola_verifactu/{itemId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
       // Solo Cloud Functions actualizan el estado del envío
       allow update: if esPlataformaAdmin();
       allow delete: if false;
@@ -1507,8 +1566,8 @@ service cloud.firestore {
 
     // ── EVENTOS VERIFACTU ─────────────────────────────────────────────────────
     match /eventos_verifactu/{eventoId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow create: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow create: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
       allow update, delete: if false;
     }
 
@@ -1630,28 +1689,28 @@ service cloud.firestore {
     }
 
     match /contadores/{doc} {
-      allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     match /mesas/{mesaId} {
-      allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     match /comandas/{comandaId} {
-      allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     // ── TPV PERSONALIZADO (multi-sector) ─────────────────────────────────────
     match /tpvs_personalizados/{tpvId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
-      allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
+      allow write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     // ── HORARIOS EMPLEADO — cada empleado lee/escribe su propio horario ───────
     match /horarios_empleados/{empleadoId} {
-      allow read: if esAdminOPropietario(empresaId) || esPlataformaAdmin()
+      allow read: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin()
         || (perteneceAEmpresa(empresaId) && empleadoId == request.auth.uid);
-      allow write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+      allow write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
     }
 
     // ── ALERTAS DE DESPACHO (Sysday Emergencias) ─────────────────────────────
@@ -1875,15 +1934,15 @@ service cloud.firestore {
   // ════════════════════════════════════════════════════════════════════
 
   match /empresas/{empresaId}/mesas/{mesaId} {
-    allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+    allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
   }
 
   match /empresas/{empresaId}/comandas/{comandaId} {
-    allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+    allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
   }
 
   match /empresas/{empresaId}/contadores/{doc} {
-    allow read, write: if esAdminOPropietario(empresaId) || esPlataformaAdmin();
+    allow read, write: if esEncargadoOSuperior(empresaId) || esPlataformaAdmin();
   }
 
   // ════════════════════════════════════════════════════════════════════

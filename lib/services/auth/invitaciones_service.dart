@@ -10,7 +10,7 @@ enum EstadoInvitacion { pendiente, usada, expirada }
 class Invitacion {
   final String token;
   final String email;
-  final String rol;          // 'admin' | 'staff'
+  final String rol;          // 'admin' | 'encargado' | 'staff'
   final String empresaId;
   final String empresaNombre;
   final String creadoPorUid;

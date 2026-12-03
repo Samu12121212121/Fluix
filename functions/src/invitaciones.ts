@@ -39,7 +39,7 @@ export const onInvitacionCreada = onDocumentCreated(
       empresa_id?: string;
     };
 
-    const rolLabel = rol === "admin" ? "Administrador" : "Empleado";
+    const rolLabel = rol === "admin" ? "Administrador" : rol === "encargado" ? "Encargado" : "Empleado";
     const deepLink = `fluixcrm://invite?token=${token}`;
 
     let resultado = resultadoDeError("sin enviar");
@@ -112,7 +112,7 @@ export const aceptarInvitacion = onCall({ region: REGION }, async (request) => {
     }
 
     const empresaId = String(inv.empresa_id);
-    const rol = inv.rol === "admin" ? "admin" : "staff";
+    const rol = (inv.rol === "admin" || inv.rol === "encargado" ? inv.rol : "staff");
     const actual = (await tx.get(userRef)).data() ?? {};
     const empresaActual = String(actual.empresa_id ?? "");
     const nombreLimpio = String(nombre ?? "").trim().slice(0, 100);
@@ -157,7 +157,7 @@ export const verInvitacion = onCall({ region: REGION }, async (request) => {
   return {
     email: inv.email ?? null,
     empresaNombre: inv.empresa_nombre ?? null,
-    rol: inv.rol === "admin" ? "admin" : "staff",
+    rol: (inv.rol === "admin" || inv.rol === "encargado" ? inv.rol : "staff"),
     usada: inv.usado === true || inv.usada === true,
     caducada: !expira || expira.getTime() < Date.now(),
   };

@@ -116,3 +116,23 @@ export async function verificarAdminEmpresa(
   }
   throw new HttpsError("permission-denied", "Solo el propietario o un administrador puede hacer esto.");
 }
+
+/** Roles que llevan el día a día de la empresa (TPV, caja, equipo). */
+export const ROLES_ENCARGADO_O_SUPERIOR = ["propietario", "admin", "encargado"];
+
+/**
+ * Verifica que el usuario es titular, admin o encargado de la empresa
+ * (o admin de plataforma). Lo usan el TPV y el cierre de caja.
+ * @returns uid del usuario
+ */
+export async function verificarEncargadoEmpresa(
+  request: CallableRequest,
+  empresaId: string
+): Promise<string> {
+  const uid = await verificarAuthYEmpresa(request, empresaId);
+  const u = (await db.collection("usuarios").doc(uid).get()).data() ?? {};
+  if (u.es_plataforma_admin === true || ROLES_ENCARGADO_O_SUPERIOR.includes(String(u.rol ?? ""))) {
+    return uid;
+  }
+  throw new HttpsError("permission-denied", "Solo el titular o un encargado puede hacer esto.");
+}

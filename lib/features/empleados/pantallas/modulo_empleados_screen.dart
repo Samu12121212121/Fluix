@@ -857,7 +857,8 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
         : enJornada ? _kGreen
         : activo ? _kSub : _kRed;
     final rolColor = rol == 'propietario' ? const Color(0xFF7B1FA2)
-        : rol == 'admin' ? _kBlue : const Color(0xFF059669);
+        : rol == 'admin' ? _kBlue
+        : rol == 'encargado' ? const Color(0xFFB45309) : const Color(0xFF059669);
 
     return GestureDetector(
       onTap: () {
@@ -1021,6 +1022,7 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
   String _rolLabel(String rol) => switch (rol) {
     'propietario' => 'Propietario',
     'admin'       => 'Admin',
+    'encargado'   => 'Encargado',
     _             => 'Staff',
   };
 
@@ -1070,7 +1072,8 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
     final ini     = _iniciales(nombre);
 
     final rolColor = rol == 'propietario' ? const Color(0xFF7B1FA2)
-        : rol == 'admin' ? _kBlue : const Color(0xFF00796B);
+        : rol == 'admin' ? _kBlue
+        : rol == 'encargado' ? const Color(0xFFB45309) : const Color(0xFF00796B);
 
     final (badgeLabel, badgeColor) = estado == 'vacaciones'
         ? ('En vacaciones', _kOrange)
@@ -1284,7 +1287,8 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
     if (fechaC.isNotEmpty) fechaDt = DateTime.tryParse(fechaC);
 
     final rolColor = rol == 'propietario' ? const Color(0xFF7B1FA2)
-        : rol == 'admin' ? _kBlue : const Color(0xFF00796B);
+        : rol == 'admin' ? _kBlue
+        : rol == 'encargado' ? const Color(0xFFB45309) : const Color(0xFF00796B);
     final (badgeLabel, badgeColor) = estado == 'vacaciones'
         ? ('En vacaciones', _kOrange)
         : activo ? ('Activo', _kGreen) : ('De baja', _kRed);
@@ -1633,9 +1637,7 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
 
   // ── Export CSV ────────────────────────────────────────────────────────────
 
-  bool get _puedeExportar => _esPropietario ||
-      (widget.sesion?.rol == 'admin') ||
-      (PermisosService().sesion?.rol == 'admin');
+  bool get _puedeExportar => _esPropietario;
 
   Future<List<List<dynamic>>?> _construirFilasCSV(BuildContext context) async {
     if (!_puedeExportar) {
@@ -2023,6 +2025,10 @@ class _ModuloEmpleadosScreenState extends State<ModuloEmpleadosScreen>
                   Row(children: [
                     Expanded(child: _rolChip('staff', 'Staff / Empleado',
                         Icons.person_outline, rolSel,
+                        (v) => setModal(() => rolSel = v))),
+                    const SizedBox(width: 10),
+                    Expanded(child: _rolChip('encargado', 'Encargado',
+                        Icons.storefront_outlined, rolSel,
                         (v) => setModal(() => rolSel = v))),
                     const SizedBox(width: 10),
                     Expanded(child: _rolChip('admin', 'Administrador',
@@ -2560,7 +2566,11 @@ class _ModulosEmpleadoSheetState extends State<_ModulosEmpleadoSheet> {
       'dashboard', 'reservas', 'citas', 'clientes', 'valoraciones',
       'estadisticas', 'servicios', 'pedidos', 'tareas', 'nominas',
     ],
-    'staff'       => ['reservas', 'citas', 'clientes', 'valoraciones'],
+    'encargado'   => [
+      'dashboard', 'reservas', 'citas', 'clientes', 'valoraciones', 'estadisticas',
+      'servicios', 'pedidos', 'tpv', 'tareas', 'empleados', 'vacaciones', 'fichaje',
+    ],
+    'staff'       => ['reservas', 'citas', 'valoraciones'],
     _             => ['reservas', 'citas'],
   };
 

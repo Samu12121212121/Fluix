@@ -191,13 +191,14 @@ Material 3, tema claro/oscuro desde `AppConfigProvider`, `google_fonts`. Localiz
 
 ### 4.1 Roles de la app (`core/utils/permisos_service.dart`)
 
-`enum RolApp { propietario, admin, staff, clienteFinal, desconocido }`
+`enum RolApp { propietario, admin, encargado, staff, clienteFinal, desconocido }`
 
 | Rol | Qué es | Capacidades (getters de `SesionUsuario`) |
 |---|---|---|
 | `propietario` | **El dueño de Fluix, y nadie más** (rol `propietario` + `es_plataforma_admin`) | Todo: todos los módulos sin mirar plan, panel de plataforma, selector de todos los TPV, cambiar la vista de rol para probar, herramientas de prueba |
-| `admin` | Quien dirige una empresa cliente | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, **TPV**, suscripción (aviso y pago) |
-| `staff` | Empleado de una empresa | Módulos de trabajo diario de `modulos_permitidos` (por defecto: reservas, valoraciones, fichaje, empleados, web, tareas). **Nunca TPV ni clientes**, aunque se le asignen |
+| `admin` | El **titular** de una empresa cliente | `esAdmin`: finanzas, empleados, servicios, clientes, reservas, pedidos, facturas, nóminas, fiscal, web, tareas, **TPV**, suscripción (aviso y pago) |
+| `encargado` | Lleva el día a día de una empresa | `esEncargadoOSuperior`: **TPV y caja** (abre pantallas del TPV, cierre de caja), reservas, **clientes**, pedidos, catálogo, valoraciones, tareas, equipo (fichajes, vacaciones y horarios de todos), estadísticas; emite las facturas de venta del TPV. **Sin** suscripción, facturación (módulo), fiscalidad, gastos, nóminas ajenas, web, ni alta de usuarios. Sus módulos son fijos (`modulos_permitidos` no los recorta) |
+| `staff` | Empleado de una empresa | Módulos de trabajo diario de `modulos_permitidos` (por defecto: reservas, valoraciones, fichaje, empleados, web, tareas). **Nunca abre el TPV ni ve clientes**, aunque se le asignen: cobra con su **PIN** en una pantalla del TPV que abrió el encargado |
 | `clienteFinal` | Cliente B2C | Va a `PantallaExplorar` |
 | plataforma (flag) | Dueño de Fluix | `es_plataforma_admin` + claim `plataforma_admin`: gestionar cuentas, `grafo_app`, TPV de todos los negocios |
 
@@ -208,8 +209,12 @@ al cargar la sesión. Módulos ocultos para todos salvo el propietario: `modulos
 (hoy `whatsapp`).
 
 Datos que mandan sobre el rol en `usuarios/{uid}`: `rol`, `empresa_id`, `empresa_ids[]`
-(multi-sede), `modulos_permitidos[]`, `es_plataforma_admin`, `activo`, y claims
-`nivel_jerarquico` (1 = Director, 2 = Jefe, 3-5 = empleados) y `departamento_id`.
+(multi-sede), `modulos_permitidos[]`, `es_plataforma_admin`, `activo`. Los claims
+`nivel_jerarquico` y `departamento_id` (CF `actualizarClaimsEmpleado`, roles personalizados
+`roles_empresa`) **ya no dan permisos** en las reglas: lo que antes daba el nivel ≤ 2 (ver
+fichajes y nóminas del equipo) ahora es del rol `encargado` (fichajes sí, nóminas ajenas no).
+`npm run migrate:tpv` lista a quién afecta. ⚠️ Los permisos marcados en `roles_empresa`
+(`aprobar_vacaciones`, `ver_nominas_equipo`…) siguen sin aplicarse en ningún sitio.
 
 La empresa propietaria de la plataforma se identifica con una constante en
 `core/constantes/constantes_app.dart` (`empresaPropietariaId`).
@@ -224,9 +229,22 @@ lo permiten. Si falta el pack se ofrece `PantallaUpgradeModulo`.
 ### 4.3 Reglas de Firestore (`firestore.rules`, ~1.890 líneas)
 
 * **Denegación por defecto** al final (`match /{document=**} { allow read, write: if false; }`).
-* Helpers clave: `perteneceAEmpresa`, `esPropietario`, `esAdminOPropietario`,
-  `esStaffOSuperior`, `esPlataformaAdmin`, `esJefeOSuperior` (claims, sin coste de lectura),
-  `staffTieneModulo`, `puedeVerModulo`.
+* Helpers clave: `perteneceAEmpresa`, `esAdminOPropietario` (titular), `esEncargado`,
+  `esEncargadoOSuperior`, `esStaffOSuperior`, `esPlataformaAdmin`, `staffTieneModulo`
+  (nunca `MODULOS_VETADOS_STAFF`: clientes, tpv, whatsapp), `puedeVerModulo` (el encargado,
+  con `MODULOS_ENCARGADO()`), `tpvContratado`. `esJefeOSuperior` se retiró.
+* **Encargado en las reglas:** se cambió `esAdminOPropietario` por `esEncargadoOSuperior` solo
+  en TPV (`mesas`, `comandas`, `contadores`, `tpvs_personalizados`, `aperturas_caja`,
+  `cierres_caja`), `clientes`, `fichajes` (+`historial`, `audit_log`), `vacaciones`,
+  `horarios_empleados`, `productos`/`catalogo`, `valoraciones` y VeriFactu (`registros_*`,
+  `facturas_verifactu`, `cola_verifactu`, `eventos_verifactu`: leer y crear). En
+  `facturas` el encargado lee y crea/actualiza solo `tipo == 'venta_directa'` si
+  `tpvContratado`; en `configuracion` escribe solo `tpv_zonas`, `peluqueria_tema`, `tpv` y
+  el contador `facturacion`. Lista `usuarios` solo filtrando por `empresa_id` de sus sedes.
+  Tests: `tests/firestore_rules/encargado_tpv.test.js`.
+* **TPV por pantallas:** `empresas/{id}/tpv_pantallas/*` lo escriben solo las CF; lo leen
+  titular y encargado. `empresas/{id}/pines_tpv/{uid}` guarda el **hash** del PIN de cobro
+  (lo fija el propio empleado o el titular/encargado; solo lo leen titular y encargado).
 * **Planes en las reglas:** `accesoModuloPremium(empresaId, packId)` y
   `accesoAddonPremium(...)` consultan `empresas/{id}/suscripcion/actual`
   (`packs_activos`, `addons_activos`, `modulos_override`, `es_demo`, `estado ∈ {ACTIVA, PRUEBA}`).
@@ -292,7 +310,7 @@ Definición en **dos sitios** que deben coincidir:
 | Elemento | Id | Precio/año | Módulos que desbloquea |
 |---|---|---|---|
 | Plan base (Core) | `basico` | 310 € | dashboard, reservas, clientes, servicios, empleados, valoraciones, estadisticas, contenido_web (web), plantillas_pdf |
-| Pack Gestión | `gestion` | 370 € | facturacion, vacaciones, **tpv, fichaje, operaciones** (según la app) |
+| Pack Gestión | `gestion` | 370 € | facturacion, vacaciones, fichaje, operaciones (según la app). **El TPV ya no va en el pack** (ver abajo) |
 | Pack Fiscal AI | `fiscal` | 430 € | fiscal, contabilidad, verifactu |
 | Pack Tienda Online | `tienda` | 490 € | pedidos |
 | Bundle Gestión + Fiscal | — | −100 € (total 700 €) | — |
@@ -300,6 +318,19 @@ Definición en **dos sitios** que deben coincidir:
 | Add-on Nóminas | `nominas` | 310 € | nominas |
 | Add-on Tareas | `tareas` | por definir | tareas |
 | Add-on Comandas (TPV bar) | `comandas` | por definir | tpv |
+| **TPV por pantallas** | `tpv_pantallas` (número) | **a medida** | tpv: N pantallas abiertas a la vez |
+
+**TPV por pantallas (03/12/2026).** El TPV se vende por pantallas abiertas a la vez, con
+presupuesto a medida por cliente. La plataforma fija el número en
+`suscripcion/actual.tpv_pantallas` desde Gestión de cuentas → Presupuesto
+(`CobroMedidaService.guardarPresupuesto`). La app no calcula precios. Al abrir el TPV la app
+pide plaza (CF `abrirPantallaTpv`), manda un latido cada minuto (`latidoPantallaTpv`) y la
+libera al salir (`cerrarPantallaTpv`); sin latido 3 min la plaza se libera sola. El titular o
+encargado puede `cerrarOtrasPantallasTpv`. Lógica pura y tests en
+`functions/src/tpv/pantallasLogica.ts` (`npm run test:tpv`). **Transición:** sin número fijado,
+quien tenía el TPV por el Pack Gestión o `modulos_override` tiene 1 pantalla
+(`npm run migrate:tpv -- --aplicar` lo deja escrito). Sin conexión la app deja trabajar
+(control comercial, no candado: una app manipulada podría saltárselo).
 
 **Cálculo:** `modulosActivos = base + packs + addons`. Estado en
 `empresas/{id}/suscripcion/actual`. CFs: `actualizarPlanEmpresaV2`, `actualizarModulosSegunPlan`,
@@ -318,7 +349,7 @@ Definición en **dos sitios** que deben coincidir:
 | Módulos del Pack Gestión | facturacion, vacaciones, tpv, fichaje, operaciones | solo facturacion, vacaciones |
 | Add-on `comandas` | existe | no existe |
 
-Además las reglas de Firestore mapean `gestion → {vacaciones, fichaje, facturacion, tpv}`.
+Además las reglas de Firestore mapean `gestion → {vacaciones, fichaje, facturacion}` (el TPV salió del pack).
 Hasta unificarlo, un cálculo hecho en el backend puede dar menos módulos que en la app.
 
 ---
@@ -584,9 +615,16 @@ Catálogo de servicios del negocio; importación CSV; sincroniza con el negocio 
   Windows (`impresora_windows_service`). Render del documento en `tpv_document_renderer`.
 * **Cobro con tarjeta:** `terminal_fisica_service` (SumUp). **Offline:** `offline_queue_service`.
 * **Docs:** ticket, factura simplificada/completa (PDF), Z-report, CSV/Excel.
-* ⚠️ La visibilidad del selector de todos los TPV está condicionada a una **cuenta personal
-  escrita en el código** (`_esSuperAdminTpv` en `pantalla_dashboard.dart`).
-* **Plan:** Gestión (`tpv`) o add-on Comandas.
+* El selector de todos los TPV es solo para la plataforma (`_esSuperAdminTpv` en
+  `pantalla_dashboard.dart`: `esPropietario || esPropietarioPlatforma`).
+* **Licencia y PIN:** todos los sitios que abren un TPV usan `envolverTpvConLicencia`
+  (`widgets/puerta_pantalla_tpv.dart`): `PuertaPantallaTpv` (plaza de pantalla,
+  `services/tpv/pantalla_tpv_service.dart`) + `BarraOperadorTpv` («Cobra: …», cambiar con PIN,
+  `services/tpv/operador_tpv_service.dart`). Las ventas guardan en `camarero_uid` al empleado
+  identificado con PIN (`OperadorTpvService.uidCobro`) o, si no hay, a la cuenta que abrió el
+  TPV. El PIN se fija en el portal del empleado («PIN de cobro del TPV»). Los PIN del kiosko de
+  fichaje (`empleados_fichaje.pin`) son otros y ⚠️ siguen en claro y legibles por toda la empresa.
+* **Plan:** TPV por pantallas (`tpv_pantallas`, a medida). Ver sección 5.
 
 ### 7.13 Facturación y contabilidad (`facturacion`) — 22 / 16.211
 Ver sección 8 (flujo completo) y 9 (fiscal). Pantallas: `modulo_facturacion_screen`,

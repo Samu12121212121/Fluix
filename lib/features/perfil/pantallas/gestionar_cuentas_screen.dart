@@ -34,6 +34,8 @@ class _CuentaCliente {
   /// mensual | trimestral | semestral | anual | puntual.
   final String periodicidad;
   final String notasPresupuesto;
+  /// Pantallas del TPV abiertas a la vez (`tpv_pantallas`); null = sin fijar.
+  final int? tpvPantallas;
 
   /// true si el cliente verá el onboarding en su próximo inicio de sesión
   /// (`empresas/{id}.onboarding_completado != true`).
@@ -57,6 +59,7 @@ class _CuentaCliente {
     this.precioAcordado,
     this.periodicidad = 'anual',
     this.notasPresupuesto = '',
+    this.tpvPantallas,
     this.onboardingPendiente = false,
   });
 
@@ -76,6 +79,7 @@ class _CuentaCliente {
       precioAcordado: (m['precioAcordado'] as num?)?.toDouble(),
       periodicidad: m['periodicidad'] as String? ?? 'anual',
       notasPresupuesto: m['notasPresupuesto'] as String? ?? '',
+      tpvPantallas: (m['tpvPantallas'] as num?)?.toInt(),
       onboardingPendiente: m['onboardingPendiente'] as bool? ?? false,
     );
   }
@@ -169,6 +173,7 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
       double? precioAcordado;
       String periodicidad = 'anual';
       String notasPresupuesto = '';
+      int? tpvPantallas;
 
       if (suscripcionDoc.exists) {
         final subData = suscripcionDoc.data()!;
@@ -186,6 +191,7 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
                 ? 'mensual'
                 : 'anual');
         notasPresupuesto = subData['notas_presupuesto'] as String? ?? '';
+        tpvPantallas = (subData['tpv_pantallas'] as num?)?.toInt();
       }
 
       return _CuentaCliente(
@@ -201,6 +207,7 @@ class _GestionarCuentasScreenState extends State<GestionarCuentasScreen> {
         precioAcordado: precioAcordado,
         periodicidad: periodicidad,
         notasPresupuesto: notasPresupuesto,
+        tpvPantallas: tpvPantallas,
         onboardingPendiente: empresaData['onboarding_completado'] != true,
       );
     } catch (e) {
@@ -366,7 +373,10 @@ class _TarjetaCuenta extends StatelessWidget {
   String get _planLabel {
     if (!cuenta.tienePresupuesto) return 'Sin presupuesto';
     final f = NumberFormat('#,##0.##', 'es');
-    return '${f.format(cuenta.precioAcordado)} € · ${cuenta.periodicidad}';
+    final tpv = (cuenta.tpvPantallas ?? 0) > 0
+        ? ' · TPV ${cuenta.tpvPantallas} ${cuenta.tpvPantallas == 1 ? 'pantalla' : 'pantallas'}'
+        : '';
+    return '${f.format(cuenta.precioAcordado)} € · ${cuenta.periodicidad}$tpv';
   }
 
   Color get _colorEstado {
@@ -719,6 +729,7 @@ class _TarjetaCuenta extends StatelessWidget {
       precioActual: cuenta.precioAcordado,
       periodicidadActual: cuenta.periodicidad,
       notasActuales: cuenta.notasPresupuesto,
+      tpvPantallasActual: cuenta.tpvPantallas,
     );
   }
 

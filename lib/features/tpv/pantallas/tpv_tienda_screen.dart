@@ -45,6 +45,7 @@ import '../../../widgets/tpv/cliente_buscador_tpv.dart';
 import '../../../widgets/tpv/teclado_numerico_widget.dart';
 import '../../../widgets/tpv/pedidos_web_widget.dart';
 import '../../../core/widgets/flux_toast.dart';
+import '../../../services/tpv/operador_tpv_service.dart';
 
 /// Acciones del TPV expuestas al header embebido del dashboard.
 /// Todos los campos son opcionales: cada tipo de TPV rellena los que aplican.
@@ -1297,7 +1298,7 @@ class _TpvTiendaState extends State<TpvTiendaScreen> {
                     .add({
                   'fondo_inicial': fondo,
                   'fecha': FieldValue.serverTimestamp(),
-                  'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+                  'camarero_uid': OperadorTpvService.instancia.uidCobro,
                 });
                 if (ctx.mounted) {
                   Navigator.pop(ctx);

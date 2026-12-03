@@ -16,7 +16,7 @@ if (!admin.apps.length) admin.initializeApp();
 const db = admin.firestore();
 const REGION = "europe-west1";
 
-const ROLES_ASOCIABLES = ["admin", "staff"];
+const ROLES_ASOCIABLES = ["admin", "encargado", "staff"];
 
 async function exigirPlataforma(uid: string | undefined): Promise<string> {
   if (!uid) throw new HttpsError("unauthenticated", "Debes estar autenticado.");
@@ -76,7 +76,7 @@ export const buscarClientePorCorreo = onCall({ region: REGION }, async (request)
 
 /**
  * Callable (plataforma). Asocia un cliente registrado a una empresa.
- * data: { uid, empresaId, rol: "admin" | "staff" }
+ * data: { uid, empresaId, rol: "admin" | "encargado" | "staff" }
  *
  * Solo asocia perfiles `clienteFinal` sin empresa (los que se registran en la
  * app). Pone `empresa_id` y `rol`, y añade la empresa a `empresa_ids`.

@@ -173,11 +173,16 @@ class CobroMedidaService {
     required double? precioAcordado,
     required String periodicidad,
     required String notas,
+    int? tpvPantallas,
   }) =>
       _suscripcion(empresaId).set({
         'precio_acordado': precioAcordado,
         'periodicidad': periodicidad,
         'notas_presupuesto': notas,
+        // Licencia del TPV por pantallas abiertas a la vez (presupuesto a medida).
+        'tpv_pantallas': tpvPantallas == null
+            ? FieldValue.delete()
+            : (tpvPantallas < 0 ? 0 : tpvPantallas),
         'precio_manual': FieldValue.delete(),
         'fecha_actualizacion': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));

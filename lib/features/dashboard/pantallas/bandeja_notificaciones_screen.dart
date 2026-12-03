@@ -6,6 +6,8 @@ import '../../tareas/pantallas/modulo_tareas_screen.dart';
 import '../../reservas/pantallas/modulo_reservas_screen.dart';
 import '../../reservas/pantallas/detalle_reserva_screen.dart';
 import '../../tpv/pantallas/tpv_peluqueria_screen.dart';
+import '../../tpv/widgets/puerta_pantalla_tpv.dart';
+import '../../../core/utils/permisos_service.dart';
 import '../../facturacion/pantallas/modulo_facturacion_screen.dart';
 import '../../clientes/pantallas/modulo_clientes_screen.dart';
 import '../../pedidos/pantallas/modulo_pedidos_nuevo_screen.dart';
@@ -414,7 +416,18 @@ void _navegarAModulo(BuildContext context, NotificacionInApp notif, String empre
     case 'tpv_peluqueria':
       Navigator.push(context, MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => TpvPeluqueriaScreen(empresaId: empresaId, esAdmin: true, esPropietario: true),
+        builder: (_) => Scaffold(
+          body: SafeArea(
+            child: envolverTpvConLicencia(
+              empresaId: empresaId,
+              tpv: TpvPeluqueriaScreen(
+                empresaId: empresaId,
+                esAdmin: PermisosService().sesion?.esEncargadoOSuperior ?? false,
+                esPropietario: PermisosService().sesion?.esPropietario ?? false,
+              ),
+            ),
+          ),
+        ),
       ));
     case 'tareas':
       Navigator.push(context, MaterialPageRoute(

@@ -72,7 +72,7 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
     _departamentoCtrl = TextEditingController(text: widget.data?['departamento'] ?? '');
     _direccionCtrl    = TextEditingController(text: widget.data?['direccion']    ?? '');
     final _rolRaw = widget.data?['rol'] as String? ?? 'staff';
-    _rolSeleccionado  = (_rolRaw == 'admin' || _rolRaw == 'staff') ? _rolRaw : 'admin';
+    _rolSeleccionado  = const ['admin', 'encargado', 'staff'].contains(_rolRaw) ? _rolRaw : 'admin';
     _rolEmpresaId     = widget.data?['rol_empresa_id']  as String?;
     _departamentoId   = widget.data?['departamento_id'] as String?;
     _cargarRolesDepts();
@@ -117,7 +117,7 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
         content: Text('$correo ya usa Fluix (por ejemplo, como cliente). '
             'Te proponemos enviarle una invitación: al aceptarla entra con su '
             'contraseña y queda unido a tu empresa como '
-            '${_rolSeleccionado == 'admin' ? 'administrador' : 'staff'}.'),
+            '${_rolSeleccionado == 'admin' ? 'administrador' : _rolSeleccionado == 'encargado' ? 'encargado' : 'staff'}.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enviar invitación')),
@@ -129,7 +129,7 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
       final empresa = await _firestore.collection('empresas').doc(widget.empresaId).get();
       await InvitacionesService().enviarInvitacion(
         email: correo,
-        rol: _rolSeleccionado == 'admin' ? 'admin' : 'staff',
+        rol: const ['admin', 'encargado'].contains(_rolSeleccionado) ? _rolSeleccionado : 'staff',
         empresaId: widget.empresaId,
         empresaNombre: (empresa.data()?['nombre'] ?? '').toString(),
         creadoPorUid: FirebaseAuth.instance.currentUser?.uid ?? '',
@@ -601,7 +601,8 @@ class _FormularioEmpleadoState extends State<FormularioEmpleado> {
                   value: _rolSeleccionado,
                   decoration: _deco('', Icons.security_outlined),
                   items: const [
-                    DropdownMenuItem(value: 'admin', child: Text('🛡️  Administrador')),
+                    DropdownMenuItem(value: 'admin', child: Text('🛡️  Administrador (titular)')),
+                    DropdownMenuItem(value: 'encargado', child: Text('🧑‍💼  Encargado (TPV, caja y equipo)')),
                     DropdownMenuItem(value: 'staff', child: Text('👤  Staff / Empleado')),
                   ],
                   onChanged: (v) => setState(() => _rolSeleccionado = v ?? 'staff'),

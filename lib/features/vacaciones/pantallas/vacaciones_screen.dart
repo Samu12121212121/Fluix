@@ -60,8 +60,10 @@ class _VacacionesScreenState extends State<VacacionesScreen>
 
   void _onDark() { if (mounted) setState(() => _isDark = AppSettings.darkMode.value); }
 
+  // El encargado también aprueba y gestiona las vacaciones del equipo.
   bool get _esAdmin =>
-      widget.sesion?.esAdmin ?? (PermisosService().sesion?.esAdmin ?? false);
+      widget.sesion?.esEncargadoOSuperior ??
+      (PermisosService().sesion?.esEncargadoOSuperior ?? false);
 
   @override
   void initState() {

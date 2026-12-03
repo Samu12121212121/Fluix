@@ -46,6 +46,7 @@ import '../../../services/tpv/offline_queue_service.dart';
 import '../../../services/tpv/terminal_fisica_service.dart';
 import '../widgets/dialogo_devoluciones.dart';
 import 'pantalla_fiados_screen.dart';
+import '../../../services/tpv/operador_tpv_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TEMA DINÁMICO — InheritedWidget para propagar colores a todos los hijos
@@ -9931,7 +9932,7 @@ class _DialogoAperturaCajaState extends State<_DialogoAperturaCaja> {
 
     try {
       final hoy = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      final uid = OperadorTpvService.instancia.uidCobro; // quien cobra (PIN) o el encargado
       final nombre = FirebaseAuth.instance.currentUser?.displayName ?? 'Usuario';
       final db = FirebaseFirestore.instance;
 

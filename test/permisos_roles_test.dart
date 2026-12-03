@@ -1,5 +1,6 @@
-// Modelo de roles: propietario (solo el dueño de Fluix), admin (dirige una
-// empresa), staff (empleados, sin TPV ni clientes). WhatsApp oculto.
+// Modelo de roles: propietario (solo el dueño de Fluix), admin (titular de una
+// empresa), encargado (día a día: TPV, caja, equipo), staff (empleados, sin
+// TPV ni clientes). WhatsApp oculto.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:planeag_flutter/core/utils/permisos_service.dart';
 
@@ -46,6 +47,34 @@ void main() {
       final asignados = _sesion(RolApp.staff,
           modulos: ['reservas', 'web', 'tpv', 'clientes', 'whatsapp']).modulosVisibles;
       expect(asignados, ['reservas', 'web']);
+    });
+
+    test('encargado: TPV, clientes y equipo; sin facturación, nóminas ajenas ni web', () {
+      final s = _sesion(RolApp.encargado);
+      expect(s.esEncargado, isTrue);
+      expect(s.esEncargadoOSuperior, isTrue);
+      expect(s.esAdmin, isFalse);
+      expect(s.modulosVisibles,
+          containsAll(['tpv', 'clientes', 'reservas', 'fichaje', 'vacaciones', 'empleados']));
+      expect(s.modulosVisibles, isNot(contains('facturacion')));
+      expect(s.modulosVisibles, isNot(contains('whatsapp')));
+      expect(s.puedeUsarTpv, isTrue);
+      expect(s.puedeGestionarClientes, isTrue);
+      expect(s.puedeVerFinanzas, isFalse);
+      expect(s.puedeGestionarNominas, isFalse);
+      expect(s.puedeGestionarSuscripcion, isFalse);
+      expect(s.puedeGestionarEmpleados, isFalse);
+    });
+
+    test('encargado: modulos_permitidos no le recorta el TPV', () {
+      final s = _sesion(RolApp.encargado, modulos: ['reservas']);
+      expect(s.modulosVisibles, contains('tpv'));
+    });
+
+    test('staff no usa el TPV; admin sí', () {
+      expect(_sesion(RolApp.staff).puedeUsarTpv, isFalse);
+      expect(_sesion(RolApp.admin).puedeUsarTpv, isTrue);
+      expect(_sesion(RolApp.encargado).rolNombre, 'Encargado');
     });
 
     test('propietario: panel de plataforma y todo lo demás', () {

@@ -30,7 +30,9 @@ Future<bool> mostrarDialogPresupuesto(
   double? precioActual,
   String periodicidadActual = 'anual',
   String notasActuales = '',
+  int? tpvPantallasActual,
 }) async {
+  final tpvCtrl = TextEditingController(text: tpvPantallasActual?.toString() ?? '');
   final precioCtrl = TextEditingController(
       text: precioActual != null && precioActual > 0 ? precioActual.toStringAsFixed(2) : '');
   final notasCtrl = TextEditingController(text: notasActuales);
@@ -63,6 +65,15 @@ Future<bool> mostrarDialogPresupuesto(
             ),
             const SizedBox(height: 12),
             TextField(
+              controller: tpvCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                  labelText: 'Pantallas del TPV a la vez',
+                  helperText: 'Vacío = sin TPV (o 1 si venía del Pack Gestión). 0 = sin TPV.',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
               controller: notasCtrl,
               maxLines: 3,
               decoration: const InputDecoration(
@@ -86,6 +97,7 @@ Future<bool> mostrarDialogPresupuesto(
       precioAcordado: precio,
       periodicidad: periodicidad,
       notas: notasCtrl.text.trim(),
+      tpvPantallas: int.tryParse(tpvCtrl.text.trim()),
     );
     if (context.mounted) _aviso(context, '✅ Presupuesto guardado');
     return true;
@@ -416,7 +428,8 @@ Future<void> mostrarDialogAsociarCliente(
                   decoration: const InputDecoration(
                       labelText: 'Rol en la empresa', border: OutlineInputBorder()),
                   items: const [
-                    DropdownMenuItem(value: 'admin', child: Text('admin')),
+                    DropdownMenuItem(value: 'admin', child: Text('admin (titular)')),
+                    DropdownMenuItem(value: 'encargado', child: Text('encargado')),
                     DropdownMenuItem(value: 'staff', child: Text('staff')),
                   ],
                   onChanged: (v) => setSt(() => rol = v ?? rol),

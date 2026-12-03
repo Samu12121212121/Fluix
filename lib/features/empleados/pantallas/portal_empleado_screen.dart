@@ -18,6 +18,7 @@ import '../../nominas/pantallas/mis_nominas_screen.dart';
 import '../../../core/utils/permisos_service.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
 import '../../perfil/pantallas/pantalla_perfil.dart';
+import '../../tpv/widgets/operador_tpv_widgets.dart';
 
 // ═════════════════════════════════════════════════════════════════════════════
 // PORTAL DEL EMPLEADO — Diseño tipo dashboard HR
@@ -439,6 +440,21 @@ class _PortalEmpleadoScreenState extends State<PortalEmpleadoScreen> {
                   // ── Documentos del empleado ───────────────────────────────
                   _buildDocumentos(nombre),
                   const SizedBox(height: 24),
+
+                  // ── PIN de cobro del TPV ──────────────────────────────────
+                  _card(ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.dialpad_rounded, color: _text),
+                    title: Text('PIN de cobro del TPV',
+                        style: TextStyle(fontWeight: FontWeight.w700, color: _text)),
+                    subtitle: Text(
+                        'Para cobrar en las pantallas del TPV; la venta queda a tu nombre.',
+                        style: TextStyle(color: _sub, fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => mostrarDialogoFijarPinTpv(context,
+                        empresaId: empresaId, uid: _uid, nombre: nombre),
+                  )),
+                  const SizedBox(height: 14),
 
                   // ── IT (solo admin o si tiene bajas) ─────────────────────
                   if (modoAdmin) ...[

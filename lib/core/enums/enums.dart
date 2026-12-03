@@ -6,6 +6,7 @@ enum VistaActiva { empresa, usuario }
 enum RolUsuario {
   propietario,
   admin,
+  encargado,
   staff,
 }
 
@@ -51,6 +52,8 @@ extension RolUsuarioExtension on RolUsuario {
         return 'Propietario';
       case RolUsuario.admin:
         return 'Administrador';
+      case RolUsuario.encargado:
+        return 'Encargado';
       case RolUsuario.staff:
         return 'Personal';
     }
@@ -62,6 +65,8 @@ extension RolUsuarioExtension on RolUsuario {
         return 'Acceso total al sistema';
       case RolUsuario.admin:
         return 'Gestión de clientes, reservas y servicios';
+      case RolUsuario.encargado:
+        return 'TPV, caja, reservas, clientes y equipo';
       case RolUsuario.staff:
         return 'Visualización y gestión básica';
     }

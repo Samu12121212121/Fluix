@@ -50,6 +50,7 @@ import '../../../widgets/tpv/cupon_input_widget.dart';
 import '../../../widgets/tpv/descuento_linea_widget.dart';
 import '../../../services/tpv/terminal_fisica_service.dart';
 import '../../../services/verifactu/qr_service.dart';
+import '../../../services/tpv/operador_tpv_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TEMA DEL TPV ROOT — paleta claro / oscuro (login palette)
@@ -706,7 +707,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
       final nuevaComanda = Comanda(
         id: FirebaseFirestore.instance.collection('empresas').doc(widget.empresaId).collection('comandas').doc().id,
         mesaId: _mesaSeleccionadaId,
-        camareroUid: _empleadoSeleccionadoId ?? FirebaseAuth.instance.currentUser?.uid ?? '',
+        camareroUid: _empleadoSeleccionadoId ?? OperadorTpvService.instancia.uidCobro,
         lineas: [],
         estado: 'abierta',
         apertura: Timestamp.now(),
@@ -766,7 +767,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
       }
     }
 
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final uid = OperadorTpvService.instancia.uidCobro; // quien cobra (PIN) o el encargado
     final nuevaComanda = Comanda(
       id: _db.collection('empresas').doc(widget.empresaId).collection('comandas').doc().id,
       mesaId: mesaId,
@@ -810,7 +811,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
 
     await ref.set({
       'mesa_id': _mesaSeleccionadaId,
-      'camarero_uid': _empleadoSeleccionadoId ?? FirebaseAuth.instance.currentUser?.uid ?? '',
+      'camarero_uid': _empleadoSeleccionadoId ?? OperadorTpvService.instancia.uidCobro,
       'lineas': _comandaActiva!.lineas.map((l) => {
         'producto_id': l.productoId,
         'nombre': l.nombre,
@@ -839,7 +840,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
           .update({
         'estado': 'ocupada',
         'comanda_id': _comandaActiva!.id,
-        'camarero_uid': _empleadoSeleccionadoId ?? FirebaseAuth.instance.currentUser?.uid ?? '',
+        'camarero_uid': _empleadoSeleccionadoId ?? OperadorTpvService.instancia.uidCobro,
         'fecha_apertura': FieldValue.serverTimestamp(),
         if (_empleadoSeleccionadoId != null)
           'asignado_a_uid': _empleadoSeleccionadoId,
@@ -2241,7 +2242,7 @@ Future<void> mostrarDialogoAperturaCaja(
                 .add({
               'fondo_inicial': fondo,
               'fecha': FieldValue.serverTimestamp(),
-              'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+              'camarero_uid': OperadorTpvService.instancia.uidCobro,
             });
             if (ctx.mounted) {
               Navigator.pop(ctx);
@@ -2950,7 +2951,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
       {
         'estado': 'ocupada',
         'comanda_id': comandaActiva!.id,
-        'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+        'camarero_uid': OperadorTpvService.instancia.uidCobro,
         'fecha_apertura': FieldValue.serverTimestamp(),
       },
     );
@@ -7779,7 +7780,7 @@ Future<void> _mostrarTransferirComanda(
   batch.update(ref.collection('mesas').doc(mesaDestino['id']), {
     'estado': 'ocupada',
     'comanda_id': comanda.id,
-    'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+    'camarero_uid': OperadorTpvService.instancia.uidCobro,
     'fecha_apertura': FieldValue.serverTimestamp(),
   });
   if (comanda.id.isNotEmpty) {
@@ -7962,7 +7963,7 @@ Future<void> _mostrarDividirComanda(
     'capacidad': 2,
     'estado': 'ocupada',
     'comanda_id': null,
-    'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+    'camarero_uid': OperadorTpvService.instancia.uidCobro,
     'fecha_apertura': FieldValue.serverTimestamp(),
     'asignado_a_uid': null,
     'asignado_a_nombre': null,
@@ -7972,7 +7973,7 @@ Future<void> _mostrarDividirComanda(
   // Crear comanda para la nueva mesa
   final nuevaComandaRef = await db.collection('comandas').add({
     'mesa_id': nuevaMesaRef.id,
-    'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+    'camarero_uid': OperadorTpvService.instancia.uidCobro,
     'lineas': lineasToMap(lineasNueva),
     'estado': 'abierta',
     'apertura': FieldValue.serverTimestamp(),

@@ -49,6 +49,7 @@ import '../../tpv/pantallas/tpv_root_screen.dart';
 import '../../tpv/pantallas/tpv_peluqueria_screen.dart';
 import '../../tpv/pantallas/tpv_tienda_screen.dart';
 import '../../tpv/pantallas/tpv_selector_negocio_screen.dart';
+import '../../tpv/widgets/puerta_pantalla_tpv.dart';
 import '../../fichajes/pantallas/gestion_fichajes_screen.dart';
 import '../../fichajes/pantallas/pantalla_alerta_despacho.dart';
 import '../../operaciones/pantallas/modulo_operaciones_screen.dart';
@@ -1056,7 +1057,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                 // El módulo 'propietario' solo es visible para fluixtech
                 // Las demás empresas nunca lo ven
                 // Asegurar que el módulo propietario siempre esté presente para fluixtech
-                final esStaff = _sesion != null && !(_sesion!.esAdmin);
+                final esStaff = _sesion != null && !(_sesion!.esEncargadoOSuperior);
+                final sinGestionNominas = _sesion != null && !(_sesion!.esAdmin);
                 var modulosFiltrados = modulosActivos.where((m) {
                   if (m.id == 'propietario') return esPropietario;
                   // Módulos aún no disponibles (p. ej. WhatsApp): solo el propietario
@@ -1065,7 +1067,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                   if (esStaff && modulosVetadosStaff.contains(m.id)) return false;
                   // Nóminas: solo visible para staff (como "Mis Nóminas")
                   // Admin/propietario lo acceden desde el módulo de empleados
-                  if (m.id == 'nominas') return esStaff;
+                  if (m.id == 'nominas') return sinGestionNominas;
                   // Ocultar explorar — es solo para clienteFinal, no para empresarios
                   if (m.id == 'explorar') return false;
                   return true;
@@ -1533,6 +1535,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             switch (v) {
               case 'propietario': _rolVistaActual = null; break;
               case 'admin':       _rolVistaActual = RolApp.admin; break;
+              case 'encargado':   _rolVistaActual = RolApp.encargado; break;
               case 'staff':       _rolVistaActual = RolApp.staff; break;
               case 'clienteFinal':_rolVistaActual = RolApp.clienteFinal; break;
             }
@@ -1545,6 +1548,10 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             PopupMenuItem(value: 'admin', child: Row(children: [
               Icon(Icons.circle, size: 8, color: _rolVistaActual == RolApp.admin ? const Color(0xFF10B981) : Colors.transparent),
               const SizedBox(width: 8), const Text('🛡️ Admin'),
+            ])),
+            PopupMenuItem(value: 'encargado', child: Row(children: [
+              Icon(Icons.circle, size: 8, color: _rolVistaActual == RolApp.encargado ? const Color(0xFF10B981) : Colors.transparent),
+              const SizedBox(width: 8), const Text('🧑‍💼 Encargado'),
             ])),
             PopupMenuItem(value: 'staff', child: Row(children: [
               Icon(Icons.circle, size: 8, color: _rolVistaActual == RolApp.staff ? const Color(0xFF10B981) : Colors.transparent),
@@ -3372,6 +3379,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                       const SizedBox(width: 4),
                       _sidebarRolChip(RolApp.admin,       '🛡️', 'Admin',  dark, border),
                       const SizedBox(width: 4),
+                      _sidebarRolChip(RolApp.encargado,   '🧑‍💼', 'Enc.',   dark, border),
+                      const SizedBox(width: 4),
                       _sidebarRolChip(RolApp.staff,       '👤', 'Staff',  dark, border),
                       const SizedBox(width: 4),
                       _sidebarRolChip(RolApp.clienteFinal,'📱', 'User',   dark, border),
@@ -3385,7 +3394,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'Simulando ${_rolVistaActual == RolApp.admin ? 'Admin' : _rolVistaActual == RolApp.staff ? 'Staff' : 'Usuario'}',
+                          'Simulando ${_rolVistaActual == RolApp.admin ? 'Admin' : _rolVistaActual == RolApp.encargado ? 'Encargado' : _rolVistaActual == RolApp.staff ? 'Staff' : 'Usuario'}',
                           style: const TextStyle(fontSize: 9.5, color: Colors.amber, fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -7425,7 +7434,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                              ); break;
       case 'tpv':            screen = _LanzadorTpv(
                                empresaId: eid,
-                               esAdmin: ses?.esAdmin ?? false,
+                               esAdmin: ses?.esEncargadoOSuperior ?? false,
                                esPropietario: ses?.esPropietario ?? false,
                                esPropietarioPlatforma: ses?.esPropietarioPlatforma ?? false,
                                propietarioUid: _sesion?.uid ?? '',
@@ -7437,7 +7446,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       case 'perfil':         screen = PantallaPerfil(sesion: _sesion, dark: _darkMode); break;
       case 'reservas':       screen = ModuloReservasScreen(empresaId: eid, sesion: ses); break;
       case 'valoraciones':   screen = ModuloValoraciones(empresaId: eid); break;
-      case 'fichaje':        screen = GestionFichajesScreen(empresaId: eid, esAdmin: ses?.esAdmin ?? false); break;
+      case 'fichaje':        screen = GestionFichajesScreen(empresaId: eid, esAdmin: ses?.esEncargadoOSuperior ?? false); break;
       case 'vacaciones':     screen = VacacionesScreen(empresaId: eid, sesion: ses); break;
       case 'operaciones':    screen = ModuloOperacionesScreen(empresaId: eid, esAdmin: ses?.esAdmin ?? false); break;
       case 'nominas':
@@ -7491,7 +7500,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       case 'pedidos':         return ModuloPedidosNuevoScreen(empresaId: id);
       case 'tpv':             return _LanzadorTpv(
                                 empresaId: id,
-                                esAdmin: sesionActiva?.esAdmin ?? false,
+                                esAdmin: sesionActiva?.esEncargadoOSuperior ?? false,
                                 esPropietario: sesionActiva?.esPropietario ?? false,
                                 esPropietarioPlatforma: sesionActiva?.esPropietarioPlatforma ?? false,
                                 propietarioUid: _sesion?.uid ?? '',
@@ -7563,7 +7572,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       Expanded(child: Text(
         _rolVistaActual == RolApp.clienteFinal
             ? 'Vista de Cliente Final — viendo como un usuario B2C'
-            : 'Vista de ${_rolVistaActual == RolApp.admin ? 'Administrador' : 'Staff'} — simulando permisos',
+            : 'Vista de ${_rolVistaActual == RolApp.admin ? 'Administrador' : _rolVistaActual == RolApp.encargado ? 'Encargado' : 'Staff'} — simulando permisos',
         style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
       )),
       GestureDetector(
@@ -7603,7 +7612,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                   child: Text(
                     _rolVistaActual == RolApp.clienteFinal
                         ? 'Vista de Cliente Final — viendo como un usuario B2C'
-                        : 'Vista de ${_rolVistaActual == RolApp.admin ? 'Administrador' : 'Usuario/Staff'}  —  no ves lo que ven los propietarios',
+                        : 'Vista de ${_rolVistaActual == RolApp.admin ? 'Administrador' : _rolVistaActual == RolApp.encargado ? 'Encargado' : 'Usuario/Staff'}  —  no ves lo que ven los propietarios',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 12,
@@ -8448,7 +8457,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
   Widget _construirPantallaFichaje() {
     return GestionFichajesScreen(
       empresaId: _empresaId ?? '',
-      esAdmin: _sesion?.esAdmin == true,
+      esAdmin: _sesion?.esEncargadoOSuperior == true,
     );
   }
 
@@ -9026,8 +9035,8 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
   String? _tipoActivo;
   bool _haLanzadoLegacy = false;
 
-  // El selector de todos los TPV es solo para el propietario de Fluix
-  bool get _esSuperAdminTpv => widget.esPropietario;
+  // El selector de todos los TPV es solo para el dueño de Fluix (plataforma)
+  bool get _esSuperAdminTpv => widget.esPropietario || widget.esPropietarioPlatforma;
 
   @override
   void initState() {
@@ -9082,7 +9091,12 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
     }
 
     await Navigator.of(context).push(
-      MaterialPageRoute(fullscreenDialog: true, builder: (_) => tpvScreen),
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => Scaffold(
+          body: SafeArea(child: envolverTpvConLicencia(empresaId: empresaId, tpv: tpvScreen)),
+        ),
+      ),
     );
     if (mounted) {
       SystemChrome.setPreferredOrientations([
@@ -9094,6 +9108,14 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
   }
 
   Widget _buildTpvEmbebido(String empresaId, String tipo) {
+    return envolverTpvConLicencia(
+      empresaId: empresaId,
+      nombreTitular: PermisosService().sesion?.nombre ?? '',
+      tpv: _tpvSegunTipo(empresaId, tipo),
+    );
+  }
+
+  Widget _tpvSegunTipo(String empresaId, String tipo) {
     final esAdmin = widget.esAdmin || widget.esPropietario || widget.esPropietarioPlatforma;
     final esProp  = widget.esPropietario || widget.esPropietarioPlatforma;
     switch (tipo) {
@@ -9131,7 +9153,7 @@ class _LanzadorTpvState extends State<_LanzadorTpv> {
       return _buildTpvEmbebido(_empresaActivaId!, _tipoActivo!);
     }
 
-    // Solo sacoor80 ve el selector de todos los TPV
+    // Solo la plataforma ve el selector de todos los TPV
     if (_esSuperAdminTpv) {
       return TpvSelectorNegocioScreen(
         propietarioUid: widget.propietarioUid.isNotEmpty

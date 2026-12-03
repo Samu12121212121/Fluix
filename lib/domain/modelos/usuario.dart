@@ -63,6 +63,7 @@ class Usuario {
   // Métodos de conveniencia para verificar permisos
   bool get esPropietario => rol == RolUsuario.propietario;
   bool get esAdmin => rol == RolUsuario.admin;
+  bool get esEncargado => rol == RolUsuario.encargado;
   bool get esStaff => rol == RolUsuario.staff;
   bool get puedeGestionarEmpleados => esPropietario || esAdmin;
   bool get puedeVerFinanzas => esPropietario || esAdmin;

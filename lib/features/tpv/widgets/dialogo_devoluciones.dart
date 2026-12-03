@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import '../../../services/tpv/impresora_bluetooth_service.dart';
+import '../../../services/tpv/operador_tpv_service.dart';
 
 class DialogoDevoluciones extends StatefulWidget {
   final String empresaId;
@@ -179,7 +180,7 @@ class _DialogoDevolucionesState extends State<DialogoDevoluciones> {
         'fecha': FieldValue.serverTimestamp(),
         'metodo_reembolso': _metodoReembolso,
         'importe_devuelto': _importeDevolver,
-        'camarero_uid': FirebaseAuth.instance.currentUser?.uid ?? '',
+        'camarero_uid': OperadorTpvService.instancia.uidCobro,
         'lineas_devueltas': lineasSeleccionadas.map((l) => {
           'producto_id': l['producto_id'],
           'producto_nombre': l['producto_nombre'],

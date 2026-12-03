@@ -14,10 +14,12 @@
     "migrate:reservas": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_reservas.ts",
     "migrate:secretos": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_secretos.ts",
     "migrate:roles": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_roles.ts",
+    "migrate:tpv": "ts-node --project scripts/tsconfig.scripts.json scripts/migrar_tpv_pantallas.ts",
     "migrate:profesionales": "ts-node --project scripts/tsconfig.scripts.json scripts/generar_profesionales_publicos.ts",
     "test:reservas": "node --test --require ts-node/register test/reservas_modelo.test.ts test/disponibilidad.test.ts",
     "test:stripe": "node --test --require ts-node/register test/stripe_webhook.test.ts",
     "test:email": "node --test --require ts-node/register test/email_remitente.test.ts",
+    "test:tpv": "node --test --require ts-node/register test/tpv_pantallas.test.ts",
     "test:salud": "node --test --test-concurrency=1 --require ts-node/register test/salud.test.ts",
     "check:secretos": "node scripts/comprobar_secretos.js"
   },

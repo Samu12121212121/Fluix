@@ -214,6 +214,11 @@ export async function notificarPropietarioPlataforma(opts: {
 
 /** Módulos por defecto del staff sin `modulos_permitidos` (PermisosService). */
 const MODULOS_STAFF_POR_DEFECTO = ["reservas", "citas", "valoraciones"]; // sin «clientes»: datos personales
+// Igual que MODULOS_ENCARGADO() en firestore.rules.
+const MODULOS_ENCARGADO = [
+  "reservas", "citas", "clientes", "valoraciones", "estadisticas", "servicios", "pedidos",
+  "tpv", "tareas", "empleados", "vacaciones", "fichaje", "catalogo",
+];
 
 /** Alias: tener «citas» da acceso a las reservas y viceversa. */
 const ALIAS_MODULO: Record<string, string[]> = {
@@ -230,6 +235,7 @@ export function usuarioPuedeVerModulo(
   const rol = String(usuario.rol ?? "");
   if (usuario.es_plataforma_admin === true) return true;
   if (rol === "propietario" || rol === "admin") return true;
+  if (rol === "encargado") return (ALIAS_MODULO[modulo] ?? [modulo]).some((m) => MODULOS_ENCARGADO.includes(m));
   if (rol !== "staff" && rol !== "empleado") return false;
   const permitidos: string[] = Array.isArray(usuario.modulos_permitidos)
     ? usuario.modulos_permitidos

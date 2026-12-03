@@ -40,4 +40,4 @@ jobs:
         run: |
           NODE_PATH="$RUNNER_TEMP/rt/node_modules" "$RUNNER_TEMP/rt/node_modules/.bin/firebase" \
             emulators:exec --only firestore,storage --project demo-fluix \
-            "node --test --test-concurrency=1 tests/firestore_rules/*.test.js && cd functions && npm run test:stripe && npm run test:salud"
+            "node --test --test-concurrency=1 tests/firestore_rules/*.test.js && cd functions && npm run test:stripe && npm run test:salud && npm run test:tpv"

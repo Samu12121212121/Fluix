@@ -23,7 +23,7 @@ const CAMPOS_PUBLICOS = [
   "bio_publica", "descripcion", "especialidades", "color", "orden",
 ] as const;
 
-const ROLES_EQUIPO = ["propietario", "admin", "staff", "empleado"];
+const ROLES_EQUIPO = ["propietario", "admin", "encargado", "staff", "empleado"];
 
 export function perfilPublico(d: FirebaseFirestore.DocumentData, origen: "usuarios" | "empleados") {
   const p: Record<string, unknown> = { origen };

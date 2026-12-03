@@ -61,7 +61,7 @@ export const crearEmpleadoConCredenciales = onCall(
     }
 
     const emailNorm  = email.trim().toLowerCase();
-    const rolFinal   = rol === "admin" ? "admin" : "staff";
+    const rolFinal   = rol === "admin" || rol === "encargado" ? rol : "staff";
     const tempPass   = generarPasswordTemporal();
 
     // 1. Crear usuario en Firebase Auth

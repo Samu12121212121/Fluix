@@ -27,6 +27,9 @@ import { verificarLoginIntento } from "./auth/fuerzaBruta";
 import { expirarFlashSlots, onNuevoFlashSlot } from "./flashSlots";
 import fetch from "node-fetch";
 export { cerrarCaja } from "./cerrarCaja";
+export {
+  abrirPantallaTpv, latidoPantallaTpv, cerrarPantallaTpv, cerrarOtrasPantallasTpv,
+} from "./tpv/pantallas";
 export { onDocumentoFirmado } from "./tsaFirma";
 export { enviarOtpSms, verificarOtpSms } from "./smsOtp";
 export { processInvoice } from "./fiscal/processInvoice";
