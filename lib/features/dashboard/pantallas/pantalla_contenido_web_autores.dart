@@ -1232,9 +1232,13 @@ class _BotonFormatoAutor extends StatelessWidget {
       nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
       cursorPos = end + marcador.length * 2;
     }
+    // Con texto seleccionado, la selección se mantiene (incluidas las marcas)
+    // para poder aplicar otro formato encima: cursiva + negrita = **_texto_**.
     ctrl.value = ctrl.value.copyWith(
       text: nuevo,
-      selection: TextSelection.collapsed(offset: cursorPos),
+      selection: selected.isEmpty
+          ? TextSelection.collapsed(offset: cursorPos)
+          : TextSelection(baseOffset: start, extentOffset: cursorPos),
     );
   }
 

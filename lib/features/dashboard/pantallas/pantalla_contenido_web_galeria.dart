@@ -410,7 +410,7 @@ class _TabGaleriaWebState extends State<_TabGaleriaWeb> {
           child: Stack(fit: StackFit.expand, children: [
             // ── Imagen ───────────────────────────────────────────────
             url.isNotEmpty
-                ? Image.network(url, fit: BoxFit.cover,
+                ? Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, url, fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => Center(
                         child: Icon(Icons.broken_image_outlined,
                             color: Colors.grey[300], size: 28)))
@@ -612,7 +612,7 @@ class _GaleriaViewerState extends State<_GaleriaViewer> {
             return InteractiveViewer(
               child: Center(
                 child: url.isNotEmpty
-                    ? Image.network(url, fit: BoxFit.contain,
+                    ? Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, url, fit: BoxFit.contain,
                         errorBuilder: (_, __, ___) => const Icon(
                             Icons.broken_image_outlined, size: 48, color: Colors.white30))
                     : const Icon(Icons.image_outlined, size: 48, color: Colors.white30),
@@ -934,7 +934,7 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: _imagenUrl != null && _imagenUrl!.isNotEmpty
-                        ? Image.network(_imagenUrl!, width: 56, height: 72,
+                        ? Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, _imagenUrl!, width: 56, height: 72,
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => _imgFallback(color))
                         : _imgFallback(color),

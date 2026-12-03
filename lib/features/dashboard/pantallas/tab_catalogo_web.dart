@@ -1174,7 +1174,7 @@ class _TarjetaItemCatalogo extends StatelessWidget {
             img.isNotEmpty
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.network(img, width: 40, height: 40, fit: BoxFit.cover,
+                    child: Image.network(webHtmlElementStrategy: WebHtmlElementStrategy.prefer, img, width: 40, height: 40, fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => _iconBox(color, activo)),
                   )
                 : _iconBox(color, activo),
@@ -2150,9 +2150,13 @@ class BotonFormatoTexto extends StatelessWidget {
       nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
       cursorPos = end + marcador.length * 2;
     }
+    // Con texto seleccionado, la selección se mantiene (incluidas las marcas)
+    // para poder aplicar otro formato encima: cursiva + negrita = **_texto_**.
     ctrl.value = ctrl.value.copyWith(
       text: nuevo,
-      selection: TextSelection.collapsed(offset: cursorPos),
+      selection: selected.isEmpty
+          ? TextSelection.collapsed(offset: cursorPos)
+          : TextSelection(baseOffset: start, extentOffset: cursorPos),
     );
   }
 

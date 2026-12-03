@@ -250,11 +250,12 @@ class ContenidoWebService {
         imageQuality: 85,
       );
       if (img == null) return null;
-      final file = File(img.path);
       final ref = _storage
           .ref()
           .child('empresas/$empresaId/$carpeta/${DateTime.now().millisecondsSinceEpoch}.jpg');
-      await ref.putFile(file, SettableMetadata(contentType: 'image/jpeg'));
+      // putData con los bytes: putFile(File(path)) no funciona en la versión web
+      // (no hay ruta de fichero) y la subida fallaba en silencio.
+      await ref.putData(await img.readAsBytes(), SettableMetadata(contentType: 'image/jpeg'));
       return await ref.getDownloadURL();
     } catch (e) {
       print('Error subiendo imagen desde galería: $e');
@@ -274,7 +275,7 @@ class ContenidoWebService {
         final ref = _storage.ref().child(
           'empresas/$empresaId/$carpeta/${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
         );
-        await ref.putFile(File(imgs[i].path), SettableMetadata(contentType: 'image/jpeg'));
+        await ref.putData(await imgs[i].readAsBytes(), SettableMetadata(contentType: 'image/jpeg'));
         urls.add(await ref.getDownloadURL());
       }
       return urls;
