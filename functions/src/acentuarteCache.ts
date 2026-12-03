@@ -12,6 +12,10 @@
  * generaba una versión recortada (`window.__DATA__`) que perdía esos campos y
  * emparejaba autor-libro por nombre exacto; ninguna página la usaba.
  *
+ * Además copia `descripcion` → `sinopsis` en Firestore (ver sincronizarSinopsis).
+ * El antiguo `cache/acentuarte-data.js` (window.__DATA__) ya no se escribe: ninguna
+ * página de webs-empresa lo lee.
+ *
  * `orden` (en autores) son los ids en el orden guardado por Fluix al reordenar
  * (configuracion/orden_autores), para que la web no tenga que leer ese documento.
  */
@@ -19,6 +23,7 @@
 import * as admin from "firebase-admin";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onRequest } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions/v2";
 import { CACHE_REGEN_KEY } from "./config/secretos";
 import { claveValida } from "./utils/claves";
 import { REGION, subirCache, serDoc, porOrden, coalescer as coalescerComun } from "./cacheComun";
@@ -30,10 +35,37 @@ const empresa = () => db.collection("empresas").doc(EID);
 const ruta = (f: string) => `cache/${EID}/${f}`;
 const coalescer = (nombre: string, regenerar: () => Promise<void>) => coalescerComun(empresa(), nombre, regenerar);
 
+/**
+ * La web antigua (y los navegadores con su copia en caché) lee `sinopsis` antes que
+ * `descripcion`, que es lo que edita la app: se copia `descripcion` en `sinopsis` para
+ * que todas las versiones muestren lo mismo. Devuelve cuántos libros se actualizaron.
+ * La escritura vuelve a disparar el trigger, pero esa segunda pasada ya no encuentra
+ * pendientes (no hay bucle).
+ */
+export async function sincronizarSinopsis(docs: FirebaseFirestore.QueryDocumentSnapshot[]): Promise<number> {
+  const pendientes = docs.filter((d) => {
+    const x = d.data();
+    return typeof x.descripcion === "string" && x.descripcion.trim() !== "" && x.sinopsis !== x.descripcion;
+  });
+  for (let i = 0; i < pendientes.length; i += 400) {
+    const batch = db.batch();
+    pendientes.slice(i, i + 400).forEach((d) => batch.update(d.ref, { sinopsis: d.data().descripcion }));
+    await batch.commit();
+  }
+  if (pendientes.length) logger.info(`[Acentuarte] sinopsis sincronizada en ${pendientes.length} libro(s)`);
+  return pendientes.length;
+}
+
 export async function regenerarCatalogoAcentuarte(): Promise<number> {
   const snap = await empresa().collection("catalogo_web").get();
+  await sincronizarSinopsis(snap.docs);
   const libros = snap.docs
-    .map((d) => serDoc(d.data(), d.id))
+    .map((d) => {
+      const x = d.data();
+      // El fichero sale ya con la sinopsis sincronizada (no hace falta esperar a la 2.ª pasada).
+      const sin = typeof x.descripcion === "string" && x.descripcion.trim() !== "" ? { sinopsis: x.descripcion } : {};
+      return serDoc({ ...x, ...sin }, d.id);
+    })
     .filter((l) => l.activo !== false && l.eliminado !== true)
     .sort(porOrden);
   const ts = Date.now();

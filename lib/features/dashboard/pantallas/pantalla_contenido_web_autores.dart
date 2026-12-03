@@ -1222,8 +1222,13 @@ class _BotonFormatoAutor extends StatelessWidget {
     final sel = ctrl.selection;
     final txt = ctrl.text;
     // Si aún no se ha tocado el campo (sin cursor), se escribe al final.
-    final start = (!sel.isValid || sel.start < 0) ? txt.length : sel.start;
-    final end   = (!sel.isValid || sel.end   < 0) ? txt.length : sel.end;
+    var start = (!sel.isValid || sel.start < 0) ? txt.length : sel.start;
+    var end   = (!sel.isValid || sel.end   < 0) ? txt.length : sel.end;
+    // Los espacios de los extremos quedan fuera de las marcas («_texto_ »,
+    // no «_texto _»): en Windows el doble clic selecciona también el espacio
+    // de detrás, y la web no reconoce una marca de cierre tras un espacio.
+    while (start < end && txt[start].trim().isEmpty) { start++; }
+    while (end > start && txt[end - 1].trim().isEmpty) { end--; }
     final selected = txt.substring(start, end);
     String nuevo;
     int cursorPos;
@@ -1234,9 +1239,13 @@ class _BotonFormatoAutor extends StatelessWidget {
       nuevo = '${txt.substring(0, start)}$marcador$selected$marcador${txt.substring(end)}';
       cursorPos = end + marcador.length * 2;
     }
+    // Con texto seleccionado, la selección se mantiene (incluidas las marcas)
+    // para poder aplicar otro formato encima: cursiva + negrita = **_texto_**.
     ctrl.value = ctrl.value.copyWith(
       text: nuevo,
-      selection: TextSelection.collapsed(offset: cursorPos),
+      selection: selected.isEmpty
+          ? TextSelection.collapsed(offset: cursorPos)
+          : TextSelection(baseOffset: start, extentOffset: cursorPos),
     );
   }
 
