@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,16 +66,22 @@ class MultisedeService {
 
     if (ids.isEmpty) return [];
 
-    // Cargar nombres de empresa en paralelo
-    final futures = ids.map((id) => FirebaseFirestore.instance
-        .collection('empresas')
-        .doc(id)
-        .get());
+    // Cargar nombres de empresa en paralelo. Si una lectura falla (permisos,
+    // red), esa sede se muestra igual con un nombre genérico: antes un solo
+    // fallo hacía que no se listara NINGUNA y desaparecía «Cambiar negocio».
+    final futures = ids.map((id) async {
+      try {
+        return await FirebaseFirestore.instance.collection('empresas').doc(id).get();
+      } catch (e) {
+        debugPrint('MultisedeService: no se pudo leer la empresa $id: $e');
+        return null;
+      }
+    });
     final snaps = await Future.wait(futures);
 
     return List.generate(ids.length, (i) {
       final snap = snaps[i];
-      final d = snap.data() ?? {};
+      final d = snap?.data() ?? {};
       final nombre = (d['perfil'] as Map?)?['nombre'] as String? ??
           d['nombre'] as String? ??
           'Sede ${i + 1}';
