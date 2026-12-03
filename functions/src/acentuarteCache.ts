@@ -62,6 +62,20 @@ async function regenerar(): Promise<Record<string, number>> {
     db.collection("empresas").doc(EID).collection("blog").get(),
   ]);
 
+  // ── Sinopsis: la web antigua (y los navegadores con su copia en caché) lee
+  // `sinopsis` antes que `descripcion`, que es lo que edita la app. Se copia
+  // `descripcion` en `sinopsis` para que todas las versiones muestren lo mismo.
+  const pendientes = libSnap.docs.filter((d) => {
+    const x = d.data();
+    return typeof x.descripcion === "string" && x.descripcion.trim() !== "" && x.sinopsis !== x.descripcion;
+  });
+  for (let i = 0; i < pendientes.length; i += 400) {
+    const batch = db.batch();
+    pendientes.slice(i, i + 400).forEach((d) => batch.update(d.ref, { sinopsis: d.data().descripcion }));
+    await batch.commit();
+  }
+  if (pendientes.length) logger.info(`[Acentuarte] sinopsis sincronizada en ${pendientes.length} libro(s)`);
+
   // ── Libros ─────────────────────────────────────────────────────────────────
   const booksRaw = libSnap.docs
     .map(d => serDoc(d.data(), d.id))
