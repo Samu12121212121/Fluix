@@ -8,7 +8,7 @@
 > |---|---|
 > | Fecha del análisis | 2026-11-30 |
 > | Commit base | `f0160efc` (`main` tras el PR #1) |
-> | Versión de la app | `1.0.30+31` (`pubspec.yaml`) |
+> | Versión de la app | `1.0.38+39` (`pubspec.yaml`, 03/12/2026: PR #10 de Windows unido a `main`) |
 > | Paquete Dart | `planeag_flutter` (nombre comercial: Fluix CRM / PlaneaGuada) |
 > | Proyecto Firebase | `planeaapp-4bea4` |
 > | Región de Cloud Functions | `europe-west1` |
@@ -380,7 +380,8 @@ Las colecciones más usadas desde la app (nº de referencias en `lib/`): `config
 
 Rutas: `avatares/`, `usuarios/{uid}/`, `empleados/{empresaId}/{empleadoId}/`,
 `empresas/{id}/` (zonas `public/`, `catalogo/`, `catalogo_web/`, `autores/`… con lectura
-pública), `negocios_publicos/{id}/`, `cache/` (JS de caché de webs), `ebooks/`,
+pública), `negocios_publicos/{id}/`, `cache/` (JS de caché de webs: lectura pública,
+**escritura solo Cloud Functions**, ningún cliente puede escribir), `ebooks/`,
 `manuscritos/`, `convenios/`, `templates/` (PDF oficiales AEAT), `plataforma/`.
 Bucket: `planeaapp-4bea4.firebasestorage.app`.
 
@@ -614,9 +615,10 @@ calendario fiscal, historial de presentaciones, exportación, subida del certifi
   Taberna Juanita); (c) solo Cloud Functions (`catapan*`, Catapan). Los scripts de `web/`,
   `public_web_visor/` y `wordpress-integration/` son la versión genérica/manual, **no** lo que usan
   hoy las webs de clientes.
-  Además: (d) la app (`publicarCacheWeb`) y las CFs de caché (`nazariCache`) regeneran **JS
-  estáticos** en Storage `cache/*.js` (solo **Nazarí** los consume; `acentuarteCache` genera
-  `acentuarte-data.js` que ninguna página carga); (e) `cdnPurge` invalida la CDN; (f) `webPush`
+  Además: (d) las CFs de caché regeneran **JS estáticos** en Storage, un contrato por web
+  (ver §14.2.1): `nazariCache` → `cache/*.js` (raíz) y `acentuarteCache` →
+  `cache/<EID Acentuarte>/{catalogo,autores}-data.js`. La app ya no escribe cachés
+  (`publicarCacheWeb` es un no-op desde 1.0.38 y `storage.rules` lo impide); (e) `cdnPurge` invalida la CDN; (f) `webPush`
   avisa a suscriptores; (g) de las funciones HTTP de SEO/blog, las webs solo llaman a `ogProxy`
   (`generarSitemap`, `getBlogEntry`, `getBlogLista` y `registrarVisita` no las usa ninguna web: la
   analítica se escribe directamente en `estadisticas/*`).
@@ -964,15 +966,14 @@ Colecciones nuevas (solo backend; la regla general de `firestore.rules` las cier
 `registro_emails`, `eventos_resend`, `incidencias`, `informes_salud`. Las tres primeras
 llevan `expira_en` (90 días) para una política TTL opcional.
 
-**Secretos.** `RESEND_API_KEY`, `STRIPE_SECRET_KEY_NAZARI`, `STRIPE_WEBHOOK_SECRET_NAZARI` y
-`RESEND_WEBHOOK_SECRET` están en Secret Manager y se declaran en `secrets:`. ⚠️ Las claves
-de Stripe de Fluix/tienda (`STRIPE_SECRET_KEY(_TEST)`, `STRIPE_WEBHOOK_SECRET(_TEST)`,
-`STRIPE_TIENDA_WEBHOOK_SECRET`), `FLUIX_WEBHOOK_SECRET`, `JWT_SECRET`,
-`RESERVAS_TOKEN_SECRET` y `STRIPE_SYNC_SECRET` se leen de `process.env` **sin declararse**:
-solo existen si se despliega con `functions/.env` (no versionado). La acción
-`deploy-functions.yml` **no tiene ese fichero**; desplegar desde ahí esas funciones las
-deja sin clave. Las tres últimas tienen además un valor por defecto escrito en el código
-(sección 16.1 n.º 3).
+**Secretos (actualizado 03/12/2026).** Los 17 de `config/secretos.ts` están en Secret Manager y
+cada función declara en `secrets:` los que usa (`npm run check:secretos`: 171 funciones OK):
+`ANTHROPIC_API_KEY`, `CACHE_REGEN_KEY`, `DOCAI_PROCESSOR_ID`, `FLUIX_WEBHOOK_SECRET`,
+`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`,
+`RESERVAS_TOKEN_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_SECRET_KEY_NAZARI`, `STRIPE_SECRET_KEY_TEST`,
+`STRIPE_WEBHOOK_SECRET` (→ `stripeWebhook`), `STRIPE_WEBHOOK_SECRET_TIENDA` (→ `stripeWebhookTienda`),
+`STRIPE_WEBHOOK_SECRET_NAZARI` (→ `stripeWebhookNazari`), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`.
+La columna «`process.env` sin declarar» de la tabla siguiente es histórica (02/12).
 
 **Inventario** (✗→✓ = no declaraba `RESEND_API_KEY` y ahora sí; «registro» = `registrarEnvioEmail`):
 
@@ -1041,7 +1042,7 @@ disparador.
 | Listados | **CSV / Excel** | Clientes, servicios, empleados, contabilidad, soporte | Compartir/descargar |
 | Plantillas PDF configurables | JSON de bloques | `pdf_template_service` | `pdf_templates` |
 | Emails transaccionales | **HTML** (Resend) | `resend_service.ts`, `functions/src/templates` | Reservas, pedidos, bienvenida, alertas… |
-| Caché web | **JS estático** | `nazariCache`, `acentuarteCache` | Storage `cache/*.js` |
+| Caché web | **JS estático** | `nazariCache`, `acentuarteCache` | Storage `cache/*.js` (Nazarí) y `cache/<EID>/*.js` (Acentuarte); ver §14.2.1 |
 | Sitemap, OG, blog | XML/HTML/JSON | CFs `generarSitemap`, `ogProxy`, `getBlog*` | Web pública |
 | Ebooks | Archivo + URL firmada | `nazariEbooks` | Descarga con token |
 
@@ -1104,8 +1105,9 @@ convenio, embargos y ausencias configuradas) → borrador → aprobación → po
 y fichero TC2.
 
 **F. Web de cliente con CMS.** El negocio edita blog/catálogo en Fluix → Firestore →
-triggers regeneran `cache/*.js` en Storage, purgan CDN y envían push → la web WordPress
-carga el JS de caché sin consultar Firestore en cada visita.
+triggers regeneran la caché JS de esa web en Storage (en <1 min, `Cache-Control: no-cache`),
+purgan CDN y envían push → la web estática (Hostinger) carga el JS de caché sin consultar
+Firestore en cada visita.
 
 **G. Reseñas de Google.** OAuth → tokens en Secret Manager → sincronización cada 30 min →
 alerta si hay reseñas negativas → respuesta publicada desde Fluix → resumen semanal.
@@ -1142,12 +1144,31 @@ de la app en **[`MODULO_WEB.md`](MODULO_WEB.md)**. Resumen:
 | Web | Cliente (`empresaId`) | Conexión con Fluix |
 |---|---|---|
 | **Nazarí** (referencia) | `0PoomHY…URF3` | `fluix.js` + caché JS en Storage + Firestore + CFs Stripe/ebooks/`ogProxy` |
-| Acentuarte | `pU4wGaE…YNO` | `fluix.js` + Firestore en vivo (sin caché) |
+| Acentuarte | `pU4wGaE…YNO` | Caché JS en Storage (`cache/<EID>/`) y, si falla, Firestore en vivo |
 | Taberna Juanita (Dama Juana) | `AP6JV9b…vWM2` | Fluix Web SDK (copia antigua) + auth anónima + reservas en Firestore |
 | Catapan | — (sin Firestore) | Solo CFs `catapan*` ⚠️ inexistentes en este repo |
 
 * ⚠️ Los IDs de empresa están **hardcodeados en el código de cada web**, y hay **tres scripts
   genéricos distintos** (`fluix.js`, SDK de la app, `fluix-embed.js`) en vez de uno.
+
+#### 14.2.1 Contrato de caché de cada web (verificado 03/12/2026)
+
+Un solo escritor por fichero: la Cloud Function de esa web. Admin SDK (no pasa por reglas).
+
+| Web | Ficheros que lee la web | Formato | Lo escribe |
+|---|---|---|---|
+| Nazarí | `cache/catalogo-data.js`, `autores-data.js`, `eventos-data.js`, `seleccion-data.js`, `blog-data.js`, `blog-recientes.js`, `pago-config.js`, `cache/blog/<slug>.js` | `var LIBROS`/`AUTORES` + `window._NAZ_*_CACHE` | `nazariCache.ts` |
+| Acentuarte | `cache/pU4wGaElcyoDR5dA0YNO/catalogo-data.js`, `autores-data.js` | `window._AC_CAT_CACHE = {docs, ts}`, `window._AC_AUT_CACHE = {docs, orden, ts}` | `acentuarteCache.ts` (además copia `descripcion` → `sinopsis`) |
+
+Fallo corregido el 03/12: las apps 1.0.35–1.0.37 (web/Android/iOS; en Windows no) tenían
+`publicarCacheWeb` activo y subían `cache/<empresaId>/{catalogo,autores,eventos}-data.js` con
+formato de Nazarí para **cualquier** empresa, pisando el fichero de Acentuarte (se reconoce por
+`Cache-Control: public, max-age=300`). Además la función desplegada desde `claude/windows-1035`
+escribía `cache/acentuarte-data.js`, que no lee nadie. Arreglo: `storage.rules` cierra la
+escritura de `cache/**` a cualquier cliente y `acentuarteCache` vuelve a la versión de `main`.
+Restos que se pueden borrar de Storage cuando quieras: `cache/acentuarte-data.js`,
+`cache/pU4wGaElcyoDR5dA0YNO/eventos-data.js` y la carpeta `cache/0PoomHYDUJf5w8tDFRLhFi9iURF3/`.
+Prueba: `functions/test/cache_webs.test.ts` (`npm run test:cache`, con emuladores).
 
 ### 14.3 `scripts/`
 Utilidades puntuales: activar admin de plataforma, crear cuenta demo, importar negocios de
@@ -1181,11 +1202,14 @@ reglas tienen una excepción para una cuenta demo concreta.
   sitio live. Si el login falla, añadir ese dominio en *Authentication → Authorized domains*.
 * **Compilar web en local/entorno restringido:** `flutter build web --release
   --no-wasm-dry-run --no-web-resources-cdn` (incluye CanvasKit para no depender de `gstatic.com`).
-* ⚠️ **El CI de tests está en rojo:** (1) fallaba al instalar dependencias porque usaba
-  Flutter 3.24 (Dart < 3.11) — corregido; (2) tenía un paso de formato que fallaba porque
-  700 de 724 archivos de `lib/` y `test/` no están formateados — retirado; (3) **sigue
-  fallando en `flutter analyze`** por los errores de `billing_service/`. Solución propuesta:
-  ejecutar `flutter analyze lib test`.
+* **CI de tests (03/12/2026):** `billing_service/` está excluido en `analysis_options.yaml`
+  (sus 221 errores eran por no tener sus dependencias instaladas) y `flutter analyze` usa
+  `--no-fatal-warnings`: falla solo con errores. Quedan 0 errores, 559 warnings y ~6.100
+  infos antiguos (deuda, §16.2). `flutter test`: 679 tests en verde.
+* **Otros workflows:** `deploy-functions.yml` (manual; input `reglas: si` despliega también
+  `firestore:rules` y `storage`), `windows-build.yml` (manual o push a `claude/**` que toque
+  `pubspec.yaml`; solo deja el zip como artefacto), `acentuarte-orden.yml` y
+  `acentuarte-portadas.yml` (manuales; escriben en producción).
 * **Configuración del backend:** los secretos están en Secret Manager y cada función los
   declara (`functions/src/config/secretos.ts`). Los valores no secretos (`IBAN_TRANSFERENCIA`,
   `TITULAR_CUENTA`, `BIZUM_NUMERO`, `TWILIO_FROM_NUMBER`, `CORREO_CONTACTO_FLUIX`) son parámetros
@@ -1194,8 +1218,9 @@ reglas tienen una excepción para una cuenta demo concreta.
   conflicto. `deploy-functions.yml` ejecuta antes `check:secretos` (cada función declara los
   secretos que usa) y los tests `test:reservas`, `test:stripe` y `test:email`.
 * **Tests de reglas:** `firestore-rules-tests.yml` (en PR que toquen las reglas) ejecuta
-  `tests/firestore_rules/*.test.js` en el emulador.
-* **Versionado:** `1.0.30+31`. **Desplegar backend:** `cd functions && npm run build &&
+  `tests/firestore_rules/*.test.js` en el emulador, y además `test:stripe`, `test:salud` y
+  `test:cache` de functions.
+* **Versionado:** `1.0.38+39`. **Desplegar backend:** `cd functions && npm run build &&
   firebase deploy --only functions`; reglas con `firebase deploy --only firestore:rules,storage`.
 
 ---
