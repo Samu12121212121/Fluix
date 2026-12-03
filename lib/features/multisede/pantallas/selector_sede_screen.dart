@@ -25,7 +25,13 @@ class _SelectorSedeScreenState extends State<SelectorSedeScreen> {
   }
 
   Future<void> _cargar() async {
-    final sedes = await _svc.obtenerSedes();
+    // Sin try/catch, un error dejaba la rueda girando para siempre.
+    List<SedeInfo> sedes = [];
+    try {
+      sedes = await _svc.obtenerSedes();
+    } catch (e) {
+      debugPrint('SelectorSede: error cargando sedes: $e');
+    }
     if (mounted) setState(() { _sedes = sedes; _cargando = false; });
   }
 
