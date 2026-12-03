@@ -41,4 +41,19 @@ for (const { id, orden, titulo } of lista) {
   ok++;
 }
 console.log(`Orden aplicado a ${ok}/${lista.length} libros`);
+
+// La caché de la web se regenera con cada escritura y puede leer el catálogo a
+// mitad de la tanda: cuando todo está escrito, se fuerza una última regeneración.
+await new Promise((res) => setTimeout(res, 20000));
+const ult = lista[lista.length - 1];
+const tick = await fetch(
+  `https://firestore.googleapis.com/v1/projects/${PROYECTO}/databases/(default)/documents/${RUTA}/${ult.id}` +
+    "?updateMask.fieldPaths=_cache_tick&currentDocument.exists=true",
+  {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${access_token}`, "content-type": "application/json" },
+    body: JSON.stringify({ fields: { _cache_tick: { integerValue: String(Date.now()) } } }),
+  },
+);
+console.log(`Regeneración final de la caché: ${tick.status}`);
 if (ok !== lista.length) process.exit(1);
