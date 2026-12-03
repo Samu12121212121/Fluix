@@ -892,9 +892,9 @@ Storage**. La app llama a **26** callables distintos. Todo en `europe-west1` sal
 * **Cachés:** `regenerarCacheNazari`, `regenerarCacheAcentuarte`.
 * **Auth:** `verificarLoginIntento`.
 * **Ebooks:** `verificarDescargaEbook`, `simularCompraEbook`.
-* **Pruebas/migración (⚠️ conviene retirarlas de producción):** `testEmail`,
-  `crearPedidoPruebaTest`, `sincronizarLibroStripeTest`, `migrarLibrosStripe`,
-  `enviarResumenNazari` (exige `x-api-key` = `CACHE_REGEN_KEY`; destinatario fijo),
+* **Pruebas/migración:** `testEmail`, `crearPedidoPruebaTest`, `sincronizarLibroStripeTest` y
+  `migrarLibrosStripe` ya **no existen en `main`** (03/12/2026): si siguen en producción, el
+  despliegue con `TODAS` las borra. Quedan `enviarResumenNazari` (exige `x-api-key` = `CACHE_REGEN_KEY`; destinatario fijo),
   `crearEmpresaHTTP` (deshabilitada).
 
 ### 10.4 Triggers de Firestore (66) — por colección
@@ -1205,7 +1205,8 @@ reglas tienen una excepción para una cuenta demo concreta.
 * **CI de tests (03/12/2026):** `billing_service/` está excluido en `analysis_options.yaml`
   (sus 221 errores eran por no tener sus dependencias instaladas) y `flutter analyze` usa
   `--no-fatal-warnings`: falla solo con errores. Quedan 0 errores, 559 warnings y ~6.100
-  infos antiguos (deuda, §16.2). `flutter test`: 679 tests en verde.
+  infos antiguos (deuda, §16.2). `flutter test`: 685 tests en verde. Cobertura 4,5 %
+  (el umbral del CI está en 4 % como suelo; antes ponía 30 % y nunca llegó a ejecutarse).
 * **Otros workflows:** `deploy-functions.yml` (manual; input `reglas: si` despliega también
   `firestore:rules` y `storage`), `windows-build.yml` (manual o push a `claude/**` que toque
   `pubspec.yaml`; solo deja el zip como artefacto), `acentuarte-orden.yml` y

@@ -78,13 +78,17 @@ for (const l of libros) {
       if (!up.ok) { fila.estado = `subida_${up.status}`; continue; }
     } else if (!meta.ok) { fila.estado = `storage_${meta.status}`; continue; }
     // Comprobar que la URL nueva se lee sin sesión (reglas: catalogo_web es público).
-    const ver = await fetch(fila.destino, { method: "HEAD" });
+    const ver = await fetch(fila.destino, { headers: { range: "bytes=0-0" } });
+    await ver.arrayBuffer().catch(() => null);
     if (!ver.ok) { fila.estado = `lectura_publica_${ver.status}`; continue; }
     fila.estado = "copiada";
     if (modo !== "aplicar") continue;
 
-    const campos = { imagen_url: fila.destino, imagen_url_wp: origen };
-    if (l.imagen === undefined || esWp(l.imagen)) campos.imagen = fila.destino;
+    // Solo se cambia el campo que apunta a WordPress (o está vacío): si una portada
+    // ya se cambió en Fluix, no se pisa.
+    const campos = { imagen_url_wp: origen };
+    if (!l.imagen_url || esWp(l.imagen_url)) campos.imagen_url = fila.destino;
+    if (!l.imagen || esWp(l.imagen)) campos.imagen = fila.destino;
     const mask = Object.keys(campos).map((k) => `updateMask.fieldPaths=${k}`).join("&");
     const p = await fetch(`https://firestore.googleapis.com/v1/projects/${PROYECTO}/databases/(default)/documents/${COL}/${l.id}?${mask}&currentDocument.exists=true`, {
       method: "PATCH",
