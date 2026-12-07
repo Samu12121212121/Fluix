@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import '../../../core/constantes/constantes_app.dart';
 import '../../../core/config/planes_config.dart';
 import '../../../services/datos_prueba_fluixtech_service.dart';
+import 'demo_web_card.dart';
 import '../pantallas/gestion_negocios_screen.dart';
 import '../pantallas/pantalla_dashboard.dart';
 import '../pantallas/verifactu_test_screen.dart';
@@ -225,6 +226,7 @@ class _ModuloPropietarioState extends State<ModuloPropietario> {
                           _metricasB2CCard(),  const SizedBox(height: 12),
                           _negociosPublicosCard(context), const SizedBox(height: 12),
                           _herramientasDevCard(context),  const SizedBox(height: 12),
+                          const DemoWebCard(),            const SizedBox(height: 12),
                           _verifactuTestCard(context),    const SizedBox(height: 12),
                           _nazariCard(context),
                         ])
@@ -248,6 +250,8 @@ class _ModuloPropietarioState extends State<ModuloPropietario> {
                             _negociosPublicosCard(context),
                             const SizedBox(height: 12),
                             _herramientasDevCard(context),
+                            const SizedBox(height: 12),
+                            const DemoWebCard(),
                             const SizedBox(height: 12),
                             _verifactuTestCard(context),
                             const SizedBox(height: 12),
