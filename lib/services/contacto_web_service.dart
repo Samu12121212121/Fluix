@@ -12,6 +12,10 @@ class MensajeContactoWeb {
   final bool respondido;
   final DateTime fechaCreacion;
   final String? respuesta;
+
+  /// Respondido de verdad (se envió email). Los pasados a «Respondidos» con
+  /// el botón «sin email» no tienen respuesta y siguen contando como pendientes.
+  bool get respondidoConEmail => respondido && (respuesta ?? '').trim().isNotEmpty;
   final DateTime? fechaRespuesta;
   // Campos específicos de manuscritos
   final String? tituloObra;

@@ -266,7 +266,7 @@ class _TarjetaMensaje extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final noLeido = !mensaje.leido;
-    final respondido = mensaje.respondido;
+    final respondido = mensaje.respondidoConEmail;
 
     return Container(
       decoration: BoxDecoration(
