@@ -578,6 +578,8 @@ export const onMensajeContactoRespondido = onDocumentUpdated(
         respuestaTexto: respuesta,
         firmaNombre: esNazari ? "Alejandro Santiago" : undefined,
         firmaCargo: esNazari ? "Director de Editorial Nazarí" : undefined,
+        // Nazarí quiere recibir una copia de cada respuesta que manda.
+        bcc: esNazari ? "info@editorialnazari.com" : undefined,
         empresaId,
       });
       await registrarEnvioEmail({

@@ -49,3 +49,10 @@ test("sin correo válido de la empresa no se envía reply_to", () => {
   const { payloadResend } = require("../src/resend_service");
   assert.equal(payloadResend({ to: "c@d.es", subject: "s", html: "h" }, "Bar", "no-es-email").replyTo, undefined);
 });
+
+test("bcc: solo correos válidos y llega a la API como bcc", () => {
+  const { payloadResend } = require("../src/resend_service");
+  const p = payloadResend({ to: "c@d.es", bcc: ["info@editorialnazari.com", "mal"], subject: "s", html: "h" }, "Nazarí", null);
+  assert.deepEqual(p.bcc, ["info@editorialnazari.com"]);
+  assert.equal(payloadResend({ to: "c@d.es", subject: "s", html: "h" }, "Bar", null).bcc, undefined);
+});

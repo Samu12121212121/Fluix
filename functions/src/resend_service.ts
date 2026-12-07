@@ -144,6 +144,8 @@ export interface OpcionesEnvio {
   /** Si se indica, el nombre y el reply_to que falten se toman de empresas/{empresaId}. */
   empresaId?: string;
   to: string | string[];
+  /** Copia oculta (p. ej. el propio negocio, para ver lo que se ha enviado). */
+  bcc?: string | string[];
   subject: string;
   html: string;
   attachments?: AttachmentResend[];
@@ -154,7 +156,7 @@ export interface OpcionesEnvio {
  * SDK traduce `replyTo` a `reply_to`. Una clave `reply_to` aquí se ignora).
  */
 export function payloadResend(
-  opts: Pick<OpcionesEnvio, "to" | "subject" | "html" | "attachments">,
+  opts: Pick<OpcionesEnvio, "to" | "bcc" | "subject" | "html" | "attachments">,
   from: string | undefined,
   replyTo: string | null | undefined,
 ): CreateEmailOptions {
@@ -166,6 +168,10 @@ export function payloadResend(
   };
   const rt = emailValido(replyTo);
   if (rt) payload.replyTo = rt;
+  const bcc = (Array.isArray(opts.bcc) ? opts.bcc : [opts.bcc])
+    .map(emailValido)
+    .filter((e): e is string => !!e);
+  if (bcc.length > 0) payload.bcc = bcc;
   if (opts.attachments && opts.attachments.length > 0) {
     payload.attachments = opts.attachments.map((a) => ({
       filename: a.filename,
@@ -824,6 +830,8 @@ export async function enviarRespuestaContactoWeb(opts: {
   /** Empresa que escribe: su correo va como reply_to. */
   empresaId?: string;
   replyTo?: string;
+  /** Copia oculta de la respuesta para el propio negocio. */
+  bcc?: string | string[];
 }): Promise<EmailResult> {
   const html = buildTemplate("contacto_respuesta", {
     nombreRemitente: opts.nombreRemitente,
@@ -840,6 +848,7 @@ export async function enviarRespuestaContactoWeb(opts: {
     replyTo: opts.replyTo,
     empresaId: opts.empresaId,
     to: opts.emailRemitente,
+    bcc: opts.bcc,
     subject: `Re: ${opts.asunto}`,
     html,
   });
