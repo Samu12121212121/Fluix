@@ -79,6 +79,22 @@ jobs:
           npm run test:stripe
           npm run test:email
 
+      # Sin terminal, firebase-tools no aplica los valores por defecto de los
+      # parámetros NO secretos (defineString/defineBoolean de config/secretos.ts)
+      # y falla con «In non-interactive mode but have no value for...». Se
+      # escriben en el .env del proyecto a partir del propio código.
+      - name: Parámetros no secretos (.env)
+        working-directory: functions
+        run: |
+          node -e '
+            const m = require("./lib/config/secretos.js");
+            const l = Object.values(m)
+              .filter((p) => p && p.name && p.options && p.options.default !== undefined)
+              .map((p) => p.name + "=" + JSON.stringify(String(p.options.default)));
+            require("fs").writeFileSync(".env.planeaapp-4bea4", l.join("\n") + "\n");
+            console.log(l.map((x) => x.split("=")[0]).join(", "));
+          '
+
       - name: Desplegar
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
