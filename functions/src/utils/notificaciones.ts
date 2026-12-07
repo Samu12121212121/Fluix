@@ -8,6 +8,9 @@
 import * as admin from "firebase-admin";
 import { esActividad } from "./actividad";
 
+// Guard: el módulo puede cargarse antes de que index.ts llame initializeApp()
+if (!admin.apps.length) admin.initializeApp();
+
 const db      = admin.firestore();
 const messaging = admin.messaging();
 
