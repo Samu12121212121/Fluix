@@ -41,6 +41,7 @@ export {
 export { generarThumbnailCatalogo, scheduledAlertaPreciosAntiguos } from "./catalogoFunciones";
 export { scheduledAlertaCertificado };
 export { expirarFlashSlots, onNuevoFlashSlot };
+export { detectarEsquemaWeb } from "./esquemaCatalogos";
 export { verificarLoginIntento };
 export {
   onCitaCompletadaTrofeos,

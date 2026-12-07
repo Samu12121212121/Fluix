@@ -23,6 +23,7 @@ import '../../../services/contacto_web_service.dart';
 import 'tab_mensajes_contacto.dart';
 import 'tab_eventos_web.dart';
 import 'tab_catalogo_web.dart';
+import 'tab_catalogo_dinamico.dart';
 import 'tab_carta_web.dart';
 import 'tab_menu_semanal_web.dart';
 import '../../reservas/widgets/acceso_reservas_web.dart';
@@ -129,6 +130,7 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
       if (mounted) setState(() => _modulosWeb = m);
       if (m.isNotEmpty) _autoSeedModulosDetectados(m);
     });
+    unawaited(_escanearCatalogosSiToca());
     widget.volverAlHub?.addListener(_onVolverAlHub);
     _hubPageCtrl.addListener(() {
       if (!mounted) return;
@@ -193,6 +195,20 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
     );
   }
 
+  /// Lee en el servidor los catálogos de la web (y sus campos) una vez al día.
+  /// Cada catálogo aparece como sección «catalogo_dinamico» (web_secciones/cat_{id}).
+  Future<void> _escanearCatalogosSiToca() async {
+    if (widget.empresaId == _kNazariId) return; // Nazarí tiene su editor de libros
+    try {
+      final esquema = await FirebaseFirestore.instance
+          .collection('empresas').doc(widget.empresaId)
+          .collection('config_web').doc('esquema_catalogos').get();
+      final ts = (esquema.data()?['ts'] as Timestamp?)?.toDate();
+      if (ts != null && DateTime.now().difference(ts).inHours < 24) return;
+      await escanearCatalogosWeb(widget.empresaId);
+    } catch (_) {} // sin web, sin permisos (staff) o sin red: no bloquea el módulo
+  }
+
   /// Añade galería y menú semanal si no existen (idempotente para cuentas antiguas).
   Future<void> _asegurarSeccionesBase(
       CollectionReference<Map<String, dynamic>> col) async {
@@ -250,7 +266,7 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
         final tipo = (doc.data()['tipo'] as String? ?? '').toLowerCase();
         final activaActual = doc.data()['activa'] as bool? ?? true;
         // Tipos fijos que siempre están activos (Nazarí, PDFs, etc.)
-        const siempre = {'seleccion', 'plantillas_pdf', 'analytics', 'config'};
+        const siempre = {'seleccion', 'plantillas_pdf', 'analytics', 'config', 'catalogo_dinamico'};
         if (siempre.contains(tipo)) continue;
         final debeActiva = tiposDetectados.contains(tipo);
         if (activaActual != debeActiva) {
@@ -1179,6 +1195,11 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
             case 'plantillas_pdf':
               return _TabPlantillasPdfNazari(
                 empresaId: widget.empresaId, color: mod.color);
+            case 'catalogo_dinamico':
+              return TabCatalogoDinamico(
+                empresaId: widget.empresaId,
+                catalogoId: sec.catalogoId ?? seccionId.replaceFirst('cat_', ''),
+                nombre: sec.nombre, color: mod.color);
             default:
               return TabCatalogoWeb(
                 empresaId: widget.empresaId, svc: _svc, color: mod.color,
@@ -1313,6 +1334,13 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
             case 'reservas':      return _previewReservas(mod.color);
             case 'seleccion':   return _previewSeleccion(mod.color);
             case 'plantillas_pdf': return _previewPlantillasPdf(mod.color);
+            case 'catalogo_dinamico':
+              return StreamBuilder<int>(
+                stream: TabCatalogoDinamico.visibles(
+                    widget.empresaId, sec?.catalogoId ?? seccionId.replaceFirst('cat_', '')),
+                builder: (_, s) => _previewContador(
+                  label: 'Productos visibles', valor: '${s.data ?? 0}',
+                  sublabel: 'en la web', icon: Icons.grid_view_rounded, color: mod.color));
             default:            return _previewCatalogoScoped(mod.color, seccionId);
           }
         }
@@ -2062,6 +2090,11 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
                 });
             case 'plantillas_pdf':
               return _dot('Genera facturas y documentos PDF', const Color(0xFFDC2626));
+            case 'catalogo_dinamico':
+              return StreamBuilder<int>(
+                stream: TabCatalogoDinamico.visibles(
+                    widget.empresaId, sec.catalogoId ?? seccionId.replaceFirst('cat_', '')),
+                builder: (_, s) => _dot('${s.data ?? 0} productos visibles', mod.color));
             default:
               return StreamBuilder<List<Map<String, dynamic>>>(
                 stream: _svc.obtenerCatalogoWebSeccion(widget.empresaId, seccionId),
@@ -2552,6 +2585,8 @@ class _WebSeccionDin {
   final String tipo; // 'blog' | 'catalogo'
   final int orden;
   final bool activa;
+  /// Solo en tipo 'catalogo_dinamico': id del catálogo en la web (data-fluix-catalogo).
+  final String? catalogoId;
 
   const _WebSeccionDin({
     required this.id,
@@ -2559,6 +2594,7 @@ class _WebSeccionDin {
     required this.tipo,
     required this.orden,
     this.activa = true,
+    this.catalogoId,
   });
 
   factory _WebSeccionDin.fromDoc(DocumentSnapshot doc) {
@@ -2569,6 +2605,7 @@ class _WebSeccionDin {
       tipo:   (d['tipo'] as String? ?? 'blog').toLowerCase(),
       orden:  (d['orden'] as num?)?.toInt() ?? 0,
       activa: d['activa'] as bool? ?? true,
+      catalogoId: d['catalogo_id'] as String?,
     );
   }
 
@@ -2576,6 +2613,7 @@ class _WebSeccionDin {
     switch (tipo) {
       case 'blog':         return const Color(0xFF2563EB);
       case 'catalogo':     return const Color(0xFF6B1E2A);
+      case 'catalogo_dinamico': return const Color(0xFF9333EA);
       case 'agenda':       return const Color(0xFF1E4D6B);
       case 'noticias':     return const Color(0xFF059669);
       case 'entrevistas':  return const Color(0xFF7C3AED);
@@ -2593,6 +2631,7 @@ class _WebSeccionDin {
     switch (tipo) {
       case 'blog':         return Icons.article_rounded;
       case 'catalogo':     return Icons.menu_book_rounded;
+      case 'catalogo_dinamico': return Icons.grid_view_rounded;
       case 'agenda':       return Icons.event_rounded;
       case 'noticias':     return Icons.newspaper_rounded;
       case 'entrevistas':  return Icons.record_voice_over_rounded;
@@ -2610,6 +2649,7 @@ class _WebSeccionDin {
     switch (tipo) {
       case 'blog':         return 'Entradas y artículos\nde $nombre';
       case 'catalogo':     return 'Catálogo de\n$nombre';
+      case 'catalogo_dinamico': return 'Productos con los campos\nde tu web';
       case 'agenda':       return 'Próximos eventos\ny presentaciones';
       case 'noticias':     return 'Crónicas y actualidad\neditoriales';
       case 'entrevistas':  return 'Entrevistas a autores\ny protagonistas';

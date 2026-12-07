@@ -443,6 +443,7 @@ class ContenidoWebService {
     'campo', 'id', 'item', 'lista', 'plantilla', 'limite', 'ratio',
     'min-width', 'titulo', 'texto', 'post-id', 'libro-del-mes',
     'pagina', 'gdpr', 'item-id', 'card', 'blog-card',
+    'catalogo-nombre', 'etiqueta', 'tipo', 'opciones',
   };
 
   /// Devuelve los nombres de módulos data-fluix-* detectados en la web
@@ -1139,6 +1140,7 @@ messaging.onBackgroundMessage(function(payload) {
     if(campo==="categoria"&&item.categorias&&item.categorias.length){v=item.categorias.join(", ");}
     if(v===undefined||v===null){if(tag==="img")ce.style.display="none";return;}
     if(campo==="fecha"){ce.textContent=fmtFecha(v);return;}
+    if(typeof v==="boolean"){ce.textContent=v?"Sí":"No";return;}
     if(tag==="img"){ce.src=v||"";ce.style.display=v?"":"none";return;}
     if(tag==="a"){ce.href=v||"#";return;}
     if(Array.isArray(v)){ce.textContent=v.map(function(a){return typeof a==="object"?a.nombre||"":String(a);}).filter(Boolean).join(", ");return;}
@@ -1245,10 +1247,14 @@ messaging.onBackgroundMessage(function(payload) {
   function modCatalogo(){
     document.querySelectorAll("[data-fluix-catalogo]").forEach(function(el){
       var limite=parseInt(fcfg(el,"limite","50")),cat=fcfg(el,"categoria",""),tpl=el.querySelector("template[data-fluix-item]");
+      // data-fluix-catalogo="motos" → solo ese catálogo; sin valor → los productos sin catálogo
+      var catId=(el.getAttribute("data-fluix-catalogo")||"").trim().toLowerCase();
       db.collection("empresas").doc(EMPRESA).collection("catalogo_web").where("activo","==",true).onSnapshot(function(snap){
         var items=[];
         snap.forEach(function(doc){
           var d=doc.data();d.id=doc.id;
+          var dCat=d.catalogo_id||"general";
+          if(dCat!==(catId||"general"))return;
           if(cat){
             var cats=(d.categorias&&d.categorias.length)
               ?d.categorias.map(function(c){return String(c).trim().toLowerCase();})

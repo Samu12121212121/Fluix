@@ -78,6 +78,7 @@ jobs:
           npm run test:reservas
           npm run test:stripe
           npm run test:email
+          npm run test:catalogos
 
       # Sin terminal, firebase-tools no aplica los valores por defecto de los
       # parámetros NO secretos (defineString/defineBoolean de config/secretos.ts)
