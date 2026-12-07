@@ -125,6 +125,35 @@ class ContactoWebService {
     });
   }
 
+  /// Pasar a «Respondidos» sin enviar email (mensajes que no se van a contestar).
+  /// No guarda `respuesta`, así que onMensajeContactoRespondido no envía nada.
+  Future<void> marcarRespondidoSinEmail(String empresaId, String mensajeId) async {
+    await _firestore
+        .collection('empresas')
+        .doc(empresaId)
+        .collection('contacto_web')
+        .doc(mensajeId)
+        .update({
+      'respondido': true,
+      'respondido_sin_email': true,
+      'fecha_respuesta': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Devolver a pendientes un mensaje marcado como respondido sin email.
+  Future<void> devolverAPendientes(String empresaId, String mensajeId) async {
+    await _firestore
+        .collection('empresas')
+        .doc(empresaId)
+        .collection('contacto_web')
+        .doc(mensajeId)
+        .update({
+      'respondido': false,
+      'respondido_sin_email': FieldValue.delete(),
+      'fecha_respuesta': FieldValue.delete(),
+    });
+  }
+
   /// Eliminar mensaje
   Future<void> eliminarMensaje(String empresaId, String mensajeId) async {
     await _firestore

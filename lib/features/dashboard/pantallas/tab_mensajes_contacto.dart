@@ -463,6 +463,58 @@ class _SheetDetalleMensajeState extends State<_SheetDetalleMensaje> {
     }
   }
 
+  /// Respondido sin email: está en «Respondidos» pero no hay respuesta guardada.
+  bool get _sinEmail =>
+      _respondido && (widget.mensaje.respuesta ?? '').trim().isEmpty;
+
+  Future<void> _marcarRespondido() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Marcar como respondido'),
+        content: const Text(
+            'El mensaje pasará a «Respondidos» sin enviar ningún email al remitente.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Marcar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ContactoWebService()
+          .marcarRespondidoSinEmail(widget.empresaId, widget.mensaje.id);
+      if (!mounted) return;
+      widget.onRespondido?.call();
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Mensaje movido a Respondidos')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _devolverAPendientes() async {
+    try {
+      await ContactoWebService()
+          .devolverAPendientes(widget.empresaId, widget.mensaje.id);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   Future<void> _eliminar() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -643,7 +695,9 @@ class _SheetDetalleMensajeState extends State<_SheetDetalleMensaje> {
                   Icon(Icons.reply, size: 16, color: c),
                   const SizedBox(width: 6),
                   Text(
-                    _respondido ? 'Respuesta enviada' : 'Responder',
+                    _sinEmail
+                        ? 'Marcado como respondido'
+                        : (_respondido ? 'Respuesta enviada' : 'Responder'),
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -692,7 +746,7 @@ class _SheetDetalleMensajeState extends State<_SheetDetalleMensaje> {
                 const SizedBox(height: 10),
               ],
 
-              TextField(
+              if (!_sinEmail) TextField(
                 controller: _respCtrl,
                 maxLines: 5,
                 readOnly: _respondido,
@@ -740,6 +794,22 @@ class _SheetDetalleMensajeState extends State<_SheetDetalleMensaje> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _enviando ? null : _marcarRespondido,
+                      icon: const Icon(Icons.mark_email_read_outlined, size: 18),
+                      label: const Text('Marcar como respondido (sin email)'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF059669),
+                        side: const BorderSide(color: Color(0xFF059669)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
                   // WhatsApp reply si hay teléfono
                   if (msg.telefono != null && msg.telefono!.isNotEmpty) ...[
                     const SizedBox(height: 8),
@@ -767,6 +837,32 @@ class _SheetDetalleMensajeState extends State<_SheetDetalleMensaje> {
                       ),
                     ),
                   ],
+                ])
+              else if (_sinEmail)
+                Column(children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.grey[100],
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.grey[300]!),
+                    ),
+                    child: const Row(children: [
+                      Icon(Icons.mark_email_read_outlined, color: Colors.grey, size: 18),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text('Marcado como respondido sin enviar email',
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: _devolverAPendientes,
+                    icon: const Icon(Icons.undo_rounded, size: 18),
+                    label: const Text('Devolver a pendientes'),
+                  ),
                 ])
               else
                 Container(
