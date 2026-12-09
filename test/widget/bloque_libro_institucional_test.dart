@@ -30,6 +30,8 @@ void main() {
               onPaginas: onPaginas ?? (_) {},
               contraportada: null,
               onContraportada: (_) {},
+              portada: null,
+              onPortada: (_) {},
             ),
           ),
         ),
@@ -44,9 +46,10 @@ void main() {
     expect(valor, isTrue);
   });
 
-  testWidgets('encendido: institución, páginas y contraportada', (t) async {
+  testWidgets('encendido: institución, portada, contraportada y páginas', (t) async {
     await t.pumpWidget(montar(institucional: true));
     expect(find.text('Institución que lo encarga'), findsOneWidget);
+    expect(find.text('Subir portada'), findsOneWidget);
     expect(find.text('Páginas para hojear'), findsOneWidget);
     expect(find.text('Añadir páginas'), findsOneWidget);
     expect(find.text('Subir contraportada'), findsOneWidget);

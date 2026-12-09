@@ -1002,6 +1002,8 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
               onPaginas: (l) => setState(() => _paginasMuestra = l),
               contraportada: _contraportada,
               onContraportada: (u) => setState(() => _contraportada = u),
+              portada: _imagenUrl,
+              onPortada: (u) => setState(() => _imagenUrl = u),
             )),
             const SizedBox(height: 10),
             _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

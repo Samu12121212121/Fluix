@@ -9,7 +9,8 @@ import '../../../services/contenido_web_service.dart';
 ///   paginas_muestra    [url] en orden — páginas que se hojean en la web
 ///   contraportada_url  url — última cara del libro 3D
 ///
-/// La portada es la imagen principal del libro. La web (ficha del libro)
+/// La portada es la imagen principal del libro (`imagen_url`): aquí se puede
+/// subir también para tener las tres cosas juntas. La web (ficha del libro)
 /// monta con todo esto un libro que se abre y se hojea.
 class BloqueLibroInstitucional extends StatefulWidget {
   final String empresaId;
@@ -22,6 +23,8 @@ class BloqueLibroInstitucional extends StatefulWidget {
   final ValueChanged<List<String>> onPaginas;
   final String? contraportada;
   final ValueChanged<String?> onContraportada;
+  final String? portada;
+  final ValueChanged<String?> onPortada;
 
   const BloqueLibroInstitucional({
     super.key,
@@ -35,6 +38,8 @@ class BloqueLibroInstitucional extends StatefulWidget {
     required this.onPaginas,
     required this.contraportada,
     required this.onContraportada,
+    required this.portada,
+    required this.onPortada,
   });
 
   @override
@@ -43,8 +48,12 @@ class BloqueLibroInstitucional extends StatefulWidget {
 
 class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
   static const _carpeta = 'catalogo_web/muestra';
+  // Las páginas se leen en la web: más resolución que una foto normal.
+  static const double _ladoPagina = 1800;
   bool _subiendoPaginas = false;
   bool _subiendoContra = false;
+  bool _subiendoPortada = false;
+  String _progreso = '';
 
   void _aviso(String texto, {bool error = false}) {
     if (!mounted) return;
@@ -56,9 +65,15 @@ class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
   }
 
   Future<void> _anadirPaginas() async {
-    setState(() => _subiendoPaginas = true);
+    setState(() { _subiendoPaginas = true; _progreso = ''; });
     try {
-      final urls = await widget.svc.subirMultiplesImagenes(widget.empresaId, _carpeta);
+      final urls = await widget.svc.subirMultiplesImagenes(
+        widget.empresaId, _carpeta,
+        maxLado: _ladoPagina,
+        onProgreso: (hechas, total) {
+          if (mounted) setState(() => _progreso = '$hechas/$total');
+        },
+      );
       if (urls.isEmpty) return;
       widget.onPaginas([...widget.paginas, ...urls]);
       _aviso('${urls.length} página${urls.length == 1 ? '' : 's'} añadida${urls.length == 1 ? '' : 's'}');
@@ -72,12 +87,26 @@ class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
   Future<void> _subirContraportada() async {
     setState(() => _subiendoContra = true);
     try {
-      final url = await widget.svc.subirImagenDesdeGaleria(widget.empresaId, _carpeta);
+      final url = await widget.svc.subirImagenDesdeGaleria(
+          widget.empresaId, _carpeta, maxLado: _ladoPagina);
       if (url != null) widget.onContraportada(url);
     } catch (e) {
       _aviso('Error al subir: $e', error: true);
     } finally {
       if (mounted) setState(() => _subiendoContra = false);
+    }
+  }
+
+  Future<void> _subirPortada() async {
+    setState(() => _subiendoPortada = true);
+    try {
+      final url = await widget.svc.subirImagenDesdeGaleria(
+          widget.empresaId, 'catalogo_web', maxLado: _ladoPagina);
+      if (url != null) widget.onPortada(url);
+    } catch (e) {
+      _aviso('Error al subir: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _subiendoPortada = false);
     }
   }
 
@@ -122,8 +151,28 @@ class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
         ),
         const Divider(height: 1),
         const SizedBox(height: 10),
+        _titulo('Libro para hojear',
+            'En la web se ve como un libro que se abre: portada, páginas y contraportada.'),
+        const SizedBox(height: 10),
+        Wrap(spacing: 24, runSpacing: 12, children: [
+          _tapa(
+            nombre: 'Portada',
+            url: widget.portada,
+            subiendo: _subiendoPortada,
+            onSubir: _subirPortada,
+            onQuitar: () => widget.onPortada(null),
+          ),
+          _tapa(
+            nombre: 'Contraportada',
+            url: widget.contraportada,
+            subiendo: _subiendoContra,
+            onSubir: _subirContraportada,
+            onQuitar: () => widget.onContraportada(null),
+          ),
+        ]),
+        const SizedBox(height: 16),
         _titulo('Páginas para hojear',
-            'La portada es la imagen del libro. Añade las páginas en orden; puedes moverlas con las flechas.'),
+            'Puedes elegir varias a la vez. Se añaden en orden; muévelas con las flechas.'),
         const SizedBox(height: 8),
         if (widget.paginas.isNotEmpty)
           SizedBox(
@@ -138,29 +187,11 @@ class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
         const SizedBox(height: 6),
         _botonSubir(
           subiendo: _subiendoPaginas,
+          textoSubiendo: _progreso.isEmpty ? 'Subiendo…' : 'Subiendo $_progreso…',
           texto: widget.paginas.isEmpty ? 'Añadir páginas' : 'Añadir más páginas',
           icono: Icons.add_photo_alternate_outlined,
           onTap: _anadirPaginas,
         ),
-        const SizedBox(height: 14),
-        _titulo('Contraportada', 'La parte de atrás del libro: es lo último que se ve al cerrarlo.'),
-        const SizedBox(height: 8),
-        Row(children: [
-          _imagen(widget.contraportada, 66, 92),
-          const SizedBox(width: 12),
-          _botonSubir(
-            subiendo: _subiendoContra,
-            texto: widget.contraportada == null ? 'Subir contraportada' : 'Cambiar',
-            icono: Icons.upload_rounded,
-            onTap: _subirContraportada,
-          ),
-          if (widget.contraportada != null)
-            TextButton(
-              onPressed: () => widget.onContraportada(null),
-              style: TextButton.styleFrom(foregroundColor: Colors.red),
-              child: const Text('Quitar', style: TextStyle(fontSize: 12)),
-            ),
-        ]),
         const SizedBox(height: 10),
       ],
     ]);
@@ -234,14 +265,40 @@ class _BloqueLibroInstitucionalState extends State<BloqueLibroInstitucional> {
     child: Icon(Icons.menu_book_outlined, color: widget.color.withValues(alpha: 0.4)),
   );
 
+  Widget _tapa({required String nombre, required String? url, required bool subiendo,
+      required VoidCallback onSubir, required VoidCallback onQuitar}) {
+    final hay = url != null && url.isNotEmpty;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      _imagen(url, 66, 92),
+      const SizedBox(width: 10),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(nombre, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        _botonSubir(
+          subiendo: subiendo,
+          texto: hay ? 'Cambiar' : 'Subir ${nombre.toLowerCase()}',
+          icono: Icons.upload_rounded,
+          onTap: onSubir,
+        ),
+        if (hay)
+          TextButton(
+            onPressed: onQuitar,
+            style: TextButton.styleFrom(foregroundColor: Colors.red,
+                padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 32)),
+            child: const Text('Quitar', style: TextStyle(fontSize: 12)),
+          ),
+      ]),
+    ]);
+  }
+
   Widget _botonSubir({required bool subiendo, required String texto,
-      required IconData icono, required VoidCallback onTap}) =>
+      required IconData icono, required VoidCallback onTap, String textoSubiendo = 'Subiendo…'}) =>
       OutlinedButton.icon(
         onPressed: subiendo ? null : onTap,
         icon: subiendo
             ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2))
             : Icon(icono, size: 15),
-        label: Text(subiendo ? 'Subiendo…' : texto, style: const TextStyle(fontSize: 12)),
+        label: Text(subiendo ? textoSubiendo : texto, style: const TextStyle(fontSize: 12)),
         style: OutlinedButton.styleFrom(
           foregroundColor: widget.color,
           side: BorderSide(color: widget.color),
