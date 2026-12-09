@@ -407,38 +407,8 @@ export const generarSitemap = onRequest(
 export const publicarBlogsProgramados = onSchedule(
   { schedule: "*/10 * * * *", timeZone: "Europe/Madrid", region: REGION },
   async (_event) => {
-    const ahora = admin.firestore.Timestamp.now();
-
-    const snap = await db
-      .collectionGroup("blog")
-      .where("estado", "==", "programado")
-      .where("fecha_publicacion", "<=", ahora)
-      .get();
-
-    if (snap.empty) return;
-
-    const batchSize = 500;
-    let batch = db.batch();
-    let ops = 0;
-    let total = 0;
-
-    for (const doc of snap.docs) {
-      batch.update(doc.ref, {
-        estado: "publicado",
-        publicada: true,
-        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      ops++;
-      total++;
-      if (ops === batchSize) {
-        await batch.commit();
-        batch = db.batch();
-        ops = 0;
-      }
-    }
-    if (ops > 0) await batch.commit();
-
-    console.log(`publicarBlogsProgramados: ${total} blog(s) publicado(s)`);
+    const total = await publicarEntradasVencidas();
+    if (total > 0) console.log(`publicarBlogsProgramados: ${total} blog(s) publicado(s)`);
   }
 );
 
@@ -3326,6 +3296,7 @@ export const scheduledAlertaCobertura = onSchedule(
 
 import * as https from "https";
 import * as http from "http";
+import { publicarEntradasVencidas } from "./schedulerBlog";
 
 /**
  * Descarga un archivo desde una URL (Firebase Storage URL firmada).

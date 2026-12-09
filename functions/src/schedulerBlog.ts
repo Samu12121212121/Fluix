@@ -5,10 +5,9 @@ import { logger } from "firebase-functions/v2";
 // ═══════════════════════════════════════════════════════════════════════════════
 // SCHEDULER: Publicar posts programados
 //
-// Ejecuta cada 15 minutos. Busca entradas de blog con:
-//   - estado == "programado"
-//   - fecha_publicacion <= ahora
-// Y las cambia a estado "publicado" con publicada: true.
+// Ejecuta cada 15 minutos. Busca entradas de blog con estado "programado"
+// cuya fecha_publicacion (Timestamp o texto ISO) ya pasó, y las cambia a
+// estado "publicado" con publicada: true.
 //
 // Firestore: empresas/{empresaId}/blog/{entradaId}
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -64,6 +63,67 @@ export const desactivarPreventaPasada = onSchedule(
   }
 );
 
+// Convierte fecha_publicacion (Timestamp, Date o texto ISO) a milisegundos.
+// El editor de la app guardaba la fecha como texto ISO; por eso no se puede
+// filtrar por fecha en la consulta y se compara aquí.
+function fechaMs(v: unknown): number | null {
+  if (v == null) return null;
+  if (v instanceof admin.firestore.Timestamp) return v.toMillis();
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === "string") {
+    const ms = Date.parse(v);
+    return isNaN(ms) ? null : ms;
+  }
+  const t = v as { toMillis?: () => number };
+  return typeof t.toMillis === "function" ? t.toMillis() : null;
+}
+
+/**
+ * Publica las entradas de blog con estado "programado" cuya fecha ya llegó.
+ * Solo filtra por estado en la consulta (índice simple, sin índice compuesto)
+ * y deja fecha_publicacion siempre como Timestamp para que el orden del blog
+ * sea correcto.
+ */
+export async function publicarEntradasVencidas(): Promise<number> {
+  const db = admin.firestore();
+  const ahora = admin.firestore.Timestamp.now();
+  const empresasSnap = await db.collection("empresas").get();
+  let total = 0;
+
+  for (const empresaDoc of empresasSnap.docs) {
+    const snap = await empresaDoc.ref.collection("blog")
+      .where("estado", "==", "programado")
+      .get();
+    if (snap.empty) continue;
+
+    let batch = db.batch();
+    let ops = 0;
+    for (const doc of snap.docs) {
+      const d = doc.data();
+      if (d.eliminado === true) continue;
+      const ms = fechaMs(d.fecha_publicacion);
+      if (ms == null || ms > ahora.toMillis()) continue;
+      batch.update(doc.ref, {
+        estado: "publicado",
+        publicada: true,
+        fecha_publicacion: admin.firestore.Timestamp.fromMillis(ms),
+        fecha_publicado_real: ahora,
+        fecha_actualizacion: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      logger.info(`✅ Publicando: ${empresaDoc.id}/${doc.id} — "${d.titulo}"`);
+      ops++;
+      total++;
+      if (ops === 450) {
+        await batch.commit();
+        batch = db.batch();
+        ops = 0;
+      }
+    }
+    if (ops > 0) await batch.commit();
+  }
+  return total;
+}
+
 export const publicarPostsProgramados = onSchedule(
   {
     schedule: "every 15 minutes",
@@ -72,55 +132,9 @@ export const publicarPostsProgramados = onSchedule(
     memory: "256MiB",
   },
   async () => {
-    const db = admin.firestore();
-    const ahora = admin.firestore.Timestamp.now();
-
-    logger.info("⏰ Scheduler publicarPostsProgramados — ejecutando", {
-      ahora: ahora.toDate().toISOString(),
-    });
-
     try {
-      // Buscar todas las empresas (solo las que tienen blog activo)
-      const empresasSnap = await db.collection("empresas").get();
-
-      let totalPublicados = 0;
-
-      for (const empresaDoc of empresasSnap.docs) {
-        const empresaId = empresaDoc.id;
-
-        // Buscar posts programados cuya fecha ya pasó
-        const postsSnap = await db
-          .collection("empresas")
-          .doc(empresaId)
-          .collection("blog")
-          .where("estado", "==", "programado")
-          .where("eliminado", "==", false)
-          .where("fecha_publicacion", "<=", ahora)
-          .get();
-
-        if (postsSnap.empty) continue;
-
-        logger.info(
-          `📋 Empresa ${empresaId}: ${postsSnap.size} post(s) programados para publicar`
-        );
-
-        const batch = db.batch();
-
-        for (const postDoc of postsSnap.docs) {
-          batch.update(postDoc.ref, {
-            estado: "publicado",
-            publicada: true,
-            fecha_publicado_real: ahora,
-          });
-
-          logger.info(`✅ Publicando: ${postDoc.id} — "${postDoc.data().titulo}"`);
-          totalPublicados++;
-        }
-
-        await batch.commit();
-      }
-
-      logger.info(`✅ Scheduler completado — ${totalPublicados} post(s) publicados`);
+      const total = await publicarEntradasVencidas();
+      logger.info(`✅ publicarPostsProgramados — ${total} post(s) publicados`);
     } catch (error) {
       logger.error("❌ Error en publicarPostsProgramados:", error);
       throw error;

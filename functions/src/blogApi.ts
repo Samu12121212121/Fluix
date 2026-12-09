@@ -95,8 +95,8 @@ function buildJsonLd(entry: FirebaseFirestore.DocumentData, empresaData: Firebas
     "headline": entry.titulo ?? "",
     "description": entry.resumen ?? "",
     "image": entry.imagen_url ?? "",
-    "datePublished": entry.fecha_publicacion ?? "",
-    "dateModified": entry.fecha_actualizacion ?? entry.fecha_publicacion ?? "",
+    "datePublished": isoFecha(entry.fecha_publicacion) ?? "",
+    "dateModified": isoFecha(entry.fecha_actualizacion) ?? isoFecha(entry.fecha_publicacion) ?? "",
     "author": {
       "@type": "Person",
       "name": entry.autor || empresaData.nombre || "",
@@ -124,6 +124,17 @@ function buildJsonLd(entry: FirebaseFirestore.DocumentData, empresaData: Firebas
 //   - json_ld (schema.org Article object)
 //   - etiquetas (array), categoria (nombre legible)
 // ═══════════════════════════════════════════════════════════════════════════════
+
+// fecha_publicacion puede ser Timestamp (programados, BlogPost) o texto ISO
+// (editor antiguo). La API devuelve siempre texto ISO.
+function isoFecha(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v === "string") return v;
+  const t = v as { toDate?: () => Date };
+  if (typeof t.toDate === "function") return t.toDate().toISOString();
+  if (v instanceof Date) return v.toISOString();
+  return null;
+}
 
 export const getBlogEntry = onRequest(
   { region: REGION, cors: true },
@@ -208,7 +219,7 @@ export const getBlogEntry = onRequest(
           contenido_html:    contenidoHtml,
           imagen_url:        entry.imagen_url ?? null,
           autor:             entry.autor      ?? "",
-          fecha_publicacion: entry.fecha_publicacion ?? null,
+          fecha_publicacion: isoFecha(entry.fecha_publicacion),
           etiquetas:         (entry.etiquetas as string[]) ?? [],
           categoria:         categoriaNombre,
           destacado:         entry.destacado  ?? false,
@@ -301,7 +312,7 @@ export const getBlogLista = onRequest(
           resumen:           e.resumen    ?? "",
           imagen_url:        e.imagen_url ?? null,
           autor:             e.autor      ?? "",
-          fecha_publicacion: e.fecha_publicacion ?? null,
+          fecha_publicacion: isoFecha(e.fecha_publicacion),
           etiquetas:         (e.etiquetas as string[]) ?? [],
           destacado:         e.destacado  ?? false,
           visitas:           e.visitas    ?? 0,

@@ -1922,19 +1922,23 @@ messaging.onBackgroundMessage(function(payload) {
     } else {
       data['contenido_html'] = '';
     }
+    // Siempre Timestamp: los programadores de Cloud Functions comparan con
+    // Timestamp y el blog ordena por este campo (texto y Timestamp no se mezclan).
+    data['fecha_publicacion'] = Timestamp.fromDate(entrada.fechaPublicacion);
     if (entrada.id.isEmpty) {
       data['fecha_creacion'] = FieldValue.serverTimestamp();
     } else {
       final existing = await _guardarVersionAnterior(empresaId, entrada.id);
-      // Preservar fecha_publicacion original para no alterar el orden al editar
-      if (existing?['fecha_publicacion'] != null) {
-        data['fecha_publicacion'] = existing!['fecha_publicacion'];
+      // Preservar la fecha original de una entrada ya publicada para no
+      // alterar el orden al editarla. Las programadas usan la fecha elegida.
+      final previa = existing?['fecha_publicacion'];
+      if (previa != null && entrada.estado != EstadoBlog.programado) {
+        data['fecha_publicacion'] = previa is String
+            ? Timestamp.fromDate(DateTime.tryParse(previa) ?? entrada.fechaPublicacion)
+            : previa;
       }
     }
     data['fecha_actualizacion'] = FieldValue.serverTimestamp();
-    if (data['fecha_publicacion'] == null) {
-      data['fecha_publicacion'] = Timestamp.fromDate(entrada.fechaPublicacion);
-    }
     final ref = _blogCol(empresaId).doc(entrada.id.isEmpty ? null : entrada.id);
     await ref.set(data, SetOptions(merge: true));
     unawaited(_bumpWebVersion(empresaId, 'blog'));

@@ -218,7 +218,7 @@ class DatosDemoWebService {
       final p = posts[i];
       put('blog', 'demo_post_${i + 1}', {
         'titulo': p['titulo'], 'slug': p['slug'], 'resumen': p['resumen'],
-        'contenido': _markdown(p['contenido']!), 'contenido_html': p['contenido'], 'imagen_url': _img(p['img']!, 1200), 'imagenes': <String>[],
+        'contenido': markdownDesdeHtml(p['contenido']!), 'contenido_html': p['contenido'], 'imagen_url': _img(p['img']!, 1200), 'imagenes': <String>[],
         'estado': 'publicado', 'publicada': true,
         'fecha_publicacion': ahora.subtract(Duration(days: i * 4)).toIso8601String(),
         'etiquetas': <String>[], 'autor': 'Equipo Fluix', 'categoria_id': '',
@@ -229,7 +229,7 @@ class DatosDemoWebService {
   }
 
   /// Versión en texto (markdown sencillo) del HTML, para el editor de la app.
-  static String _markdown(String html) => html
+  static String markdownDesdeHtml(String html) => html
       .replaceAll(RegExp(r'<h2>'), '\n\n## ')
       .replaceAll(RegExp(r'</h2>'), '\n\n')
       .replaceAll(RegExp(r'<li>'), '\n- ')
@@ -242,11 +242,11 @@ class DatosDemoWebService {
     {
       'slug': 'verifactu-aplazamiento-2028', 'tipo': 'noticia', 'img': '1554224155-6726b3ff858f',
       'titulo': 'VeriFactu se aplaza a octubre de 2028: qué cambia y qué no',
-      'resumen': 'Hacienda ha anunciado que retrasa VeriFactu a octubre de 2028, pero hasta que salga en el BOE siguen las fechas de 2027.',
+      'resumen': 'El BOE del 25 de noviembre de 2026 retrasa VeriFactu: las fechas de 2027 desaparecen y el nuevo límite es el 6 de octubre de 2028.',
       'contenido': '<p>VeriFactu es el sistema de la Agencia Tributaria para que las facturas que emite un programa no se puedan modificar sin dejar rastro. Cada factura lleva una huella encadenada con la anterior y un código QR que el cliente puede comprobar.</p>'
-          '<h2>Lo que ha anunciado Hacienda</h2><p>El 5 de octubre de 2026 el Ministerio de Hacienda anunció que retrasará VeriFactu hasta <strong>octubre de 2028</strong>, para que coincida con la factura electrónica obligatoria entre empresas.</p>'
-          '<h2>Lo que dice hoy el BOE</h2><ul><li><strong>Sociedades</strong> (impuesto de sociedades): desde el <strong>1 de enero de 2027</strong>.</li><li><strong>Autónomos</strong> y resto de contribuyentes: desde el <strong>1 de julio de 2027</strong>.</li></ul><p>Hasta que el aplazamiento se publique en el BOE, estas son las fechas que cuentan.</p>'
-          '<h2>Qué tienes que hacer</h2><p>Usar un programa de facturación o un TPV que cumpla el reglamento. Con el aplazamiento hay más margen, pero no conviene dejarlo para el último mes.</p>'
+          '<h2>Lo que ha cambiado</h2><p>El Real Decreto-ley 43/2026, publicado en el BOE el 25 de noviembre de 2026, aplaza la obligación hasta el <strong>6 de octubre de 2028</strong>, la misma fecha en que pymes y autónomos tendrán que emitir factura electrónica entre empresas.</p>'
+          '<h2>Las fechas que ya no cuentan</h2><ul><li><strong>Sociedades</strong>: 1 de enero de 2027.</li><li><strong>Autónomos</strong> y resto de contribuyentes: 1 de julio de 2027.</li></ul><p>Como todo real decreto-ley, el Congreso tiene que convalidarlo en los 30 días siguientes a su publicación.</p>'
+          '<h2>Qué tienes que hacer</h2><p>Usar un programa de facturación o un TPV que cumpla el reglamento. Hay más margen, pero no conviene dejarlo para el último mes.</p>'
           '<p>Con Fluix, el TPV y la facturación ya generan las facturas con huella, QR y envío a la Agencia Tributaria.</p>',
     },
     {
