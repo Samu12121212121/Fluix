@@ -173,6 +173,10 @@ dependencies:
 
     # Editor WYSIWYG (Word-like)
     flutter_quill: ^11.5.0
+    # Blog: HTML de los artículos (vista previa, limpieza e importación) y Markdown → HTML
+    html: ^0.15.6
+    markdown: ^7.3.0
+    flutter_quill_delta_from_html: ^1.5.3
 
 dev_dependencies:
     flutter_test:

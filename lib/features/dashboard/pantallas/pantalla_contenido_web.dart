@@ -31,6 +31,8 @@ import 'tab_archivo_historico.dart';
 import 'pantalla_editor_blog.dart';
 import 'pantalla_categorias_blog.dart';
 import 'pantalla_editor_word.dart';
+import 'blog/blog_campos.dart' show fechaHoraLegible;
+import 'blog/blog_importar.dart';
 import 'tab_analytics_web.dart';
 import 'pantalla_items_seccion.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
@@ -621,7 +623,7 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
     'editar_seccion'    => sv.seccion != null ? 'Editar sección' : 'Nueva sección',
     'items_seccion'     => sv.seccion?.nombre ?? 'Items',
     'eventos_seccion'   => sv.seccion?.nombre ?? 'Eventos',
-    'editar_blog'       => sv.entrada != null ? 'Editar entrada' : 'Nueva entrada',
+    'editar_blog'       => (sv.entrada?.id ?? '').isNotEmpty ? 'Editar entrada' : 'Nueva entrada',
     'editar_blog_clasico' => 'Editor clásico',
     'editar_catalogo'   => sv.itemCatalogo != null ? 'Editar producto' : 'Nuevo producto',
     _                   => 'Editar',

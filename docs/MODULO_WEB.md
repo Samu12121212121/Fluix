@@ -182,7 +182,7 @@ Analytics/Pixel, etiquetas SEO de la portada, formulario de contacto configurabl
 | Carta (`tab_carta_web`) | `carta_web` (y copia a sección con `sincronizarCartaASeccion`) | ✅ `data-fluix-carta` |
 | Menú semanal (`tab_menu_semanal_web`) | `menu_semanal`, `menu_plantillas` | ✅ `data-fluix-menu-semanal` y popup |
 | Galería (`pantalla_contenido_web_galeria`) | `galeria_web` + Storage | ✅ `data-fluix-galeria` |
-| Blog / noticias / entrevistas (`pantalla_contenido_web_blog`, `pantalla_editor_word`, `pantalla_editor_blog`; categorías en `pantalla_categorias_blog`, botón «Categorías» del listado o «Nueva categoría…» en el editor) | `blog`, `blog_categorias` | ✅ `data-fluix-blog(-post)`, `data-fluix-blog-categorias`; programados vía scheduler |
+| Blog / noticias / entrevistas (`pantalla_contenido_web_blog`, `pantalla_editor_word`, `pantalla_editor_blog`; categorías en la ventana emergente `mostrarCategoriasBlog` de `pantalla_categorias_blog`, desde el botón «Categorías» del listado o el campo Categoría de «Configurar»; importar artículo preparado (JSON) y modo HTML en `blog/`) | `blog`, `blog_categorias` | ✅ `data-fluix-blog(-post)`, `data-fluix-blog-categorias`; programados vía scheduler |
 | Catálogo (`tab_catalogo_web`) | `catalogo_web` | ✅ `data-fluix-catalogo(-detalle)`; Stripe opcional |
 | Eventos (`tab_eventos_web`) | `eventos` | ✅ `data-fluix-agenda(-detalle)` |
 | Autores (`pantalla_contenido_web_autores`) | `autores`, `configuracion/orden_autores` | ✅ `data-fluix-autores` |

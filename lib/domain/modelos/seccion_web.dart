@@ -583,6 +583,26 @@ class CategoriaBlog {
       );
 }
 
+// ── Pregunta frecuente de un artículo ───────────────────────────────────────
+class PreguntaBlog {
+  final String pregunta;
+  final String respuesta;
+  const PreguntaBlog({required this.pregunta, required this.respuesta});
+
+  bool get valida => pregunta.trim().isNotEmpty && respuesta.trim().isNotEmpty;
+
+  Map<String, String> toMap() =>
+      {'pregunta': pregunta.trim(), 'respuesta': respuesta.trim()};
+
+  static List<PreguntaBlog> listaDesde(dynamic v) {
+    if (v is! List) return const [];
+    return v.whereType<Map>().map((m) => PreguntaBlog(
+          pregunta: '${m['pregunta'] ?? ''}',
+          respuesta: '${m['respuesta'] ?? ''}',
+        )).where((f) => f.valida).toList();
+  }
+}
+
 // ── Entrada de Blog ───────────────────────────────────────────────────────────
 class EntradaBlog {
   final String id;
@@ -617,6 +637,10 @@ class EntradaBlog {
   // Vínculos explícitos a colecciones del catálogo editorial
   final String? autorId;   // ID en colección /autores
   final String? libroId;   // ID en colección /libros
+  // Texto alternativo de la imagen destacada (accesibilidad y Google Imágenes)
+  final String imagenAlt;
+  // Preguntas frecuentes: la web las publica como datos FAQPage para Google
+  final List<PreguntaBlog> faq;
 
   const EntradaBlog({
     required this.id,
@@ -644,6 +668,8 @@ class EntradaBlog {
     this.audioUrl,
     this.autorId,
     this.libroId,
+    this.imagenAlt = '',
+    this.faq = const [],
   });
 
   // Compatibilidad con código legacy que usa .publicada
@@ -691,6 +717,8 @@ class EntradaBlog {
       audioUrl:            m['audio_url'] as String?,
       autorId:             m['autor_id'] as String?,
       libroId:             m['libro_id'] as String?,
+      imagenAlt:           m['imagen_alt'] as String? ?? '',
+      faq:                 PreguntaBlog.listaDesde(m['faq']),
     );
   }
 
@@ -703,7 +731,7 @@ class EntradaBlog {
     'imagenes':           imagenes,
     'estado':             estado.id,
     'publicada':          estado == EstadoBlog.publicado,
-    'fecha_publicacion':  fechaPublicacion.toIso8601String(),
+    'fecha_publicacion':  Timestamp.fromDate(fechaPublicacion),
     'etiquetas':          etiquetas,
     'autor':              autor,
     'categoria_id':       categoriaId,
@@ -723,6 +751,8 @@ class EntradaBlog {
     if (audioUrl != null && audioUrl!.isNotEmpty)     'audio_url':   audioUrl,
     if (autorId  != null && autorId!.isNotEmpty)      'autor_id':    autorId,
     if (libroId  != null && libroId!.isNotEmpty)      'libro_id':    libroId,
+    'imagen_alt':         imagenAlt,
+    'faq':                faq.where((f) => f.valida).map((f) => f.toMap()).toList(),
   };
 
   EntradaBlog copyWith({
@@ -734,6 +764,7 @@ class EntradaBlog {
     bool? eliminado, DateTime? fechaEliminacion, bool? destacado, String? tipo,
     String? urlExterna, String? videoUrl, String? audioUrl,
     String? autorId, String? libroId,
+    String? imagenAlt, List<PreguntaBlog>? faq,
   }) => EntradaBlog(
     id:                 id,
     titulo:             titulo ?? this.titulo,
@@ -760,6 +791,8 @@ class EntradaBlog {
     audioUrl:           audioUrl ?? this.audioUrl,
     autorId:            autorId ?? this.autorId,
     libroId:            libroId ?? this.libroId,
+    imagenAlt:          imagenAlt ?? this.imagenAlt,
+    faq:                faq ?? this.faq,
   );
 
   static String? _nonEmpty(String? s) => (s != null && s.isNotEmpty) ? s : null;
@@ -777,7 +810,12 @@ class EntradaBlog {
   }
 
   int get tiempoLecturaMin {
-    final palabras = contenido.split(' ').length;
+    // Contenido Delta (JSON de Quill): solo cuentan los textos «insert».
+    final texto = contenido.trimLeft().startsWith('[')
+        ? RegExp(r'"insert"\s*:\s*"((?:[^"\\]|\\.)*)"').allMatches(contenido)
+            .map((m) => m.group(1)).join(' ')
+        : contenido.replaceAll(RegExp(r'<[^>]+>'), ' ');
+    final palabras = RegExp(r'\S+').allMatches(texto).length;
     return (palabras / 200).ceil().clamp(1, 99);
   }
 }

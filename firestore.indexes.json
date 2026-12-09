@@ -904,6 +904,23 @@
     },
     {
       "collectionGroup": "blog",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "estado", "order": "ASCENDING" },
+        { "fieldPath": "fecha_publicacion", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "blog",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "estado", "order": "ASCENDING" },
+        { "fieldPath": "eliminado", "order": "ASCENDING" },
+        { "fieldPath": "fecha_publicacion", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "blog",
       "queryScope": "COLLECTION",
       "fields": [
         {

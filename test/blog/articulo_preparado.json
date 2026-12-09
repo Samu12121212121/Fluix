@@ -1,0 +1,78 @@
+{
+  "numero": 1,
+  "titulo": "VeriFactu aplazado a octubre de 2028: qué cambia y qué no",
+  "slug": "verifactu-aplazado-octubre-2028",
+  "meta_title": "VeriFactu aplazado a 2028: nueva fecha y qué hacer",
+  "meta_description": "VeriFactu aplazado al 6 de octubre de 2028 por el RDL 43/2026. Qué cambia, qué sigue igual desde 2021 y por qué no conviene esperar a otro retraso.",
+  "resumen": "El RDL 43/2026 lleva VeriFactu al 6 de octubre de 2028. Te contamos qué cambia, qué no y cómo aprovechar el margen sin quedarte esperando otro aplazamiento.",
+  "keyword_principal": "VeriFactu aplazado",
+  "keywords": [
+    "aplazamiento VeriFactu 2028",
+    "Real Decreto-ley 43/2026",
+    "VeriFactu 6 de octubre de 2028",
+    "modalidad VERI*FACTU",
+    "software de facturación Ley Antifraude",
+    "VeriFactu autónomos",
+    "VeriFactu sociedades"
+  ],
+  "etiquetas": [
+    "VeriFactu",
+    "Normativa",
+    "Facturación"
+  ],
+  "imagen_sugerida": "Mostrador de un bar o una peluquería con la caja y una impresora de tickets; un calendario de pared al fondo, sin marcas visibles.",
+  "imagen_alt": "Mostrador de un pequeño negocio con caja registradora, impresora de tickets y un calendario al fondo",
+  "contenido_html": "<p><strong>VeriFactu aplazado otra vez: el Real Decreto-ley 43/2026 lleva la obligación de usar un programa de facturación adaptado al 6 de octubre de 2028</strong>, tanto para sociedades como para autónomos. Lo que no se aplaza es la Ley Antifraude: los programas que permiten borrar o maquillar ventas están prohibidos desde 2021.</p>\n\n<h2>VeriFactu aplazado: la nueva fecha es el 6 de octubre de 2028</h2>\n<p>El Gobierno aprobó el Real Decreto-ley 43/2026, de 24 de noviembre. Se publicó en el BOE el 25 de noviembre de 2026 y entró en vigor al día siguiente.</p>\n<p>Su disposición final primera cambia el Reglamento de los sistemas informáticos de facturación (Real Decreto 1007/2023). Ahora hay una sola fecha para todos: <strong>el 6 de octubre de 2028</strong>.</p>\n<p>¿Por qué esa fecha? Porque coincide con el último plazo de la factura electrónica obligatoria entre empresas y autónomos (Real Decreto 238/2026). Así no tienes que hacer dos cambios en tu programa en momentos distintos.</p>\n<h3>Qué fechas había antes</h3>\n<p>Hasta ahora mandaba el Real Decreto-ley 15/2025, de diciembre de 2025:</p>\n<ul>\n<li><strong>Sociedades</strong> (las que pagan Impuesto sobre Sociedades): 1 de enero de 2027.</li>\n<li><strong>Resto</strong> (autónomos y demás): 1 de julio de 2027.</li>\n</ul>\n<p>Las dos fechas quedan sustituidas por el 6 de octubre de 2028.</p>\n<h3>Ojo: falta la convalidación</h3>\n<p>Un real decreto-ley tiene que convalidarse en el Congreso en los 30 días siguientes a su promulgación (artículo 86 de la Constitución). Como las Cortes están disueltas por las elecciones, le toca a la <strong>Diputación Permanente</strong> del Congreso, antes de que se constituyan las nuevas Cortes el 23 de diciembre.</p>\n<p>A fecha de hoy, 9 de diciembre de 2026, <strong>la votación está pendiente</strong> y la sesión no está convocada. Si no se convalida, el decreto decae y vuelven las fechas de 2027. Actualizaremos este artículo en cuanto haya votación.</p>\n\n<h2>Es el tercer retraso. El error es esperar al cuarto</h2>\n<p>Repasemos. La primera fecha era julio de 2025. Luego pasó a 2026. Después a 2027. Ahora, a octubre de 2028.</p>\n<p>Es normal pensar «ya lo moverán otra vez». Pero fíjate en dos cosas:</p>\n<ul>\n<li>La nueva fecha está atada a la factura electrónica, que ya tiene su calendario en marcha desde el 6 de octubre de 2026. Es más difícil de mover.</li>\n<li>Cambiar de programa de caja o de facturación lleva tiempo: pasar datos, aprender, ajustar la carta o los servicios. Hacerlo con prisa, en septiembre de 2028, sale caro en nervios.</li>\n</ul>\n<p>El margen es una ventaja si lo usas. Si lo dejas pasar, solo es una fecha más cerca.</p>\n\n<h2>Qué es VeriFactu y sus dos modalidades</h2>\n<p>VeriFactu es el nombre corto del reglamento que obliga a que tu programa de facturación (o de caja) genere un <strong>registro de cada factura y cada ticket</strong> que no se pueda tocar sin dejar rastro. Cada registro lleva una huella que lo encadena con el anterior.</p>\n<p>Puedes cumplir de dos maneras:</p>\n<table>\n<thead><tr><th>Modalidad</th><th>Qué hace tu programa</th><th>Para quién encaja</th></tr></thead>\n<tbody>\n<tr><td><strong>VERI*FACTU</strong></td><td>Envía cada registro a la Agencia Tributaria en el momento. El ticket o factura lleva un código QR y la leyenda «VERI*FACTU».</td><td>Quien quiere olvidarse: Hacienda ya tiene los datos y se le exigen menos requisitos técnicos al programa.</td></tr>\n<tr><td><strong>No VERI*FACTU</strong></td><td>Guarda los registros firmados en tu sistema y los entrega si Hacienda los pide.</td><td>Quien prefiere no enviar en tiempo real. El programa tiene más requisitos de seguridad (firma electrónica, registro de eventos).</td></tr>\n</tbody>\n</table>\n<p>Si eliges VERI*FACTU, tienes que seguir en esa modalidad, al menos, hasta que acabe el año natural en que hiciste el primer envío.</p>\n\n<h2>Lo que no cambia: la Ley Antifraude ya está en vigor</h2>\n<p>Aquí está la confusión más habitual. El aplazamiento afecta a la obligación de adaptar el programa a VeriFactu. <strong>No afecta a la Ley 11/2021</strong>, la llamada Ley Antifraude.</p>\n<p>Desde el 11 de octubre de 2021, la Ley General Tributaria (artículo 29.2.j) prohíbe usar programas que permitan:</p>\n<ul>\n<li>llevar contabilidades distintas para una misma actividad;</li>\n<li>no apuntar ventas o apuntarlas mal;</li>\n<li>cambiar o borrar ventas ya registradas sin dejar rastro.</li>\n</ul>\n<p>Tener un programa así se sanciona con <strong>50.000 € por cada ejercicio</strong> (artículo 201 bis.2 de la LGT). Para quien fabrica o vende ese programa, la multa es de 150.000 €.</p>\n<p>En resumen: hoy no te piden VeriFactu, pero sí te piden que tu caja no permita «tocar» ventas.</p>\n\n<h2>Quién no está afectado por VeriFactu</h2>\n<ul>\n<li><strong>Quien lleva el SII</strong> (Suministro Inmediato de Información). Suelen ser empresas grandes o inscritas voluntariamente.</li>\n<li><strong>Negocios con domicilio fiscal en el País Vasco</strong>. Allí se aplica TicketBAI, de cada diputación foral.</li>\n<li><strong>Negocios con domicilio fiscal en Navarra</strong>. Tiene su propio régimen; consulta a la Hacienda Foral de Navarra.</li>\n</ul>\n<p>Si tienes un bar, una peluquería o una tienda en territorio común y no estás en el SII, te afecta.</p>\n\n<h2>Qué hacer ahora</h2>\n<ol>\n<li><strong>Mira qué programa usas hoy</strong> para tickets y facturas. Apunta nombre y versión.</li>\n<li><strong>Pregunta por escrito a tu proveedor</strong> si su programa cumple el Reglamento (RD 1007/2023) y si permite modalidad VERI*FACTU. Los fabricantes ya debían tener sus programas adaptados.</li>\n<li><strong>Revisa que no se puedan borrar tickets</strong> sin dejar rastro. Eso ya es obligatorio por la Ley Antifraude.</li>\n<li><strong>Decide la modalidad</strong> con tu gestoría: VERI*FACTU o no VERI*FACTU.</li>\n<li><strong>Pon una fecha tuya</strong>, por ejemplo la temporada baja de 2027, para cambiar con calma si hace falta.</li>\n<li><strong>Apúntate la convalidación</strong> del RDL 43/2026: si cae, vuelven las fechas de 2027.</li>\n</ol>\n<p>Y si además facturas a otras empresas, lee también <a href=\"https://fluixtech.com/blog?post=factura-electronica-obligatoria-2027-2028\">las fechas de la factura electrónica entre empresas</a>.</p>\n\n<h2>Preguntas frecuentes</h2>\n<h3>¿Hasta cuándo tengo para adaptarme a VeriFactu?</h3>\n<p>Hasta el 6 de octubre de 2028, según el Real Decreto-ley 43/2026. Sirve igual para sociedades y autónomos, a falta de que se convalide.</p>\n<h3>¿Qué pasa si el Congreso no convalida el RDL 43/2026?</h3>\n<p>El real decreto-ley decaería y volverían las fechas anteriores: 1 de enero de 2027 para sociedades y 1 de julio de 2027 para el resto. Con las Cortes disueltas, la votación corresponde a la Diputación Permanente.</p>\n<h3>¿Puedo seguir usando mi caja actual hasta 2028?</h3>\n<p>Sí, siempre que no permita borrar o alterar ventas sin rastro. Eso está prohibido desde octubre de 2021 por la Ley Antifraude.</p>\n<h3>¿VeriFactu me obliga a enviar mis ventas a Hacienda?</h3>\n<p>Solo si eliges la modalidad VERI*FACTU. En la otra, guardas los registros y los entregas si te los piden.</p>\n<h3>¿Afecta a los tickets o solo a las facturas?</h3>\n<p>A los dos. Un ticket es una factura simplificada, y el programa debe generar su registro igual.</p>\n<h3>Estoy en Bilbao o en Pamplona, ¿me afecta?</h3>\n<p>No. Si tu domicilio fiscal está en el País Vasco o en Navarra, se aplica la normativa foral (TicketBAI en el País Vasco).</p>\n\n<h2>Esto en Fluix se hace así</h2>\n<p>En Fluix el TPV y la facturación ya cumplen VeriFactu, en la misma app donde llevas mesas, citas y clientes. Te ayudamos con el alta y el paso de datos, sin permanencia. <a href=\"https://fluixtech.com/unete-guadalajara#reserva\">Pruébalo 10 días</a> y cambia con calma, no en septiembre de 2028.</p>\n\n<p><small>Fuentes: BOE (RDL 43/2026, RDL 15/2025, Ley 11/2021, Ley 58/2003 General Tributaria) y Agencia Tributaria (nota informativa y preguntas frecuentes sobre VERI*FACTU). Revisado el 9 de diciembre de 2026.</small></p>",
+  "faq": [
+    {
+      "pregunta": "¿Hasta cuándo tengo para adaptarme a VeriFactu?",
+      "respuesta": "Hasta el 6 de octubre de 2028, según el Real Decreto-ley 43/2026. Sirve igual para sociedades y autónomos, a falta de que se convalide."
+    },
+    {
+      "pregunta": "¿Qué pasa si el Congreso no convalida el RDL 43/2026?",
+      "respuesta": "El real decreto-ley decaería y volverían las fechas anteriores: 1 de enero de 2027 para sociedades y 1 de julio de 2027 para el resto. Con las Cortes disueltas, la votación corresponde a la Diputación Permanente."
+    },
+    {
+      "pregunta": "¿Puedo seguir usando mi caja actual hasta 2028?",
+      "respuesta": "Sí, siempre que no permita borrar o alterar ventas sin rastro. Eso está prohibido desde octubre de 2021 por la Ley Antifraude."
+    },
+    {
+      "pregunta": "¿VeriFactu me obliga a enviar mis ventas a Hacienda?",
+      "respuesta": "Solo si eliges la modalidad VERI*FACTU. En la otra, guardas los registros y los entregas si te los piden."
+    },
+    {
+      "pregunta": "¿Afecta a los tickets o solo a las facturas?",
+      "respuesta": "A los dos. Un ticket es una factura simplificada, y el programa debe generar su registro igual."
+    },
+    {
+      "pregunta": "Estoy en Bilbao o en Pamplona, ¿me afecta?",
+      "respuesta": "No. Si tu domicilio fiscal está en el País Vasco o en Navarra, se aplica la normativa foral (TicketBAI en el País Vasco)."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "BOE – Real Decreto-ley 43/2026, de 24 de noviembre",
+      "url": "https://www.boe.es/eli/es/rdl/2026/11/24/43"
+    },
+    {
+      "nombre": "Agencia Tributaria – Nota informativa: ampliación del plazo de adaptación de los sistemas informáticos de facturación",
+      "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/nota-informativa-ampliacion-plazo-adaptacion-facturacion.html"
+    },
+    {
+      "nombre": "Agencia Tributaria – Medidas tributarias del Real Decreto-ley 43/2026",
+      "url": "https://sede.agenciatributaria.gob.es/Sede/todas-noticias/2026/noviembre/25/medidas-tributarias-introducidas-real-decreto-432026.html"
+    },
+    {
+      "nombre": "Agencia Tributaria – Preguntas frecuentes sobre SIF y VERI*FACTU (ámbito de aplicación)",
+      "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/cuestiones-generales-ambitos-aplicacion.html"
+    },
+    {
+      "nombre": "BOE – Ley 58/2003, General Tributaria (artículos 29.2.j y 201 bis)",
+      "url": "https://www.boe.es/buscar/act.php?id=BOE-A-2003-23186"
+    },
+    {
+      "nombre": "BOE – Ley 11/2021, de medidas de prevención y lucha contra el fraude fiscal",
+      "url": "https://www.boe.es/buscar/act.php?id=BOE-A-2021-11473"
+    }
+  ]
+}

@@ -116,6 +116,46 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
     );
   }
 
+  /// Pega un artículo preparado (JSON) y lo abre en el editor, relleno y sin
+  /// guardar todavía: se revisa, se añade la imagen y se publica o programa.
+  Future<void> _importarPreparado(BuildContext context, List<CategoriaBlog> cats) async {
+    final a = await pedirArticuloImportado(context, const Color(0xFF2563EB));
+    if (a == null || !context.mounted) return;
+    var categorias = cats;
+    var catId = '';
+    String? aviso;
+    if (a.categoria.isNotEmpty) {
+      try {
+        final r = await categoriaParaImportar(widget.svc, widget.empresaId, a.categoria);
+        catId = r.cat.id;
+        categorias = r.todas;
+        if (r.creada) aviso = 'Categoría «${a.categoria}» creada';
+      } catch (_) {
+        aviso = 'No se pudo poner la categoría «${a.categoria}»: elígela en Configurar';
+      }
+    }
+    var entrada = entradaDesdeImportado(a, categoriaId: catId);
+    // Si la dirección ya la usa otro artículo, se propone otra libre.
+    if (entrada.slug.isNotEmpty) {
+      try {
+        var slug = entrada.slug;
+        for (var n = 2; n < 20 && !await widget.svc.slugDisponible(widget.empresaId, slug); n++) {
+          slug = '${entrada.slug}-$n';
+        }
+        if (slug != entrada.slug) {
+          aviso = [if (aviso != null) aviso, 'La dirección ya existía: se usa «$slug»'].join('. ');
+          entrada = entrada.copyWith(slug: slug);
+        }
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    if (aviso != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(aviso), behavior: SnackBarBehavior.floating));
+    }
+    _abrirEditor(context, categorias, entrada: entrada);
+  }
+
   @override
   Widget build(BuildContext context) {
     // Con búsqueda activa: stream completo para buscar en todo el catálogo
@@ -133,7 +173,9 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
               ? (widget.seccionId != null
                   ? widget.svc.obtenerBlogSeccion(widget.empresaId, widget.seccionId!)
                   : widget.svc.obtenerBlog(widget.empresaId))
-              : const Stream.empty(),
+              // La paginación solo trae publicados: borradores y programados
+              // llegan aparte, en vivo.
+              : widget.svc.obtenerBlogNoPublicados(widget.empresaId),
           builder: (_, snap) {
             final isLoading = usarStream
                 ? snap.connectionState == ConnectionState.waiting
@@ -141,7 +183,16 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
             final streamTodos = snap.data ?? [];
 
             // Sin búsqueda: usar datos de paginación server-side
-            final todos = usarStream ? streamTodos : _articulosPagina;
+            final List<EntradaBlog> todos;
+            if (usarStream) {
+              todos = streamTodos;
+            } else {
+              final ids = streamTodos.map((e) => e.id).toSet();
+              todos = [
+                ...streamTodos,
+                ..._articulosPagina.where((e) => !ids.contains(e.id) && e.publicada),
+              ]..sort((a, b) => b.fechaPublicacion.compareTo(a.fechaPublicacion));
+            }
 
             final porFiltro = widget.filtroTipoFijo == null
                 ? todos
@@ -291,16 +342,8 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             minimumSize: const Size(36, 36),
           ),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => PantallaCategoriasBlog(
-                empresaId: widget.empresaId,
-                svc: widget.svc,
-                color: const Color(0xFF2563EB),
-              ),
-            ),
-          ),
+          onPressed: () => mostrarCategoriasBlog(context,
+              empresaId: widget.empresaId, svc: widget.svc),
         ),
         const SizedBox(width: 6),
         // ── Limpiar duplicados (solo cuando hay tipo fijo: noticias/entrevistas)
@@ -334,6 +377,10 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
           PopupMenuButton<String>(
             tooltip: 'Crear entrada',
             onSelected: (tipo) {
+              if (tipo == 'importar') {
+                _importarPreparado(context, cats);
+                return;
+              }
               final stub = tipo == 'noticia'
                   ? EntradaBlog(id: '', titulo: '', fechaPublicacion: DateTime.now(), tipo: 'noticia')
                   : null;
@@ -349,6 +396,12 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
                 Icon(Icons.newspaper_rounded, size: 16, color: Color(0xFF059669)),
                 SizedBox(width: 8),
                 Text('Nueva noticia'),
+              ])),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'importar', child: Row(children: [
+                Icon(Icons.download_rounded, size: 16, color: Color(0xFF7C3AED)),
+                SizedBox(width: 8),
+                Text('Importar artículo preparado'),
               ])),
             ],
             child: ElevatedButton.icon(
@@ -715,6 +768,8 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
             final a = visible[i];
             return _ArticleListItem(
               articulo: a,
+              categoria: cats.where((c) => c.id == a.categoriaId).map((c) => c.nombre).firstOrNull,
+              onCambio: paginacionServer ? () => _fetchPagina(_pagina) : null,
               onTap: () => _abrirEditor(context, cats, entrada: a),
               svc: widget.svc,
               empresaId: widget.empresaId,
@@ -770,6 +825,8 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
 
 class _ArticleListItem extends StatelessWidget {
   final EntradaBlog articulo;
+  final String? categoria;
+  final VoidCallback? onCambio;
   final VoidCallback onTap;
   final ContenidoWebService svc;
   final String empresaId;
@@ -777,6 +834,8 @@ class _ArticleListItem extends StatelessWidget {
 
   const _ArticleListItem({
     required this.articulo,
+    this.categoria,
+    this.onCambio,
     required this.onTap,
     required this.svc,
     required this.empresaId,
@@ -887,12 +946,27 @@ class _ArticleListItem extends StatelessWidget {
                       maxLines: 1, overflow: TextOverflow.ellipsis),
                 ],
                 const SizedBox(height: 5),
-                // Meta: tipo · fecha · tiempo
+                // Meta: tipo · categoría · fecha · tiempo
                 Text(
                   _metaLine(a),
                   style: TextStyle(fontSize: 11, color: metaColor),
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                 ),
+                if (a.estado == EstadoBlog.programado) ...[
+                  const SizedBox(height: 3),
+                  Row(children: [
+                    const Icon(Icons.schedule_rounded, size: 12, color: Color(0xFF2563EB)),
+                    const SizedBox(width: 4),
+                    Flexible(child: Text(
+                      a.fechaPublicacion.isAfter(DateTime.now())
+                          ? 'Se publica el ${fechaHoraLegible(a.fechaPublicacion)}'
+                          : 'Publicándose (pendiente desde ${fechaHoraLegible(a.fechaPublicacion)})',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF2563EB),
+                          fontWeight: FontWeight.w600),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                    )),
+                  ]),
+                ],
               ]),
             ),
           ]),
@@ -1010,7 +1084,11 @@ class _ArticleListItem extends StatelessWidget {
     const tipos = <String, String>{
       'noticia': 'Noticia', 'entrevista': 'Entrevista', 'resena': 'Reseña',
     };
-    final partes = <String>[tipos[a.tipo] ?? 'Artículo', a.fechaFormateada];
+    final partes = <String>[
+      tipos[a.tipo] ?? 'Artículo',
+      if (categoria != null && categoria!.isNotEmpty) categoria!,
+      if (a.estado != EstadoBlog.programado) a.fechaFormateada,
+    ];
     if (a.tiempoLecturaMin > 0) partes.add('${a.tiempoLecturaMin} min');
     return partes.join(' · ');
   }
@@ -1102,10 +1180,14 @@ class _ArticleListItem extends StatelessWidget {
         ),
       ],
       onSelected: (action) async {
+        final messenger = ScaffoldMessenger.of(context);
         try {
           switch (action) {
             case 'publicar':
               await svc.togglePublicarBlog(empresaId, a.id, !a.publicada);
+              messenger.showSnackBar(SnackBar(
+                content: Text(a.publicada ? 'Quitado de la web (ahora es borrador)' : 'Publicado — ya sale en la web'),
+                behavior: SnackBarBehavior.floating));
             case 'duplicar':
               await svc.duplicarEntradaBlog(empresaId, a);
             case 'url':
@@ -1115,8 +1197,14 @@ class _ArticleListItem extends StatelessWidget {
               if (uri != null) await launchUrl(uri, mode: LaunchMode.externalApplication);
             case 'eliminar':
               await svc.eliminarEntradaBlog(empresaId, a.id);
+              messenger.showSnackBar(const SnackBar(
+                content: Text('Enviado a la papelera'), behavior: SnackBarBehavior.floating));
           }
-        } catch (_) {}
+          onCambio?.call();
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text('No se ha podido: $e'),
+              backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+        }
       },
     );
   }

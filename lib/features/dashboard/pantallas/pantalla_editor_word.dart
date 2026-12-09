@@ -9,6 +9,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/providers/app_config_provider.dart';
 import '../../../services/contenido_web_service.dart';
 import '../../../domain/modelos/seccion_web.dart';
+import 'package:flutter_quill_delta_from_html/flutter_quill_delta_from_html.dart';
+import 'package:markdown/markdown.dart' as md;
+import 'blog/blog_campos.dart';
+import 'blog/blog_html.dart';
+import 'blog/blog_importar.dart';
+import 'pantalla_categorias_blog.dart';
 
 // ── Embed builder para imágenes en Quill ─────────────────────────────────────
 class _ImageEmbedBuilder extends EmbedBuilder {
@@ -80,7 +86,21 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
   final _etiquetaCtrl = TextEditingController();
   final _videoUrlCtrl = TextEditingController();
   final _audioUrlCtrl = TextEditingController();
-  late final QuillController _quillCtrl;
+  late QuillController _quillCtrl;
+  // SEO, imagen y preguntas frecuentes
+  final _metaTituloCtrl = TextEditingController();
+  final _metaDescCtrl   = TextEditingController();
+  final _keywordCtrl    = TextEditingController();
+  final _imagenAltCtrl  = TextEditingController();
+  List<String>       _keywords = [];
+  List<PreguntaBlog> _faq      = [];
+  // Contenido en HTML (artículos importados o subidos desde fuera): se edita
+  // como código y se ve tal cual sale en la web, sin perder tablas ni formato.
+  bool  _modoHtml      = false;
+  bool  _verCodigoHtml = false;
+  final _htmlCtrl      = TextEditingController();
+  // Categorías conocidas (las que llegan más las creadas desde aquí)
+  late List<CategoriaBlog> _categorias = [...widget.categorias];
 
   // ── Estado ───────────────────────────────────────────────────────────────
   String?      _imagenUrl;
@@ -106,19 +126,32 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
   DateTime?    _ultimoAutoguardado;
   bool         _autoguardadoPendiente = false;
   String       _guardadoId           = '';
+  // Estado y fecha tal como están guardados (para saber si hay que fijar fecha)
+  EstadoBlog   _estadoGuardado       = EstadoBlog.borrador;
+  bool         _fechaCambiada        = false;
 
   bool get _esNuevo => _guardadoId.isEmpty;
   int  get _palabras {
+    if (_modoHtml) return palabrasDeHtml(_htmlCtrl.text);
     final txt = _quillCtrl.document.toPlainText().trim();
     return txt.isEmpty ? 0 : txt.split(RegExp(r'\s+')).length;
   }
+
+  /// HTML que se publica en la web con el contenido actual.
+  String get _htmlActual => _modoHtml
+      ? limpiarHtmlBlog(_htmlCtrl.text)
+      : _autoLinkVideo(_deltaToHtml(_quillCtrl.document.toDelta().toJson()),
+          _videoUrlCtrl.text.trim().isEmpty ? null : _videoUrlCtrl.text.trim());
   int get _minLectura => (_palabras / 200).ceil().clamp(1, 99);
 
   // ═══════════════════════════════════════════════════════════════════════
   @override
   void initState() {
     super.initState();
-    _quillCtrl = _inicializarQuill(widget.entrada?.contenido);
+    final contenido = widget.entrada?.contenido ?? '';
+    _modoHtml = esContenidoHtml(contenido);
+    if (_modoHtml) _htmlCtrl.text = contenido;
+    _quillCtrl = _modoHtml ? QuillController.basic() : _inicializarQuill(contenido);
 
     _guardadoId = widget.entrada?.id ?? '';
     if (widget.entrada != null) {
@@ -139,20 +172,52 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
       _tipo             = e.tipo.isEmpty ? 'articulo' : e.tipo;
       _fechaPublicacion = e.fechaPublicacion;
       _slugManual       = e.slug.isNotEmpty;
+      _estadoGuardado   = e.estado;
+      _metaTituloCtrl.text = e.seoMetaTitle;
+      _metaDescCtrl.text   = e.seoMetaDescription;
+      _keywords            = List.from(e.seoKeywords);
+      _imagenAltCtrl.text  = e.imagenAlt;
+      _faq                 = List.from(e.faq);
+    }
+    _ultimoTextoCtrl = _firmaCtrls;
+    for (final c in [_resumenCtrl, _autorCtrl, _metaTituloCtrl, _metaDescCtrl,
+                     _imagenAltCtrl, _htmlCtrl, _videoUrlCtrl, _audioUrlCtrl]) {
+      c.addListener(_marcarCambios);
     }
 
+    // Un artículo nuevo que ya llega relleno (importado) cuenta como cambio.
+    if (_esNuevo && _tituloCtrl.text.trim().isNotEmpty) _autoguardadoPendiente = true;
     _tituloCtrl.addListener(_onTituloChanged);
     _slugCtrl.addListener(_onSlugChanged);
-    _quillCtrl.addListener(() {
-      if (mounted) {
-        setState(() { _autoguardadoPendiente = true; });
-      }
-    });
+    _escucharQuill();
     // Autoguardado silencioso cada 45 segundos si hay cambios
     _autoguardadoTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       if (mounted && _autoguardadoPendiente && _tituloCtrl.text.trim().isNotEmpty) {
         _autoguardar();
       }
+    });
+  }
+
+  String _ultimoTextoCtrl = '';
+  String get _firmaCtrls => [_resumenCtrl, _autorCtrl, _metaTituloCtrl, _metaDescCtrl,
+      _imagenAltCtrl, _htmlCtrl, _videoUrlCtrl, _audioUrlCtrl].map((c) => c.text).join('\u0000');
+
+  void _marcarCambios() {
+    // Los listeners saltan también al mover el cursor: solo cuenta si cambia el texto.
+    final firma = _firmaCtrls;
+    if (firma == _ultimoTextoCtrl) return;
+    _ultimoTextoCtrl = firma;
+    if (mounted) setState(() => _autoguardadoPendiente = true);
+  }
+
+  // Solo los cambios del texto cuentan (mover el cursor no).
+  StreamSubscription<DocChange>? _quillSub;
+  void _escucharQuill() {
+    _quillSub?.cancel();
+    // Redibujar la barra (negrita activa, etc.) al mover el cursor.
+    _quillCtrl.addListener(() { if (mounted) setState(() {}); });
+    _quillSub = _quillCtrl.document.changes.listen((_) {
+      if (mounted && !_autoguardadoPendiente) setState(() => _autoguardadoPendiente = true);
     });
   }
 
@@ -171,7 +236,18 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
         );
       }
     } catch (_) {}
-    // Fallback: convertir HTML o Markdown a texto plano legible
+    // Markdown (artículos antiguos): se convierte con su formato.
+    try {
+      final html = md.markdownToHtml(contenido, extensionSet: md.ExtensionSet.gitHubWeb);
+      final delta = HtmlToDelta().convert(limpiarHtmlBlog(html));
+      if (delta.isNotEmpty) {
+        return QuillController(
+          document: Document.fromDelta(delta),
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+      }
+    } catch (_) {}
+    // Último recurso: texto plano legible
     final plain = _contenidoToPlainText(contenido);
     final doc = Document();
     if (plain.isNotEmpty) doc.insert(0, plain);
@@ -229,7 +305,13 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
     _etiquetaCtrl.dispose();
     _videoUrlCtrl.dispose();
     _audioUrlCtrl.dispose();
+    _quillSub?.cancel();
     _quillCtrl.dispose();
+    _metaTituloCtrl.dispose();
+    _metaDescCtrl.dispose();
+    _keywordCtrl.dispose();
+    _imagenAltCtrl.dispose();
+    _htmlCtrl.dispose();
     _portadaPageCtrl.dispose();
     _slugTimer?.cancel();
     _autoguardadoTimer?.cancel();
@@ -241,7 +323,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
       final s = widget.svc.slugFromTituloPublic(_tituloCtrl.text);
       if (_slugCtrl.text != s) _slugCtrl.text = s;
     }
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _autoguardadoPendiente = true);
   }
 
   void _onSlugChanged() {
@@ -250,7 +332,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
       if (_slugCtrl.text.isEmpty) return;
       final ok = await widget.svc.slugDisponible(
           widget.empresaId, _slugCtrl.text,
-          excludeId: widget.entrada?.id);
+          excludeId: _guardadoId.isEmpty ? null : _guardadoId);
       if (mounted) setState(() => _slugOk = ok);
     });
   }
@@ -282,11 +364,34 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
 
   // ── Guardar ──────────────────────────────────────────────────────────────
 
-  /// Guarda como borrador si hay título y cambios pendientes, luego cierra.
+  /// Sale del editor. Borradores y programados se guardan solos; un artículo
+  /// publicado con cambios pregunta antes, porque guardar lo cambia en la web.
   Future<void> _salirConBorrador(BuildContext context) async {
     final titulo = _tituloCtrl.text.trim();
-    if (titulo.isNotEmpty && (_autoguardadoPendiente || _esNuevo)) {
-      await _autoguardar(); // silencioso — no muestra snackbar
+    final hayCambios = _autoguardadoPendiente || _fechaCambiada;
+    if (titulo.isNotEmpty && hayCambios) {
+      if (_estadoGuardado == EstadoBlog.publicado) {
+        final r = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Tienes cambios sin guardar'),
+            content: const Text('Este artículo está publicado. Si guardas, los cambios salen ya en la web.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, 'seguir'), child: const Text('Seguir editando')),
+              TextButton(onPressed: () => Navigator.pop(ctx, 'descartar'),
+                  child: const Text('Descartar', style: TextStyle(color: Colors.red))),
+              FilledButton(onPressed: () => Navigator.pop(ctx, 'guardar'), child: const Text('Guardar y salir')),
+            ],
+          ),
+        );
+        if (r == null || r == 'seguir' || !context.mounted) return;
+        if (r == 'guardar') {
+          final ok = await _guardar(context, cerrar: false);
+          if (!ok) return;
+        }
+      } else {
+        await _autoguardar(); // silencioso — no muestra snackbar
+      }
     }
     if (widget.onCancelar != null) {
       widget.onCancelar!();
@@ -295,106 +400,233 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
     }
   }
 
+  EntradaBlog _construirEntrada(EstadoBlog estado) {
+    final videoUrl = _videoUrlCtrl.text.trim();
+    final audioUrl = _audioUrlCtrl.text.trim();
+    final slug = _slugCtrl.text.trim().isEmpty
+        ? widget.svc.slugFromTituloPublic(_tituloCtrl.text)
+        : _slugCtrl.text.trim();
+    return EntradaBlog(
+      id:                 _guardadoId,
+      titulo:             _tituloCtrl.text.trim(),
+      slug:               slug,
+      resumen:            _resumenCtrl.text.trim(),
+      contenido:          _modoHtml
+          ? limpiarHtmlBlog(_htmlCtrl.text)
+          : jsonEncode(_quillCtrl.document.toDelta().toJson()),
+      imagenUrl:          _imagenUrl,
+      imagenes:           _imagenes,
+      estado:             estado,
+      fechaPublicacion:   _fechaPublicacion,
+      etiquetas:          _etiquetas,
+      autor:              _autorCtrl.text.trim(),
+      categoriaId:        _categoriaId,
+      tipo:               _tipo,
+      destacado:          widget.entrada?.destacado ?? false,
+      visitas:            widget.entrada?.visitas ?? 0,
+      videoUrl:           videoUrl.isEmpty ? null : videoUrl,
+      audioUrl:           audioUrl.isEmpty ? null : audioUrl,
+      autorId:            _autorId,
+      libroId:            _libroId,
+      seoMetaTitle:       _metaTituloCtrl.text.trim(),
+      seoMetaDescription: _metaDescCtrl.text.trim(),
+      seoKeywords:        _keywords,
+      imagenAlt:          _imagenAltCtrl.text.trim(),
+      faq:                _faq,
+    );
+  }
+
+  /// Guardado silencioso de borradores y programados (nunca de publicados:
+  /// esos cambios saldrían en la web sin que el usuario lo decida).
   Future<void> _autoguardar() async {
-    if (_guardando) return;
-    final titulo = _tituloCtrl.text.trim();
-    if (titulo.isEmpty) return;
+    if (_guardando || _estado == EstadoBlog.publicado) return;
+    if (_tituloCtrl.text.trim().isEmpty) return;
     try {
-      final deltaJson = jsonEncode(_quillCtrl.document.toDelta().toJson());
-      final entrada = EntradaBlog(
-        id:               _guardadoId,
-        titulo:           titulo,
-        slug:             _slugCtrl.text.trim(),
-        resumen:          _resumenCtrl.text.trim(),
-        contenido:        deltaJson,
-        imagenUrl:        _imagenUrl,
-        imagenes:         _imagenes,
-        estado:           _estado == EstadoBlog.publicado ? EstadoBlog.publicado : EstadoBlog.borrador,
-        fechaPublicacion: _fechaPublicacion,
-        etiquetas:        _etiquetas,
-        autor:            _autorCtrl.text.trim(),
-        categoriaId:      _categoriaId,
-        tipo:             _tipo,
-        destacado:        widget.entrada?.destacado ?? false,
-        videoUrl:         _videoUrlCtrl.text.trim().isEmpty ? null : _videoUrlCtrl.text.trim(),
-        audioUrl:         _audioUrlCtrl.text.trim().isEmpty ? null : _audioUrlCtrl.text.trim(),
-        visitas:          widget.entrada?.visitas ?? 0,
-        autorId:          _autorId,
-        libroId:          _libroId,
-      );
-      final savedId = await widget.svc.guardarEntradaBlog(widget.empresaId, entrada);
+      final fijar = _fechaCambiada || _esNuevo;
+      final savedId = await widget.svc.guardarEntradaBlog(
+          widget.empresaId, _construirEntrada(_estado),
+          htmlContent: _htmlActual, fijarFecha: fijar);
       if (mounted) {
         if (_guardadoId.isEmpty && savedId.isNotEmpty) _guardadoId = savedId;
         setState(() {
           _autoguardadoPendiente = false;
           _ultimoAutoguardado = DateTime.now();
+          _estadoGuardado = _estado;
+          if (fijar) _fechaCambiada = false;
         });
       }
     } catch (_) {} // silencioso
   }
 
-  Future<void> _guardar(BuildContext context, {bool publicar = false}) async {
-    final titulo = _tituloCtrl.text.trim();
-    if (titulo.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('El artículo necesita un título'),
-          backgroundColor: Colors.red));
-      return;
+  /// Guarda con el estado elegido. [publicar] publica ya; [programarPara]
+  /// deja el artículo programado para esa fecha. Devuelve true si guardó.
+  Future<bool> _guardar(BuildContext context,
+      {bool publicar = false, DateTime? programarPara, bool cerrar = true}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    void error(String t) => messenger.showSnackBar(
+        SnackBar(content: Text(t), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+    if (_tituloCtrl.text.trim().isEmpty) {
+      error('El artículo necesita un título');
+      return false;
     }
-    if (publicar) setState(() => _estado = EstadoBlog.publicado);
+    if (_slugCtrl.text.trim().isEmpty) {
+      _slugCtrl.text = widget.svc.slugFromTituloPublic(_tituloCtrl.text);
+    }
     setState(() => _guardando = true);
-
-    // Serializar Quill Delta como JSON → almacenar en contenido
-    final deltaJson = jsonEncode(_quillCtrl.document.toDelta().toJson());
-    final videoUrl  = _videoUrlCtrl.text.trim().isEmpty ? null : _videoUrlCtrl.text.trim();
-    // Convertir a HTML para la web, auto-enlazando referencias al vídeo
-    final rawHtml = _deltaToHtml(_quillCtrl.document.toDelta().toJson());
-    final html = _autoLinkVideo(rawHtml, videoUrl);
-
+    final estadoAntes = _estado, fechaAntes = _fechaPublicacion;
     try {
-      final entrada = EntradaBlog(
-        id:               _guardadoId,
-        titulo:           titulo,
-        slug:             _slugCtrl.text.trim(),
-        resumen:          _resumenCtrl.text.trim(),
-        contenido:        deltaJson,
-        imagenUrl:        _imagenUrl,
-        imagenes:         _imagenes,
-        estado:           _estado,
-        fechaPublicacion: _fechaPublicacion,
-        etiquetas:        _etiquetas,
-        autor:            _autorCtrl.text.trim(),
-        categoriaId:      _categoriaId,
-        tipo:             _tipo,
-        destacado:        widget.entrada?.destacado ?? false,
-        visitas:          widget.entrada?.visitas ?? 0,
-        videoUrl:         videoUrl,
-        audioUrl:         _audioUrlCtrl.text.trim().isEmpty ? null : _audioUrlCtrl.text.trim(),
-        autorId:          _autorId,
-        libroId:          _libroId,
-      );
-      final savedId = await widget.svc.guardarEntradaBlog(widget.empresaId, entrada,
-          htmlContent: html);
-      if (mounted && _guardadoId.isEmpty && savedId.isNotEmpty) {
-        setState(() => _guardadoId = savedId);
+      // Comprobar la dirección justo antes de guardar (no fiarse del aviso)
+      final libre = await widget.svc.slugDisponible(widget.empresaId, _slugCtrl.text.trim(),
+          excludeId: _guardadoId.isEmpty ? null : _guardadoId);
+      if (!libre) {
+        if (mounted) setState(() => _slugOk = false);
+        error('Ya hay otro artículo con la dirección «${_slugCtrl.text.trim()}». Cámbiala en Configurar → Dirección.');
+        return false;
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_estado == EstadoBlog.publicado
-              ? '✅ Publicado — visible en la web en breve'
-              : '✅ Borrador guardado'),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ));
-        // Solo cerrar el editor al publicar; borrador permite seguir editando
-        if (publicar) widget.onGuardado?.call();
+      var fijar = _fechaCambiada || _esNuevo;
+      if (programarPara != null) {
+        _estado = EstadoBlog.programado;
+        _fechaPublicacion = programarPara;
+        fijar = true;
+      } else if (publicar) {
+        // Un borrador o programado que se publica ahora sale con la fecha de
+        // hoy, salvo que el usuario haya puesto otra a mano.
+        if (_estadoGuardado != EstadoBlog.publicado && !_fechaCambiada) {
+          _fechaPublicacion = DateTime.now();
+        }
+        fijar = fijar || _estadoGuardado != EstadoBlog.publicado;
+        _estado = EstadoBlog.publicado;
+      } else if (_estado == EstadoBlog.programado && !_fechaPublicacion.isAfter(DateTime.now())) {
+        error('La fecha programada ya ha pasado. Elige otra o publica ahora.');
+        return false;
       }
+      final savedId = await widget.svc.guardarEntradaBlog(
+          widget.empresaId, _construirEntrada(_estado),
+          htmlContent: _htmlActual, fijarFecha: fijar);
+      if (!mounted) return true;
+      setState(() {
+        if (_guardadoId.isEmpty && savedId.isNotEmpty) _guardadoId = savedId;
+        _autoguardadoPendiente = false;
+        _ultimoAutoguardado = DateTime.now();
+        _estadoGuardado = _estado;
+        _fechaCambiada = false;
+        _slugOk = true;
+      });
+      messenger.showSnackBar(SnackBar(
+        content: Text(switch (_estado) {
+          EstadoBlog.publicado  => '✅ Publicado — ya sale en la web',
+          EstadoBlog.programado => '🕐 Programado: se publicará el ${fechaHoraLegible(_fechaPublicacion)}',
+          EstadoBlog.borrador   => '✅ Borrador guardado',
+        }),
+        backgroundColor: Colors.green,
+        behavior: SnackBarBehavior.floating,
+      ));
+      // Al publicar o programar se vuelve a la lista; el borrador sigue abierto.
+      if (cerrar && _estado != EstadoBlog.borrador) widget.onGuardado?.call();
+      return true;
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red));
+      _estado = estadoAntes;
+      _fechaPublicacion = fechaAntes;
+      error('No se ha podido guardar: $e');
+      return false;
     } finally {
       if (mounted) setState(() => _guardando = false);
     }
+  }
+
+  /// Rellena el editor con un artículo preparado (JSON).
+  Future<void> _importar(BuildContext context, Color color) async {
+    final hayAlgo = _tituloCtrl.text.trim().isNotEmpty || _palabras > 0;
+    if (hayAlgo) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('¿Sustituir el contenido?'),
+          content: const Text('Lo que hay ahora en el editor se cambiará por el artículo importado.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Sustituir')),
+          ],
+        ),
+      );
+      if (ok != true || !context.mounted) return;
+    }
+    final a = await pedirArticuloImportado(context, color);
+    if (a == null || !mounted) return;
+    String? catAviso;
+    var catId = _categoriaId;
+    if (a.categoria.isNotEmpty) {
+      try {
+        final r = await categoriaParaImportar(widget.svc, widget.empresaId, a.categoria);
+        catId = r.cat.id;
+        _categorias = r.todas;
+        if (r.creada) catAviso = 'Categoría «${a.categoria}» creada';
+      } catch (e) {
+        catAviso = 'No se pudo poner la categoría «${a.categoria}»: elígela en Configurar';
+      }
+    }
+    if (!mounted || !context.mounted) return;
+    setState(() {
+      _tituloCtrl.text = a.titulo;
+      if (a.slug.isNotEmpty) {
+        _slugManual = true;
+        _slugCtrl.text = a.slug;
+      }
+      _resumenCtrl.text = a.resumen;
+      _modoHtml = true;
+      _verCodigoHtml = false;
+      _htmlCtrl.text = a.html;
+      _categoriaId = catId;
+      _etiquetas = [...a.etiquetas];
+      _metaTituloCtrl.text = a.metaTitulo;
+      _metaDescCtrl.text = a.metaDescripcion;
+      _keywords = [...a.keywords];
+      _imagenAltCtrl.text = a.imagenAlt;
+      _faq = [...a.faq];
+      if (a.fecha != null) {
+        _fechaPublicacion = a.fecha!;
+        _fechaCambiada = true;
+      }
+      _autoguardadoPendiente = true;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Artículo importado.${catAviso != null ? ' $catAviso.' : ''} '
+          'Añade la imagen destacada y publícalo o prográmalo.'),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 6),
+    ));
+  }
+
+  /// Pasa el contenido HTML al editor visual (las tablas quedan como texto).
+  Future<void> _pasarAVisual(BuildContext context) async {
+    final tieneTablas = _htmlCtrl.text.contains('<table');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pasar al editor visual'),
+        content: Text(tieneTablas
+            ? 'El editor visual no tiene tablas: se convertirán en texto normal. '
+              'Si quieres conservarlas, sigue editando en HTML.'
+            : 'Podrás editar el texto con la barra de formato. Algún detalle (letra pequeña) puede cambiar.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Pasar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final delta = HtmlToDelta().convert(limpiarHtmlBlog(_htmlCtrl.text));
+    final viejo = _quillCtrl;
+    setState(() {
+      _quillCtrl = QuillController(
+        document: delta.isEmpty ? Document() : Document.fromDelta(delta),
+        selection: const TextSelection.collapsed(offset: 0),
+      );
+      _modoHtml = false;
+      _autoguardadoPendiente = true;
+    });
+    _escucharQuill();
+    WidgetsBinding.instance.addPostFrameCallback((_) => viejo.dispose());
   }
 
   // ── Delta → HTML (para web, sin dependencias externas) ──────────────────
@@ -439,7 +671,9 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
       if (insert is Map) {
         // Imágenes embebidas
         final img = insert['image'];
-        if (img != null) lineBuf.write('<img src="$img" style="max-width:100%;border-radius:6px;margin:8px 0">');
+        if (img is String && img.startsWith('http')) {
+          lineBuf.write('<img src="${img.replaceAll('"', '&quot;')}" alt="" style="max-width:100%;border-radius:6px;margin:8px 0">');
+        }
         continue;
       }
       if (insert is! String) continue;
@@ -452,10 +686,17 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
         if (attrs?['italic']    == true) text = '<em>$text</em>';
         if (attrs?['strike']    == true) text = '<del>$text</del>';
         if (attrs?['underline'] == true) text = '<u>$text</u>';
+        if (attrs?['small']     == true) text = '<small>$text</small>';
         if (attrs?['code']      == true)
           text = '<code style="background:#f3f4f6;padding:2px 5px;border-radius:3px;font-size:.9em">$text</code>';
         final link = attrs?['link'];
-        if (link != null) text = '<a href="$link" target="_blank">$text</a>';
+        if (link is String && link.trim().isNotEmpty) {
+          final href = link.trim().replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+          // Enlaces de fuera: pestaña nueva y rel="noopener". Los de la propia web, normales.
+          text = href.toLowerCase().startsWith('http')
+              ? '<a href="$href" target="_blank" rel="noopener">$text</a>'
+              : '<a href="$href">$text</a>';
+        }
         lineBuf.write(text);
       }
     }
@@ -508,7 +749,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
 
     final body = Column(children: [
       _topBar(context, color),
-      _toolbar(color),
+      if (!_preview) _modoHtml ? _barraHtml(context, color) : _toolbar(color),
       const Divider(height: 1, color: Color(0xFFE5E7EB)),
       Expanded(
         child: _preview ? _buildPreview() : _buildPagina(color),
@@ -535,6 +776,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
 
   Widget _topBar(BuildContext context, Color color) {
     final titulo = _tituloCtrl.text.trim();
+    final estrecho = MediaQuery.sizeOf(context).width < 720;
     return Container(
       height: 50,
       color: Colors.white,
@@ -556,11 +798,18 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                   color: Color(0xFF111827)),
               overflow: TextOverflow.ellipsis),
         ),
-        _estadoBadge(),
-        const SizedBox(width: 8),
+        if (!estrecho) ...[_estadoBadge(), const SizedBox(width: 8)],
+        _barBtn(
+          icon: Icons.download_rounded,
+          label: 'Importar',
+          compacto: estrecho,
+          onTap: () => _importar(context, color),
+        ),
+        const SizedBox(width: 6),
         _barBtn(
           icon: _preview ? Icons.edit_note_rounded : Icons.visibility_outlined,
-          label: _preview ? 'Editar' : 'Preview',
+          label: _preview ? 'Editar' : 'Vista previa',
+          compacto: estrecho,
           onTap: () {
             if (!_preview) {
               // Entrando en preview: liberar el foco del editor
@@ -579,6 +828,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
         _barBtn(
           icon: Icons.tune_rounded,
           label: 'Configurar',
+          compacto: estrecho,
           onTap: () => _mostrarConfiguracion(context, color),
         ),
         const SizedBox(width: 8),
@@ -601,21 +851,27 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
     );
   }
 
-  Widget _barBtn({required IconData icon, required String label, required VoidCallback onTap}) =>
-      InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFFE5E7EB)),
-            borderRadius: BorderRadius.circular(7),
+  Widget _barBtn({required IconData icon, required String label,
+      required VoidCallback onTap, bool compacto = false}) =>
+      Tooltip(
+        message: label,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(7),
+          child: Container(
+            padding: EdgeInsets.symmetric(horizontal: compacto ? 7 : 9, vertical: 6),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFFE5E7EB)),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 16, color: const Color(0xFF374151)),
+              if (!compacto) ...[
+                const SizedBox(width: 4),
+                Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF374151))),
+              ],
+            ]),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 14, color: const Color(0xFF374151)),
-            const SizedBox(width: 4),
-            Text(label, style: const TextStyle(fontSize: 11.5, color: Color(0xFF374151))),
-          ]),
         ),
       );
 
@@ -623,23 +879,15 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
       PopupMenuButton<String>(
         onSelected: (v) async {
           if (v == 'publicar') _guardar(context, publicar: true);
-          if (v == 'borrador') _guardar(context);
+          if (v == 'borrador') {
+            setState(() => _estado = EstadoBlog.borrador);
+            _guardar(context);
+          }
           if (v == 'programar') {
-            final fecha = await showDatePicker(
-              context: context,
-              initialDate: _fechaPublicacion.isAfter(DateTime.now())
-                  ? _fechaPublicacion
-                  : DateTime.now().add(const Duration(days: 1)),
-              firstDate: DateTime.now(),
-              lastDate: DateTime.now().add(const Duration(days: 365)),
-              helpText: 'Fecha de publicación programada',
-            );
-            if (fecha != null && mounted) {
-              setState(() {
-                _fechaPublicacion = fecha;
-                _estado = EstadoBlog.programado;
-              });
-              _guardar(context);
+            final fecha = await elegirFechaHora(context, _fechaPublicacion,
+                futura: true, titulo: 'Se publicará el…');
+            if (fecha != null && context.mounted) {
+              _guardar(context, programarPara: fecha);
             }
           }
         },
@@ -647,19 +895,22 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
           PopupMenuItem(value: 'publicar', child: Row(children: [
             const Icon(Icons.publish_rounded, size: 15, color: Color(0xFF059669)),
             const SizedBox(width: 8),
-            const Text('Publicar ahora',
+            Text(_estadoGuardado == EstadoBlog.publicado ? 'Guardar cambios (publicado)' : 'Publicar ahora',
                 style: TextStyle(fontSize: 13, color: Color(0xFF059669), fontWeight: FontWeight.w600)),
           ])),
           PopupMenuItem(value: 'programar', child: Row(children: [
             const Icon(Icons.schedule_rounded, size: 15, color: Color(0xFF2563EB)),
             const SizedBox(width: 8),
-            const Text('Programar publicación',
+            Text(_estado == EstadoBlog.programado
+                    ? 'Cambiar fecha programada (${fechaHoraLegible(_fechaPublicacion)})'
+                    : 'Programar publicación…',
                 style: TextStyle(fontSize: 13, color: Color(0xFF2563EB))),
           ])),
           PopupMenuItem(value: 'borrador', child: Row(children: [
             const Icon(Icons.save_outlined, size: 15, color: Color(0xFF6B7280)),
             const SizedBox(width: 8),
-            const Text('Guardar borrador', style: TextStyle(fontSize: 13)),
+            Text(_estadoGuardado == EstadoBlog.borrador ? 'Guardar borrador' : 'Pasar a borrador (quitar de la web)',
+                style: const TextStyle(fontSize: 13)),
           ])),
         ],
         child: Container(
@@ -672,7 +923,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
             else
               const Icon(Icons.publish_rounded, size: 14, color: Colors.white),
             const SizedBox(width: 6),
-            Text(_estado == EstadoBlog.publicado ? 'Actualizar' : 'Publicar',
+            Text(_estadoGuardado == EstadoBlog.publicado ? 'Actualizar' : 'Publicar',
                 style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700)),
             const SizedBox(width: 3),
             const Icon(Icons.arrow_drop_down, size: 16, color: Colors.white),
@@ -722,6 +973,56 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
   }
 
   // ── Toolbar WYSIWYG ───────────────────────────────────────────────────────
+
+  // Barra del modo artículo preparado (HTML). El editor visual no sabe
+  // representar tablas ni algunos formatos, por eso se conserva el HTML tal cual.
+  Widget _barraHtml(BuildContext context, Color color) => Container(
+    color: const Color(0xFFF0FDF4),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    child: Row(children: [
+      const Icon(Icons.verified_outlined, size: 16, color: Color(0xFF15803D)),
+      const SizedBox(width: 6),
+      const Expanded(child: Text(
+        'Artículo con formato completo (tablas, listas, enlaces). Se publica tal cual.',
+        style: TextStyle(fontSize: 12, color: Color(0xFF166534)),
+        maxLines: 2, overflow: TextOverflow.ellipsis)),
+      const SizedBox(width: 8),
+      SegmentedButton<bool>(
+        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: false, label: Text('Vista', style: TextStyle(fontSize: 12))),
+          ButtonSegment(value: true, label: Text('Código', style: TextStyle(fontSize: 12))),
+        ],
+        selected: {_verCodigoHtml},
+        onSelectionChanged: (v) => setState(() => _verCodigoHtml = v.first),
+      ),
+      const SizedBox(width: 6),
+      PopupMenuButton<String>(
+        tooltip: 'Más opciones',
+        icon: const Icon(Icons.more_vert, size: 18),
+        onSelected: (_) => _pasarAVisual(context),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'visual', child: Text('Pasar al editor visual',
+              style: TextStyle(fontSize: 13))),
+        ],
+      ),
+    ]),
+  );
+
+  Widget _contenidoHtml() => _verCodigoHtml
+      ? TextField(
+          controller: _htmlCtrl,
+          maxLines: null,
+          minLines: 12,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.5),
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: '<p>Contenido del artículo…</p>',
+            helperText: 'Al guardar se limpia: solo se conservan etiquetas seguras.',
+          ),
+        )
+      : BlogHtmlVista(html: limpiarHtmlBlog(_htmlCtrl.text));
 
   Widget _toolbar(Color color) => Container(
     height: 36,
@@ -885,7 +1186,8 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
               const SizedBox(height: 20),
               Divider(color: Colors.grey[200], height: 1),
               const SizedBox(height: 28),
-              // 5. Contenido WYSIWYG (Quill)
+              // 5. Contenido: HTML preparado o WYSIWYG (Quill)
+              if (_modoHtml) _contenidoHtml() else
               // GestureDetector asegura que el foco llega al editor en Windows desktop
               GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -1149,7 +1451,9 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                   blurRadius: 18, offset: const Offset(0, 2))],
             ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(48, 36, 48, 48),
+              padding: MediaQuery.sizeOf(context).width < 600
+                  ? const EdgeInsets.fromLTRB(16, 20, 16, 24)
+                  : const EdgeInsets.fromLTRB(48, 36, 48, 48),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _metaRow(context.read<AppConfigProvider>().colorPrimario),
                 const SizedBox(height: 20),
@@ -1165,16 +1469,22 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                 ],
                 const SizedBox(height: 20),
                 if (_imagenUrl != null)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Image.network(_imagenUrl!, height: 200,
-                        width: double.infinity, fit: BoxFit.cover),
+                  Semantics(
+                    label: _imagenAltCtrl.text.trim().isEmpty ? null : _imagenAltCtrl.text.trim(),
+                    image: true,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Image.network(_imagenUrl!, height: 200,
+                          width: double.infinity, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                    ),
                   ),
                 const SizedBox(height: 20),
                 Divider(color: Colors.grey[200], height: 1),
                 const SizedBox(height: 28),
                 // Vista previa del contenido renderizado
                 // ⚠️ Usa controladores SEPARADOS del editor para no contaminar el foco
+                if (_modoHtml) BlogHtmlVista(html: _htmlActual) else
                 QuillEditor(
                   controller: _quillCtrl,
                   scrollController: _previewScrollCtrl,
@@ -1265,9 +1575,10 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
           // redibuja. Este setState local actualiza la pantalla y la hoja
           // (si no, p. ej. las etiquetas se guardaban pero no aparecían).
           void setState(VoidCallback fn) {
-            this.setState(fn);
+            this.setState(() { fn(); _autoguardadoPendiente = true; });
             if (ctx2.mounted) setSheetState(() {});
           }
+          final publicado = _estadoGuardado == EstadoBlog.publicado;
           return Container(
             decoration: const BoxDecoration(
               color: Color(0xFFF8F9FA),
@@ -1281,18 +1592,19 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 14, 8),
                 child: Row(children: [
-                  const Text('Configurar artículo',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  TextButton(onPressed: () { Navigator.pop(ctx2); _guardar(context); },
-                      child: const Text('Guardar borrador')),
-                  const SizedBox(width: 4),
+                  const Expanded(child: Text('Configurar artículo',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                  if (!publicado) ...[
+                    TextButton(onPressed: () { Navigator.pop(ctx2); _guardar(context); },
+                        child: Text(_estado == EstadoBlog.programado ? 'Guardar' : 'Guardar borrador')),
+                    const SizedBox(width: 4),
+                  ],
                   FilledButton(
                     onPressed: () { Navigator.pop(ctx2); _guardar(context, publicar: true); },
                     style: FilledButton.styleFrom(backgroundColor: color,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
-                    child: const Text('Publicar'),
+                    child: Text(publicado ? 'Guardar cambios' : 'Publicar ya'),
                   ),
                 ]),
               ),
@@ -1302,6 +1614,48 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                   controller: scroll,
                   padding: const EdgeInsets.all(16),
                   children: [
+                    // Revisión antes de publicar
+                    RevisionArticulo(puntos: revisarArticulo(
+                      titulo: _tituloCtrl.text,
+                      slug: _slugCtrl.text,
+                      slugLibre: _slugOk,
+                      resumen: _resumenCtrl.text,
+                      categoriaId: _categoriaId,
+                      metaTitulo: _metaTituloCtrl.text,
+                      metaDescripcion: _metaDescCtrl.text,
+                      tieneImagen: _imagenUrl != null || _imagenes.isNotEmpty,
+                      imagenAlt: _imagenAltCtrl.text,
+                      palabras: _palabras,
+                      secciones: titulosH2(_htmlActual).length,
+                    )),
+                    const SizedBox(height: 18),
+                    // Publicación: estado y fecha con hora
+                    _cfgLabel('Publicación'),
+                    _cfgEstado(ctx2, color, setState),
+                    const SizedBox(height: 18),
+                    // Categoría (pop-up para elegir, crear y ordenar)
+                    _cfgLabel('Categoría'),
+                    _selectorVinculado(
+                      ctx2,
+                      label: _categorias.where((c) => c.id == _categoriaId)
+                              .map((c) => c.nombre).firstOrNull ??
+                          (_categoriaId.isEmpty ? 'Sin categoría · toca para elegir o crear' : 'Categoría borrada · elige otra'),
+                      seleccionado: _categoriaId.isNotEmpty,
+                      onTap: () async {
+                        final c = await mostrarCategoriasBlog(ctx2,
+                            empresaId: widget.empresaId, svc: widget.svc, color: color,
+                            elegir: true, seleccionadaId: _categoriaId);
+                        if (c == null) return;
+                        setState(() {
+                          _categoriaId = c.id;
+                          if (c.id.isNotEmpty && !_categorias.any((x) => x.id == c.id)) {
+                            _categorias = [..._categorias, c];
+                          }
+                        });
+                      },
+                      onClear: () => setState(() => _categoriaId = ''),
+                    ),
+                    const SizedBox(height: 18),
                     // Tipo
                     _cfgLabel('Tipo de contenido'),
                     Wrap(spacing: 6, runSpacing: 6,
@@ -1375,50 +1729,6 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    // Categoría
-                    if (widget.categorias.isNotEmpty) ...[
-                      _cfgLabel('Categoría'),
-                      DropdownButtonFormField<String>(
-                        value: _categoriaId.isEmpty ? null : _categoriaId,
-                        hint: const Text('Sin categoría'),
-                        decoration: _cfgDeco(null),
-                        items: widget.categorias.map((c) => DropdownMenuItem(
-                          value: c.id,
-                          child: Text(c.nombre, style: const TextStyle(fontSize: 13)),
-                        )).toList(),
-                        onChanged: (v) => setState(() => _categoriaId = v ?? ''),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    // Fecha
-                    _cfgLabel('Fecha de publicación'),
-                    InkWell(
-                      onTap: () async {
-                        final d = await showDatePicker(
-                          context: ctx2,
-                          initialDate: _fechaPublicacion,
-                          firstDate: DateTime(2020), lastDate: DateTime(2030),
-                        );
-                        if (d != null) setState(() => _fechaPublicacion = d);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: const Color(0xFFE5E7EB)),
-                          borderRadius: BorderRadius.circular(8), color: Colors.white,
-                        ),
-                        child: Row(children: [
-                          const Icon(Icons.calendar_today_outlined, size: 14,
-                              color: Color(0xFF9CA3AF)),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${_fechaPublicacion.day} ${_mesLabel(_fechaPublicacion.month)} ${_fechaPublicacion.year}',
-                            style: const TextStyle(fontSize: 13, color: Color(0xFF374151)),
-                          ),
-                        ]),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
                     // Etiquetas
                     _cfgLabel('Etiquetas'),
                     TextField(
@@ -1444,7 +1754,24 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                         )).toList(),
                       ),
                     ],
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 18),
+                    ..._cfgSeo(color, setState),
+                    const SizedBox(height: 18),
+                    // Texto alternativo de la imagen destacada
+                    _cfgLabel('Texto alternativo de la imagen destacada'),
+                    TextField(
+                      controller: _imagenAltCtrl,
+                      maxLength: 125,
+                      onChanged: (_) => setState(() {}),
+                      decoration: _cfgDeco('Describe la imagen: «Recepcionista de clínica usando Fluix en la tablet»')
+                          .copyWith(helperText: 'Lo leen Google y los lectores de pantalla.'),
+                    ),
+                    const SizedBox(height: 12),
+                    // Preguntas frecuentes
+                    _cfgLabel('Preguntas frecuentes (salen al final y en Google)'),
+                    EditorFaq(faq: _faq, color: color,
+                        onChanged: (l) => setState(() => _faq = l)),
+                    const SizedBox(height: 18),
                     // Vídeo
                     _cfgLabel('URL del vídeo (YouTube, Vimeo…)'),
                     TextField(
@@ -1526,7 +1853,7 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                     ),
                     const SizedBox(height: 16),
                     // Slug
-                    _cfgLabel('URL (slug)'),
+                    _cfgLabel('Dirección del artículo (URL)'),
                     TextField(
                       controller: _slugCtrl,
                       decoration: _cfgDeco('url-del-articulo').copyWith(
@@ -1539,6 +1866,18 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
                       inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-z0-9\-]'))],
                       onChanged: (_) => setState(() => _slugManual = true),
                     ),
+                    if (!_slugOk)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text('Ya hay otro artículo con esta dirección: cámbiala.',
+                            style: TextStyle(fontSize: 11, color: Colors.orange)),
+                      ),
+                    if (publicado)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text('Ojo: si cambias la dirección de un artículo publicado, los enlaces antiguos dejarán de funcionar.',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
+                      ),
                     const SizedBox(height: 32),
                   ],
                 ),
@@ -1549,6 +1888,124 @@ class _PantallaEditorWordState extends State<PantallaEditorWord> {
         ),
       ),
     );
+  }
+
+  Widget _cfgEstado(BuildContext ctx, Color color, void Function(VoidCallback) setState) {
+    final (txt, col, ico) = switch (_estadoGuardado) {
+      EstadoBlog.publicado  => ('Publicado en la web', const Color(0xFF059669), Icons.public),
+      EstadoBlog.programado => ('Programado', const Color(0xFF2563EB), Icons.schedule_rounded),
+      EstadoBlog.borrador   => ('Borrador (no sale en la web)', const Color(0xFF6B7280), Icons.edit_note_rounded),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFE5E7EB))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(ico, size: 16, color: col),
+          const SizedBox(width: 6),
+          Text(txt, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: col)),
+        ]),
+        const SizedBox(height: 10),
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () async {
+            final d = await elegirFechaHora(ctx, _fechaPublicacion,
+                titulo: _estado == EstadoBlog.programado ? 'Se publicará el…' : 'Fecha del artículo');
+            if (d != null) setState(() { _fechaPublicacion = d; _fechaCambiada = true; });
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE5E7EB)),
+                borderRadius: BorderRadius.circular(8)),
+            child: Row(children: [
+              const Icon(Icons.event_outlined, size: 16, color: Color(0xFF9CA3AF)),
+              const SizedBox(width: 8),
+              Expanded(child: Text(fechaHoraLegible(_fechaPublicacion),
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF374151)))),
+              const Text('Cambiar', style: TextStyle(fontSize: 12, color: Color(0xFF2563EB))),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _estado == EstadoBlog.programado
+              ? 'Se publicará sola a esa hora (puede tardar unos minutos).'
+              : _estadoGuardado == EstadoBlog.publicado
+                  ? 'Es la fecha que se muestra en el artículo.'
+                  : 'Para que salga solo en una fecha, usa Publicar → Programar.',
+          style: const TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
+        ),
+      ]),
+    );
+  }
+
+  List<Widget> _cfgSeo(Color color, void Function(VoidCallback) setState) {
+    final metaT = _metaTituloCtrl.text.trim();
+    final metaD = _metaDescCtrl.text.trim();
+    void anadirKeyword(String v) {
+      final k = v.trim().toLowerCase();
+      if (k.isNotEmpty && !_keywords.contains(k)) setState(() => _keywords.add(k));
+      _keywordCtrl.clear();
+    }
+    return [
+      const Divider(height: 1),
+      const SizedBox(height: 14),
+      const Text('SEO · cómo aparece en Google',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF111827))),
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(child: _cfgLabel('Título para Google (meta title)')),
+        contadorCaracteres(metaT.length, min: 30, max: 60),
+      ]),
+      TextField(
+        controller: _metaTituloCtrl,
+        onChanged: (_) => setState(() {}),
+        decoration: _cfgDeco('Si lo dejas vacío se usa el título del artículo'),
+      ),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: _cfgLabel('Descripción para Google (meta description)')),
+        contadorCaracteres(metaD.length, min: 120, max: 160),
+      ]),
+      TextField(
+        controller: _metaDescCtrl,
+        maxLines: 3, minLines: 2,
+        onChanged: (_) => setState(() {}),
+        decoration: _cfgDeco('Si la dejas vacía se usa el resumen'),
+      ),
+      const SizedBox(height: 12),
+      _cfgLabel('Palabras clave (la primera es la principal)'),
+      TextField(
+        controller: _keywordCtrl,
+        decoration: _cfgDeco('Escribe y pulsa Enter').copyWith(
+          suffixIcon: IconButton(icon: const Icon(Icons.add, size: 18),
+              onPressed: () => anadirKeyword(_keywordCtrl.text)),
+        ),
+        onSubmitted: anadirKeyword,
+      ),
+      if (_keywords.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (var i = 0; i < _keywords.length; i++)
+            Chip(
+              avatar: i == 0 ? Icon(Icons.star_rounded, size: 14, color: color) : null,
+              label: Text(_keywords[i], style: const TextStyle(fontSize: 11.5)),
+              onDeleted: () => setState(() => _keywords.removeAt(i)),
+              deleteIconColor: Colors.grey[500],
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+        ]),
+      ],
+      const SizedBox(height: 12),
+      VistaGoogle(
+        titulo: metaT.isNotEmpty ? metaT : _tituloCtrl.text.trim(),
+        descripcion: metaD.isNotEmpty ? metaD : _resumenCtrl.text.trim(),
+        slug: _slugCtrl.text.trim(),
+      ),
+      const SizedBox(height: 14),
+      const Divider(height: 1),
+    ];
   }
 
   Widget _cfgLabel(String label) => Padding(

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
+import 'package:markdown/markdown.dart' as md;
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1338,7 +1339,7 @@ messaging.onBackgroundMessage(function(payload) {
           if(cc)art.setAttribute("data-fluix-categoria-slug",cc.slug);
           art.querySelectorAll("[data-fluix-campo]").forEach(function(ce){
             var c=ce.getAttribute("data-fluix-campo");
-            if(c==="imagen_url"){ce.src=b.imagen_url||"";ce.style.display=b.imagen_url?"":"none";}
+            if(c==="imagen_url"){ce.src=b.imagen_url||"";ce.alt=b.imagen_alt||b.titulo||"";ce.style.display=b.imagen_url?"":"none";}
             else if(c==="link"){var u=new URL(window.location.href);u.searchParams.delete("categoria");u.searchParams.set("post",b.slug||doc.id);ce.href=u.toString();}
             else if(c==="fecha"){var ts=b.fecha_publicacion,d=ts&&ts.toDate?ts.toDate():new Date(ts);ce.textContent=d.toLocaleDateString("es-ES");}
             else if(c==="categoria"){ce.textContent=cc?cc.nombre:"";ce.style.display=cc?"":"none";}
@@ -1402,14 +1403,17 @@ messaging.onBackgroundMessage(function(payload) {
           if(todasImgs.length>1){
             ce.outerHTML=_buildCarousel(todasImgs,"fluix-post-carousel");
           } else {
-            ce.src=b.imagen_url||"";ce.style.display=b.imagen_url?"":"none";
+            ce.src=b.imagen_url||"";ce.alt=b.imagen_alt||b.titulo||"";ce.style.display=b.imagen_url?"":"none";
           }
         } else if(c==="contenido"){var _bh=b.contenido_html||"";var _bc=b.contenido||"";if(_bh){ce.innerHTML=_bh;}else if(window.marked&&_bc&&!_bc.trim().startsWith("[")){ce.innerHTML=marked.parse(_bc,{breaks:true});}else if(_bh||_bc){ce.innerHTML=_bh||"";/* Delta JSON sin html pre-renderizado */}}
         else if(c==="fecha"){var ts=b.fecha_publicacion,d=ts&&ts.toDate?ts.toDate():new Date(ts);ce.textContent=d.toLocaleDateString("es-ES");}
         else if(c==="categoria"||c==="categoria_link"){(function(ce,c){ce.style.display="none";blogCats(function(m){var cc=catDe(b,m);ce.style.display=cc?"":"none";if(!cc)return;if(c==="categoria")ce.textContent=cc.nombre;else ce.href=urlCategoria(cc.slug);});})(ce,c);}
         else ce.textContent=b[c]||"";
       });
-      injectSeo(b.titulo,b.resumen||b.seoMetaDescription,b.imagen_url,{"@context":"https://schema.org","@type":"Article",headline:b.titulo||"",description:b.resumen||"",image:b.imagen_url||"",datePublished:b.fecha_publicacion&&b.fecha_publicacion.toDate?b.fecha_publicacion.toDate().toISOString():"",author:b.autor?{"@type":"Person",name:b.autor}:undefined});
+      var seo=b.seo||{},art={"@context":"https://schema.org","@type":"Article",headline:b.titulo||"",description:seo.meta_description||b.resumen||"",image:b.imagen_url||"",datePublished:b.fecha_publicacion&&b.fecha_publicacion.toDate?b.fecha_publicacion.toDate().toISOString():"",author:b.autor?{"@type":"Person",name:b.autor}:undefined};
+      var faq=(b.faq||[]).filter(function(f){return f&&f.pregunta&&f.respuesta;});
+      injectSeo(seo.meta_title||b.titulo,seo.meta_description||b.resumen,b.imagen_url,faq.length?{"@context":"https://schema.org","@graph":[art,{"@type":"FAQPage",mainEntity:faq.map(function(f){return{"@type":"Question",name:f.pregunta,acceptedAnswer:{"@type":"Answer",text:f.respuesta}};})}]}:art);
+      if(seo.keywords&&seo.keywords.length){var mk=document.head.querySelector('meta[name="keywords"]')||document.createElement("meta");mk.name="keywords";mk.content=seo.keywords.join(", ");if(!mk.parentNode)document.head.appendChild(mk);}
     });
   }
 
@@ -1926,6 +1930,19 @@ messaging.onBackgroundMessage(function(payload) {
         });
   }
 
+  /// Borradores y programados (no salen en la web). La lista paginada solo
+  /// trae publicados, así que estos se muestran aparte y en tiempo real.
+  Stream<List<EntradaBlog>> obtenerBlogNoPublicados(String empresaId) {
+    return _blogCol(empresaId)
+        .where('publicada', isEqualTo: false)
+        .limit(300)
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => EntradaBlog.fromMap({...d.data(), 'id': d.id}))
+            .where((e) => !e.eliminado)
+            .toList());
+  }
+
   /// Paginación server-side: devuelve una página de entradas.
   /// [cursor] = último DocumentSnapshot de la página anterior (null = primera página).
   Future<({List<EntradaBlog> items, DocumentSnapshot<Map<String,dynamic>>? nextCursor})>
@@ -1979,32 +1996,50 @@ messaging.onBackgroundMessage(function(payload) {
     return EntradaBlog.fromMap({...doc.data()!, 'id': doc.id});
   }
 
+  /// Crea o actualiza una entrada. [fijarFecha]: la fecha de publicación de
+  /// [entrada] sustituye a la guardada (al programar, al publicar por primera
+  /// vez o si el usuario la cambia). Si no, al editar se conserva la original
+  /// para no alterar el orden del blog.
   Future<String> guardarEntradaBlog(String empresaId, EntradaBlog entrada,
-      {String? htmlContent}) async {
+      {String? htmlContent, bool fijarFecha = false}) async {
     final data = entrada.toMap();
     data.remove('id');
-    if (htmlContent != null && htmlContent.isNotEmpty) {
-      data['contenido_html'] = htmlContent;
-    } else {
-      data['contenido_html'] = '';
-    }
+    data['contenido_html'] = htmlContent ?? _htmlDeContenido(entrada.contenido);
     if (entrada.id.isEmpty) {
       data['fecha_creacion'] = FieldValue.serverTimestamp();
     } else {
+      // Las visitas y el «destacado» se cambian desde otros sitios mientras
+      // el editor está abierto: no se pisan con la copia del editor.
+      data.remove('visitas');
+      data.remove('destacado');
       final existing = await _guardarVersionAnterior(empresaId, entrada.id);
-      // Preservar fecha_publicacion original para no alterar el orden al editar
-      if (existing?['fecha_publicacion'] != null) {
-        data['fecha_publicacion'] = existing!['fecha_publicacion'];
+      final previa = existing?['fecha_publicacion'];
+      if (!fijarFecha && previa != null) {
+        // Fechas antiguas guardadas como texto: se pasan a Timestamp para que
+        // la web y el programador de publicaciones las ordenen y comparen bien.
+        final fecha = previa is Timestamp
+            ? previa
+            : previa is String && DateTime.tryParse(previa) != null
+                ? Timestamp.fromDate(DateTime.parse(previa))
+                : null;
+        if (fecha != null) data['fecha_publicacion'] = fecha;
       }
     }
     data['fecha_actualizacion'] = FieldValue.serverTimestamp();
-    if (data['fecha_publicacion'] == null) {
-      data['fecha_publicacion'] = Timestamp.fromDate(entrada.fechaPublicacion);
-    }
     final ref = _blogCol(empresaId).doc(entrada.id.isEmpty ? null : entrada.id);
     await ref.set(data, SetOptions(merge: true));
     unawaited(_bumpWebVersion(empresaId, 'blog'));
     return ref.id;
+  }
+
+  /// HTML para la web cuando quien guarda no lo trae hecho: el contenido en
+  /// HTML se usa tal cual y el Markdown se convierte (la web no siempre carga
+  /// marked.js). El Delta de Quill necesita el HTML del editor.
+  static String _htmlDeContenido(String contenido) {
+    final c = contenido.trim();
+    if (c.isEmpty || c.startsWith('[')) return '';
+    if (c.startsWith('<')) return c;
+    return md.markdownToHtml(c, extensionSet: md.ExtensionSet.gitHubWeb);
   }
 
   /// Actualiza campos adicionales de una entrada de blog (ej: contenido_html pre-renderizado).
@@ -2134,9 +2169,14 @@ messaging.onBackgroundMessage(function(payload) {
 
   Future<void> togglePublicarBlog(
       String empresaId, String entradaId, bool publicar) async {
-    await _blogCol(empresaId).doc(entradaId).update({
+    final ref = _blogCol(empresaId).doc(entradaId);
+    // Un borrador o programado que se publica ahora sale con la fecha de hoy.
+    final yaPublicado = publicar &&
+        ((await ref.get()).data()?['publicada'] as bool? ?? false);
+    await ref.update({
       'estado': publicar ? 'publicado' : 'borrador',
       'publicada': publicar,
+      if (publicar && !yaPublicado) 'fecha_publicacion': Timestamp.now(),
       'fecha_actualizacion': FieldValue.serverTimestamp(),
     });
     unawaited(_bumpWebVersion(empresaId, 'blog'));
@@ -2243,15 +2283,17 @@ messaging.onBackgroundMessage(function(payload) {
   String _slugFromTitle(String titulo) {
     return titulo
         .toLowerCase()
-        .replaceAll(RegExp(r'[áàä]'), 'a')
-        .replaceAll(RegExp(r'[éèë]'), 'e')
-        .replaceAll(RegExp(r'[íìï]'), 'i')
-        .replaceAll(RegExp(r'[óòö]'), 'o')
-        .replaceAll(RegExp(r'[úùü]'), 'u')
+        .replaceAll(RegExp(r'[áàäâ]'), 'a')
+        .replaceAll(RegExp(r'[éèëê]'), 'e')
+        .replaceAll(RegExp(r'[íìïî]'), 'i')
+        .replaceAll(RegExp(r'[óòöô]'), 'o')
+        .replaceAll(RegExp(r'[úùüû]'), 'u')
         .replaceAll('ñ', 'n')
+        .replaceAll('ç', 'c')
         .replaceAll(RegExp(r'[^a-z0-9\s-]'), '')
         .trim()
-        .replaceAll(RegExp(r'\s+'), '-');
+        .replaceAll(RegExp(r'[\s-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
   }
 
   // ── Eventos ─────────────────────────────────────────────────────────────────

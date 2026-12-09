@@ -746,16 +746,8 @@ class _TabBlogWebState extends State<TabBlogWeb> {
 
   void _abrirCategorias(
       BuildContext context, List<CategoriaBlog> categorias, Color color) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PantallaCategoriasBlog(
-          empresaId: widget.empresaId,
-          svc: widget.svc,
-          color: color,
-        ),
-      ),
-    );
+    mostrarCategoriasBlog(context,
+        empresaId: widget.empresaId, svc: widget.svc, color: color);
   }
 
   Future<void> _duplicar(BuildContext context, EntradaBlog entrada) async {
