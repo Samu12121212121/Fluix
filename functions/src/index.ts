@@ -107,6 +107,10 @@ export {
   regenerarCacheAcentuarte,
 } from "./acentuarteCache";
 export {
+  onFluixWebBlogCambio,
+  onFluixWebBlogCategoriasCambio,
+} from "./fluixWebCache";
+export {
   pushNuevoEvento,
   pushNuevoPost,
   pushNuevoCatalogo,
