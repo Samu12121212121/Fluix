@@ -4,6 +4,9 @@ import '../datos_demo_web_service.dart';
 import 'articulo_campana.dart';
 import 'articulos_semana1.dart';
 import 'articulos_semana2.dart';
+import 'articulos_semana2b.dart';
+import 'articulos_semana3.dart';
+import 'articulos_semana4.dart';
 
 /// Resultado de cargar el calendario en el blog.
 class ResultadoCampana {
@@ -28,7 +31,13 @@ class PlanBlogCampanaService {
   PlanBlogCampanaService({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
 
   /// Todos los artículos escritos hasta ahora, en orden de publicación.
-  static List<ArticuloCampana> get articulos => [...articulosSemana1, ...articulosSemana2]
+  static List<ArticuloCampana> get articulos => [
+        ...articulosSemana1,
+        ...articulosSemana2,
+        ...articulosSemana2b,
+        ...articulosSemana3,
+        ...articulosSemana4,
+      ]
     ..sort((a, b) => a.fechaUtc.compareTo(b.fechaUtc));
 
   CollectionReference<Map<String, dynamic>> _blog(String empresaId) =>

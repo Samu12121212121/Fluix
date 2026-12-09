@@ -63,7 +63,7 @@ final List<ArticuloCampana> articulosSemana2 = [
 <p>Una baja el 24 te descuadra todo. Ten pensado quién podría cubrir, y a cambio de qué.</p>
 '''
         + cierreFluix(
-          'En Fluix organizas los turnos en un cuadrante que tu equipo ve en su móvil, piden cambios y vacaciones desde la app y todo queda conectado con el fichaje.',
+          'En Fluix tu equipo pide vacaciones y días libres desde su portal en el móvil, tú los apruebas, ves quién trabaja cada día y todo queda conectado con el fichaje.',
           '/unete-guadalajara#planes',
           'Ver los planes de Fluix',
         ),
