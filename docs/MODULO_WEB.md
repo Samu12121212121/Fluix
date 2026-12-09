@@ -130,7 +130,8 @@ Fuente: `_fluixWebSdk`, `contenido_web_service.dart:1103-1743`. Todos los módul
 | `data-fluix-carta` | `carta_web` (orden `categoria`,`orden`) | ✅ | `limite`, `categoria` | Agrupa por categoría; precio 0 = «Consultar» |
 | `data-fluix-menu-semanal` | `menu_semanal` (`activo==true`, orden `orden`) | ✅ | — | Primeros/segundos/postres/bebida/nota |
 | `data-fluix-galeria` | `galeria_web` (orden `subida` desc) | ✅ | `limite`, `cols`, `min-width`, `ratio` | Solo `<img>` en rejilla |
-| `data-fluix-blog` | `blog` (`publicada==true`, orden `fecha_publicacion` desc) | ✅ | `limite`, `tipo` | **Requiere** `<template data-fluix-blog-card>` (o `data-fluix-item`); campo `link` → `?post=slug` |
+| `data-fluix-blog` | `blog` (`publicada==true`, orden `fecha_publicacion` desc) + `blog_categorias` | ✅ | `limite`, `tipo`, `categoria` (slug; si falta, `?categoria=` de la URL), `vacio` | **Requiere** `<template data-fluix-blog-card>` (o `data-fluix-item`); campos `link` → `?post=slug`, `categoria` (nombre) y `categoria_link` → `?categoria=slug` |
+| `data-fluix-blog-categorias` | `blog_categorias` (sin `eliminado`, orden `orden`) | ✅ | `todas` (texto del botón «Todas»; vacío = sin él) | Filtros enlazados a `?categoria=slug`, el activo con `aria-current`; `[data-fluix-blog-categoria-titulo]` muestra el nombre elegido |
 | `data-fluix-blog-post` | `blog` (`slug==?post`) | — | — | Usa `contenido_html`; Markdown solo si la web carga `marked`; JSON-LD Article |
 | `data-fluix-catalogo` | `catalogo_web` (`activo==true`) | ✅ | `limite`, `categoria` | Botón «Comprar» si hay `stripe_link` |
 | `data-fluix-catalogo-detalle` | `catalogo_web/{?item}` | — | — | JSON-LD Product |
@@ -181,7 +182,7 @@ Analytics/Pixel, etiquetas SEO de la portada, formulario de contacto configurabl
 | Carta (`tab_carta_web`) | `carta_web` (y copia a sección con `sincronizarCartaASeccion`) | ✅ `data-fluix-carta` |
 | Menú semanal (`tab_menu_semanal_web`) | `menu_semanal`, `menu_plantillas` | ✅ `data-fluix-menu-semanal` y popup |
 | Galería (`pantalla_contenido_web_galeria`) | `galeria_web` + Storage | ✅ `data-fluix-galeria` |
-| Blog / noticias / entrevistas (`tab_blog_web`, `pantalla_editor_word`, `pantalla_editor_blog`) | `blog`, `blog_categorias` | ✅ `data-fluix-blog(-post)`; programados vía scheduler |
+| Blog / noticias / entrevistas (`pantalla_contenido_web_blog`, `pantalla_editor_word`, `pantalla_editor_blog`; categorías en `pantalla_categorias_blog`, botón «Categorías» del listado o «Nueva categoría…» en el editor) | `blog`, `blog_categorias` | ✅ `data-fluix-blog(-post)`, `data-fluix-blog-categorias`; programados vía scheduler |
 | Catálogo (`tab_catalogo_web`) | `catalogo_web` | ✅ `data-fluix-catalogo(-detalle)`; Stripe opcional |
 | Eventos (`tab_eventos_web`) | `eventos` | ✅ `data-fluix-agenda(-detalle)` |
 | Autores (`pantalla_contenido_web_autores`) | `autores`, `configuracion/orden_autores` | ✅ `data-fluix-autores` |

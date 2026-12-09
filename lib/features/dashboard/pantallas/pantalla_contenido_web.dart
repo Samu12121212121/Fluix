@@ -29,6 +29,7 @@ import '../../reservas/widgets/acceso_reservas_web.dart';
 import 'tab_seleccion_nazari.dart';
 import 'tab_archivo_historico.dart';
 import 'pantalla_editor_blog.dart';
+import 'pantalla_categorias_blog.dart';
 import 'pantalla_editor_word.dart';
 import 'tab_analytics_web.dart';
 import 'pantalla_items_seccion.dart';

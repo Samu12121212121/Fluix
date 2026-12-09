@@ -281,6 +281,28 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
           onPressed: () => _mostrarPapelera(context),
         ),
         const SizedBox(width: 6),
+        // ── Categorías: crear, renombrar y borrar (salen como filtros en la web)
+        IconButton(
+          icon: const Icon(Icons.category_outlined, size: 20),
+          tooltip: 'Categorías',
+          color: const Color(0xFF2563EB),
+          style: IconButton.styleFrom(
+            side: const BorderSide(color: Color(0xFFE2E8F0)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            minimumSize: const Size(36, 36),
+          ),
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PantallaCategoriasBlog(
+                empresaId: widget.empresaId,
+                svc: widget.svc,
+                color: const Color(0xFF2563EB),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
         // ── Limpiar duplicados (solo cuando hay tipo fijo: noticias/entrevistas)
         if (widget.filtroTipoFijo != null)
           _BtnDedupBlog(

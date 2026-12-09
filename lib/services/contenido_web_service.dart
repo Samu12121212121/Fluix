@@ -898,7 +898,8 @@ class ContenidoWebService {
   // Detecta módulos data-fluix-* en el DOM y conecta con Firestore.
   // Uso en HTML: <div data-fluix-agenda></div>  → agenda en tiempo real
   //              <div data-fluix-catalogo></div> → catálogo
-  //              <div data-fluix-blog></div>      → blog/noticias
+  //              <div data-fluix-blog></div>      → blog/noticias (filtra por ?categoria=slug)
+  //              <nav data-fluix-blog-categorias></nav> → filtros por categoría del blog
   //              <div data-fluix-contacto></div>  → formulario de contacto
   //              <div data-fluix-resenas></div>   → valoraciones
   //              <div data-fluix-seccion="id"></div> → sección personalizada
@@ -1292,31 +1293,94 @@ messaging.onBackgroundMessage(function(payload) {
     });
   }
 
+  /* ── Categorías del blog: empresas/{id}/blog_categorias (una sola escucha) ── */
+  var _bc=null,_bcSubs=[],_bcOn=false;
+  function slugCat(t){return String(t||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9\s-]/g,"").trim().replace(/[\s-]+/g,"-");}
+  function blogCats(cb){
+    _bcSubs.push(cb);if(_bc)cb(_bc);
+    if(_bcOn)return;_bcOn=true;
+    function emitir(m){_bc=m;_bcSubs.forEach(function(f){f(m);});}
+    db.collection("empresas").doc(EMPRESA).collection("blog_categorias").onSnapshot(function(snap){
+      var m={lista:[],porId:{},porSlug:{}};
+      snap.forEach(function(d){var c=d.data();if(c.eliminado)return;c.id=d.id;c.slug=c.slug||slugCat(c.nombre);m.lista.push(c);m.porId[d.id]=c;m.porSlug[c.slug]=c;});
+      m.lista.sort(function(a,b){return((a.orden||0)-(b.orden||0))||String(a.nombre||"").localeCompare(String(b.nombre||""),"es");});
+      emitir(m);
+    },function(){emitir({lista:[],porId:{},porSlug:{}});});
+  }
+  // Categoría de un post: por id; si el post guarda un nombre suelto (datos antiguos), se usa tal cual.
+  function catDe(b,m){var id=b.categoria_id||"";if(!id)return null;return m.porId[id]||m.porSlug[id]||{id:id,nombre:id,slug:slugCat(id)};}
+  function urlCategoria(slug){var u=new URL(window.location.href);u.searchParams.delete("post");if(slug)u.searchParams.set("categoria",slug);else u.searchParams.delete("categoria");return u.toString();}
+  function catDeUrl(){return new URLSearchParams(window.location.search).get("categoria")||"";}
+
   /* ══ Módulo: data-fluix-blog ════════════════════════════════════════ */
+  // data-fluix-categoria="slug" fija la categoría; si no, se usa ?categoria=slug de la URL.
+  // Campos extra de la tarjeta: data-fluix-campo="categoria" (nombre) y "categoria_link" (enlace al filtro).
   function modBlog(){
     document.querySelectorAll("[data-fluix-blog]").forEach(function(el){
-      var limite=parseInt(fcfg(el,"limite","10")),tipo=fcfg(el,"tipo","");
+      var limite=parseInt(fcfg(el,"limite","10")),tipo=fcfg(el,"tipo",""),cat=fcfg(el,"categoria","")||catDeUrl();
       var tpl=el.querySelector("template[data-fluix-blog-card]")||el.querySelector("template[data-fluix-item]");
       if(!tpl)return;
-      db.collection("empresas").doc(EMPRESA).collection("blog").where("publicada","==",true).orderBy("fecha_publicacion","desc").onSnapshot(function(snap){
-        el.querySelectorAll("[data-fluix-post-id]").forEach(function(e){e.remove();});
+      var docs=null,cats=null;
+      function pintar(){
+        if(!docs||!cats)return;
+        el.querySelectorAll("[data-fluix-post-id],.fluix-blog-vacio").forEach(function(e){e.remove();});
         var n=0;
-        snap.forEach(function(doc){
+        docs.forEach(function(doc){
           if(n>=limite)return;
           var b=doc.data();b.id=doc.id;
           if(b.eliminado)return;
           if(tipo&&b.tipo!==tipo)return;
+          var cc=catDe(b,cats);
+          if(cat&&(!cc||cc.slug!==cat))return;
           n++;
           var cl=tpl.content.cloneNode(true),art=cl.firstElementChild;
           art.setAttribute("data-fluix-post-id",doc.id);
+          if(cc)art.setAttribute("data-fluix-categoria-slug",cc.slug);
           art.querySelectorAll("[data-fluix-campo]").forEach(function(ce){
             var c=ce.getAttribute("data-fluix-campo");
             if(c==="imagen_url"){ce.src=b.imagen_url||"";ce.style.display=b.imagen_url?"":"none";}
-            else if(c==="link"){var u=new URL(window.location.href);u.searchParams.set("post",b.slug||doc.id);ce.href=u.toString();}
+            else if(c==="link"){var u=new URL(window.location.href);u.searchParams.delete("categoria");u.searchParams.set("post",b.slug||doc.id);ce.href=u.toString();}
             else if(c==="fecha"){var ts=b.fecha_publicacion,d=ts&&ts.toDate?ts.toDate():new Date(ts);ce.textContent=d.toLocaleDateString("es-ES");}
+            else if(c==="categoria"){ce.textContent=cc?cc.nombre:"";ce.style.display=cc?"":"none";}
+            else if(c==="categoria_link"){if(cc){ce.href=urlCategoria(cc.slug);}else{ce.style.display="none";}}
             else ce.textContent=b[c]||"";
           });
           el.appendChild(cl);
+        });
+        if(!n){var p=document.createElement("p");p.className="fluix-blog-vacio";p.textContent=fcfg(el,"vacio",cat?"Todavía no hay artículos en esta categoría.":"Todavía no hay artículos publicados.");el.appendChild(p);}
+      }
+      blogCats(function(m){cats=m;pintar();});
+      db.collection("empresas").doc(EMPRESA).collection("blog").where("publicada","==",true).orderBy("fecha_publicacion","desc").onSnapshot(function(snap){docs=snap.docs;pintar();});
+    });
+  }
+
+  /* ══ Módulo: data-fluix-blog-categorias ═════════════════════════════ */
+  // Barra de filtros con «Todas» + cada categoría creada en la app (en tiempo real).
+  // Opcional: <template data-fluix-item> con data-fluix-campo="link" y "nombre";
+  // data-fluix-todas="Texto" (vacío = sin botón «Todas»).
+  // [data-fluix-blog-categoria-titulo] muestra el nombre de la categoría elegida.
+  function modBlogCategorias(){
+    var actual=catDeUrl(),tituloBase=document.title,enPost=!!new URLSearchParams(window.location.search).get("post");
+    blogCats(function(m){
+      var sel=m.porSlug[actual];
+      document.querySelectorAll("[data-fluix-blog-categoria-titulo]").forEach(function(t){t.textContent=sel?sel.nombre:"";t.hidden=!sel;});
+      if(!enPost)document.title=sel?sel.nombre+" · "+tituloBase:tituloBase;
+      document.querySelectorAll("[data-fluix-blog-categorias]").forEach(function(el){
+        var tpl=el.querySelector("template[data-fluix-item]");
+        el.querySelectorAll("[data-fluix-cat]").forEach(function(e){e.remove();});
+        var todas=el.hasAttribute("data-fluix-todas")?el.getAttribute("data-fluix-todas"):"Todas";
+        var items=(todas?[{nombre:todas,slug:""}]:[]).concat(m.lista);
+        items.forEach(function(c){
+          var nodo;
+          if(tpl){nodo=tpl.content.cloneNode(true).firstElementChild;}
+          else{nodo=document.createElement("a");nodo.className="fluix-cat";nodo.setAttribute("data-fluix-campo","link");var sp=document.createElement("span");sp.setAttribute("data-fluix-campo","nombre");nodo.appendChild(sp);}
+          nodo.setAttribute("data-fluix-cat",c.slug||"todas");
+          var activo=(c.slug||"")===(sel?actual:"");
+          var enl=nodo.matches("a")?[nodo]:Array.prototype.slice.call(nodo.querySelectorAll('a,[data-fluix-campo="link"]'));
+          nodo.querySelectorAll('[data-fluix-campo="nombre"]').forEach(function(t){t.textContent=c.nombre||"";});
+          enl.forEach(function(a){a.href=urlCategoria(c.slug);if(activo)a.setAttribute("aria-current","page");});
+          if(activo)nodo.classList.add("activa");
+          el.appendChild(nodo);
         });
       });
     });
@@ -1342,6 +1406,7 @@ messaging.onBackgroundMessage(function(payload) {
           }
         } else if(c==="contenido"){var _bh=b.contenido_html||"";var _bc=b.contenido||"";if(_bh){ce.innerHTML=_bh;}else if(window.marked&&_bc&&!_bc.trim().startsWith("[")){ce.innerHTML=marked.parse(_bc,{breaks:true});}else if(_bh||_bc){ce.innerHTML=_bh||"";/* Delta JSON sin html pre-renderizado */}}
         else if(c==="fecha"){var ts=b.fecha_publicacion,d=ts&&ts.toDate?ts.toDate():new Date(ts);ce.textContent=d.toLocaleDateString("es-ES");}
+        else if(c==="categoria"||c==="categoria_link"){(function(ce,c){ce.style.display="none";blogCats(function(m){var cc=catDe(b,m);ce.style.display=cc?"":"none";if(!cc)return;if(c==="categoria")ce.textContent=cc.nombre;else ce.href=urlCategoria(cc.slug);});})(ce,c);}
         else ce.textContent=b[c]||"";
       });
       injectSeo(b.titulo,b.resumen||b.seoMetaDescription,b.imagen_url,{"@context":"https://schema.org","@type":"Article",headline:b.titulo||"",description:b.resumen||"",image:b.imagen_url||"",datePublished:b.fecha_publicacion&&b.fecha_publicacion.toDate?b.fecha_publicacion.toDate().toISOString():"",author:b.autor?{"@type":"Person",name:b.autor}:undefined});
@@ -1732,6 +1797,7 @@ messaging.onBackgroundMessage(function(payload) {
     detect("[data-fluix-catalogo-detalle]",     modCatalogoDetalle,   "catalogo-detalle");
     detect("[data-fluix-blog]",                 modBlog,              "blog");
     detect("[data-fluix-blog-post]",            modBlogPost,          "blog-post");
+    detect("[data-fluix-blog-categorias],[data-fluix-blog-categoria-titulo]", modBlogCategorias, "blog-categorias");
     detect("[data-fluix-contacto]",             modContacto,          "contacto");
     detect("[data-fluix-resenas]",              modResenas,           "resenas");
     detect("[data-fluix-seccion]",              modSecciones,         "secciones");
@@ -2521,11 +2587,11 @@ messaging.onBackgroundMessage(function(payload) {
         });
   }
 
-  Future<void> guardarCategoria(String empresaId, CategoriaBlog cat) async {
-    final data = cat.toMap();
-    await _categoriasCol(empresaId)
-        .doc(cat.id.isEmpty ? null : cat.id)
-        .set(data, SetOptions(merge: true));
+  /// Crea (id vacío) o actualiza una categoría. Devuelve su id.
+  Future<String> guardarCategoria(String empresaId, CategoriaBlog cat) async {
+    final ref = _categoriasCol(empresaId).doc(cat.id.isEmpty ? null : cat.id);
+    await ref.set(cat.toMap(), SetOptions(merge: true));
+    return ref.id;
   }
 
   Future<void> eliminarCategoria(String empresaId, String catId) async {

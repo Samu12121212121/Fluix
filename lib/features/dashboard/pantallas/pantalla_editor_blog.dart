@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/providers/app_config_provider.dart';
 import '../../../services/contenido_web_service.dart';
 import '../../../domain/modelos/seccion_web.dart';
+import 'pantalla_categorias_blog.dart';
 
 // ignore_for_file: prefer_const_constructors
 
@@ -37,6 +38,7 @@ class PantallaEditorBlog extends StatefulWidget {
 }
 
 class _PantallaEditorBlogState extends State<PantallaEditorBlog> {
+  static const _kNuevaCategoria = '__nueva_categoria__';
   final _scrollCtrl      = ScrollController();
   final _portadaPageCtrl = PageController();
   final _tituloCtrl    = TextEditingController();
@@ -56,6 +58,8 @@ class _PantallaEditorBlogState extends State<PantallaEditorBlog> {
   List<String> _imagenes         = [];
   EstadoBlog   _estado           = EstadoBlog.borrador;
   String       _categoriaId      = '';
+  // Copia local: las categorías creadas desde el editor aparecen al momento
+  late List<CategoriaBlog> _categorias = [...widget.categorias];
   DateTime     _fechaPublicacion = DateTime.now();
   List<String> _etiquetas        = [];
   bool         _slugManual       = false;
@@ -1818,20 +1822,44 @@ class _PantallaEditorBlogState extends State<PantallaEditorBlog> {
           trailing: Icon(Icons.more_vert, size: 16, color: Colors.grey[400]),
           children: [
             Wrap(spacing: 6, runSpacing: 6, children: [
-              ...widget.categorias
+              ..._categorias
                   .where((c) => c.id == _categoriaId)
                   .map((c) => _chip(c.nombre, color,
                       () => setState(() => _categoriaId = ''))),
               if (_categoriaId.isEmpty)
                 PopupMenuButton<String>(
-                  onSelected: (id) => setState(() => _categoriaId = id),
-                  itemBuilder: (_) => widget.categorias.isEmpty
-                      ? [const PopupMenuItem(enabled: false,
-                          child: Text('Sin categorías',
-                              style: TextStyle(fontSize: 12, color: Colors.grey)))]
-                      : widget.categorias.map((c) => PopupMenuItem(
-                          value: c.id, child: Text(c.nombre,
-                              style: const TextStyle(fontSize: 13)))).toList(),
+                  onSelected: (id) async {
+                    if (id != _kNuevaCategoria) {
+                      setState(() => _categoriaId = id);
+                      return;
+                    }
+                    final nueva = await abrirFormularioCategoriaBlog(context,
+                        empresaId: widget.empresaId,
+                        svc: widget.svc,
+                        existentes: _categorias,
+                        color: color);
+                    if (nueva == null || !mounted) return;
+                    setState(() {
+                      _categorias = [..._categorias, nueva];
+                      _categoriaId = nueva.id;
+                    });
+                  },
+                  itemBuilder: (_) => [
+                    ..._categorias.map((c) => PopupMenuItem(
+                        value: c.id, child: Text(c.nombre,
+                            style: const TextStyle(fontSize: 13)))),
+                    if (_categorias.isNotEmpty) const PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: _kNuevaCategoria,
+                      child: Row(children: [
+                        Icon(Icons.add, size: 16, color: color),
+                        const SizedBox(width: 6),
+                        Text('Nueva categoría…',
+                            style: TextStyle(fontSize: 13, color: color,
+                                fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ],
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.add, size: 12, color: color),
                     const SizedBox(width: 3),
