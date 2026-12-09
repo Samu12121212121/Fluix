@@ -62,6 +62,19 @@ void main() {
       expect(leerArticulosPreparados('{"articulos":[$uno]}'), hasLength(1));
     });
 
+    test('acepta texto alrededor (```json … ```) y comillas tipográficas', () {
+      final texto = File('test/blog/articulo_preparado.json').readAsStringSync();
+      expect(leerArticulosPreparados('json\n```json\n$texto\n```'), hasLength(1));
+      expect(leerArticulosPreparados('\u201Ctitulo\u201D'.isEmpty ? '' :
+          '{\u201Ctitulo\u201D: "A", "contenido_html": "<p>x</p>"}'), hasLength(1));
+    });
+
+    test('avisa si el artículo está cortado', () {
+      final texto = File('test/blog/articulo_preparado.json').readAsStringSync();
+      expect(() => leerArticulosPreparados(texto.substring(0, 4000)),
+          throwsA(isA<FormatException>().having((e) => e.message, 'mensaje', contains('cortado'))));
+    });
+
     test('errores claros', () {
       expect(() => leerArticulosPreparados(''), throwsFormatException);
       expect(() => leerArticulosPreparados('hola'), throwsFormatException);

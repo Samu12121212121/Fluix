@@ -46,7 +46,7 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
   void initState() {
     super.initState();
     // Solo usar paginación server-side si NO es sección especial ni tiene búsqueda
-    if (widget.seccionId == null) _fetchPagina(0);
+
   }
 
   Future<void> _fetchPagina(int pagina) async {
@@ -162,7 +162,10 @@ class _BlogSplitViewState extends State<_BlogSplitView> {
     // Sin búsqueda: paginación server-side (ya cargada en _articulosPagina)
     // filtroTipoFijo (noticias/entrevistas) también usa stream para ordenar
     // por fechaPublicacion desc (client-side) en lugar de por document ID
-    final usarStream = _busqueda.isNotEmpty || widget.seccionId != null || widget.filtroTipoFijo != null;
+    // Siempre en vivo: la consulta paginada (publicada + orden por id) pedía un
+    // índice que no existe y, al fallar en silencio, la lista salía vacía.
+    // Así además se ven al momento los cambios (publicar, programar, borrar).
+    const usarStream = true;
 
     return StreamBuilder<List<CategoriaBlog>>(
       stream: widget.svc.obtenerCategorias(widget.empresaId),

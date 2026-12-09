@@ -98,15 +98,44 @@ ArticuloImportado? _desdeMapa(Map m) {
   );
 }
 
+dynamic _decodificar(String t) {
+  try {
+    return jsonDecode(t);
+  } catch (_) {
+    // Teclados y notas cambian comillas y espacios: se corrigen y se reintenta.
+    return jsonDecode(t
+        .replaceAll(RegExp('[\u201C\u201D\u201E]'), '"')
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\uFEFF', ''));
+  }
+}
+
 /// Lee uno o varios artículos de un texto JSON. Lanza [FormatException] con
 /// un mensaje para el usuario si no se puede.
 List<ArticuloImportado> leerArticulosPreparados(String texto) {
-  final t = texto.trim();
+  var t = texto.trim();
   if (t.isEmpty) throw const FormatException('Pega primero el artículo.');
+  // Al copiar desde un chat o una nota suele venir texto alrededor
+  // («json», ``` …): se coge desde la primera { hasta la última }.
+  final ini = t.indexOf(RegExp(r'[\[{]'));
+  final fin = t.lastIndexOf(RegExp(r'[\]}]'));
+  if (ini > 0 && fin > ini) t = t.substring(ini, fin + 1);
   dynamic data;
   try {
-    data = jsonDecode(t);
+    data = _decodificar(t);
   } catch (_) {
+    final empieza = t.startsWith('{') || t.startsWith('[');
+    final acaba = t.endsWith('}') || t.endsWith(']');
+    if (empieza && !acaba) {
+      throw const FormatException(
+          'El artículo está cortado: falta el final. Vuelve a copiarlo entero '
+          '(mejor con el botón «Copiar para Fluix»).');
+    }
+    if (!empieza) {
+      throw const FormatException(
+          'Falta el principio del artículo: tiene que empezar por {. Vuelve a copiarlo entero '
+          '(mejor con el botón «Copiar para Fluix»).');
+    }
     throw const FormatException(
         'No es un artículo preparado (JSON). Copia el bloque completo, de la primera { a la última }.');
   }
@@ -170,7 +199,7 @@ Future<ArticuloImportado?> pedirArticuloImportado(BuildContext context, Color co
                 ])
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(
-                    'Copia el artículo completo (el bloque que empieza por { "numero": …) y pulsa «Pegar». '
+                    'Copia el artículo completo (con el botón «Copiar para Fluix» del material; empieza por { y acaba por }) y pulsa «Pegar». '
                     'Se rellenan el título, el contenido, la categoría, las etiquetas, el SEO y las preguntas frecuentes.',
                     style: TextStyle(fontSize: 13.5, color: Colors.grey[700], height: 1.4),
                   ),
