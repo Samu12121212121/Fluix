@@ -240,12 +240,13 @@ class DatosDemoWebService {
 
   static List<Map<String, String>> _postsBlog() => [
     {
-      'slug': 'verifactu-2027-fechas', 'tipo': 'noticia', 'img': '1554224155-6726b3ff858f',
-      'titulo': 'VeriFactu en 2027: qué fechas te tocan',
-      'resumen': 'Las sociedades deben facturar con VeriFactu desde el 1 de enero de 2027 y los autónomos desde el 1 de julio de 2027.',
+      'slug': 'verifactu-aplazamiento-2028', 'tipo': 'noticia', 'img': '1554224155-6726b3ff858f',
+      'titulo': 'VeriFactu se aplaza a octubre de 2028: qué cambia y qué no',
+      'resumen': 'Hacienda ha anunciado que retrasa VeriFactu a octubre de 2028, pero hasta que salga en el BOE siguen las fechas de 2027.',
       'contenido': '<p>VeriFactu es el sistema de la Agencia Tributaria para que las facturas que emite un programa no se puedan modificar sin dejar rastro. Cada factura lleva una huella encadenada con la anterior y un código QR que el cliente puede comprobar.</p>'
-          '<h2>Las fechas</h2><ul><li><strong>Sociedades</strong> (impuesto de sociedades): desde el <strong>1 de enero de 2027</strong>.</li><li><strong>Autónomos</strong> y resto de contribuyentes: desde el <strong>1 de julio de 2027</strong>.</li></ul>'
-          '<h2>Qué tienes que hacer</h2><p>Usar un programa de facturación o un TPV que cumpla el reglamento. Si sigues con Excel o con un programa sin adaptar, a partir de esa fecha te expones a sanciones.</p>'
+          '<h2>Lo que ha anunciado Hacienda</h2><p>El 5 de octubre de 2026 el Ministerio de Hacienda anunció que retrasará VeriFactu hasta <strong>octubre de 2028</strong>, para que coincida con la factura electrónica obligatoria entre empresas.</p>'
+          '<h2>Lo que dice hoy el BOE</h2><ul><li><strong>Sociedades</strong> (impuesto de sociedades): desde el <strong>1 de enero de 2027</strong>.</li><li><strong>Autónomos</strong> y resto de contribuyentes: desde el <strong>1 de julio de 2027</strong>.</li></ul><p>Hasta que el aplazamiento se publique en el BOE, estas son las fechas que cuentan.</p>'
+          '<h2>Qué tienes que hacer</h2><p>Usar un programa de facturación o un TPV que cumpla el reglamento. Con el aplazamiento hay más margen, pero no conviene dejarlo para el último mes.</p>'
           '<p>Con Fluix, el TPV y la facturación ya generan las facturas con huella, QR y envío a la Agencia Tributaria.</p>',
     },
     {
