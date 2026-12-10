@@ -36,6 +36,7 @@ import 'blog/blog_importar.dart';
 import 'tab_analytics_web.dart';
 import 'pantalla_items_seccion.dart';
 import '../../../core/widgets/fluix_app_bar.dart';
+import '../widgets/bloque_libro_institucional.dart';
 
 part 'pantalla_contenido_web_blog.dart';
 part 'pantalla_contenido_web_secciones.dart';

@@ -51,11 +51,11 @@ jobs:
           token: ${{ secrets.FIREBASE_TOKEN }}
           testers: editorialnazari@gmail.com,eventos@editorialnazari.com,editorialacentuarte@gmail.com
           releaseNotes: |
-            ─── NOVEDADES EN FLUIX v1.0.20 ─────────────
-            • Portal del empleado: consulta turnos, fichajes y mensajes desde el móvil
-            • Módulo de fichajes rediseñado con entrada/salida y control de jornada
-            • Pedidos conectados a facturación (generación directa desde el pedido)
-            • Logo Nazarí en documentos PDF
+            ─── NOVEDADES EN FLUIX v1.0.35 ─────────────
+            • Libros institucionales: en Contenido web → Catálogo, al editar un libro hay un bloque nuevo «Libro institucional»
+            • Activa el interruptor, escribe la institución que lo encarga y sube las páginas para hojear (las que quieras) y la contraportada
+            • Las páginas se ordenan con las flechas y se quitan con la X; la portada es la imagen del libro
+            • Al pulsar «Publicar en web», la ficha del libro en la web muestra un libro 3D que se abre y se hojea, sin precio y con el botón «Hablemos de tu proyecto»
             • Mejoras de estabilidad y rendimiento
 
             ─── CÓMO INSTALAR EN ANDROID ─────────────

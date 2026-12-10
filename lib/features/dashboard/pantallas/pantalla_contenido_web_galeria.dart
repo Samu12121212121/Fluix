@@ -761,12 +761,23 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
   final _autoresEntries     = <CreditoEntry>[];
   final _traductoresEntries  = <CreditoEntry>[];
   final _ilustradoresEntries = <CreditoEntry>[];
+  // Libro institucional (ver BloqueLibroInstitucional)
+  bool   _institucional = false;
+  final  _institucionCtrl = TextEditingController();
+  List<String> _paginasMuestra = [];
+  String? _contraportada;
 
   @override
   void initState() {
     super.initState();
     final it = widget.item;
     if (it != null) {
+      _institucional        = it['institucional'] as bool? ?? false;
+      _institucionCtrl.text = it['campo_institucion'] as String? ?? '';
+      final pm = it['paginas_muestra'];
+      if (pm is List) _paginasMuestra = pm.map((e) => e.toString()).where((u) => u.isNotEmpty).toList();
+      final cp = it['contraportada_url'] as String? ?? '';
+      _contraportada        = cp.isEmpty ? null : cp;
       _nombreCtrl.text      = it['nombre'] ?? '';
       _slugCtrl.text        = it['slug'] ?? '';
       final catArr = it['categorias'];
@@ -830,7 +841,8 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
   void dispose() {
     for (final c in [_nombreCtrl, _slugCtrl, _coleccionCtrl, _tagCtrl,
         _precioCtrl, _precioDigCtrl, _stripeLinkCtrl, _ebookPathCtrl, _descCtrl,
-        _isbnCtrl, _paginasCtrl, _formatoCtrl, _dimensionesCtrl, _pesoCtrl, _mesCtrl, _diaCtrl]) {
+        _isbnCtrl, _paginasCtrl, _formatoCtrl, _dimensionesCtrl, _pesoCtrl, _mesCtrl, _diaCtrl,
+        _institucionCtrl]) {
       c.dispose();
     }
     for (final e in [..._autoresEntries, ..._traductoresEntries, ..._ilustradoresEntries]) {
@@ -978,6 +990,21 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
                 ]),
               ),
             ])),
+            const SizedBox(height: 10),
+            _card(BloqueLibroInstitucional(
+              empresaId: widget.empresaId,
+              svc: widget.svc,
+              color: color,
+              institucional: _institucional,
+              onInstitucional: (v) => setState(() => _institucional = v),
+              institucionCtrl: _institucionCtrl,
+              paginas: _paginasMuestra,
+              onPaginas: (l) => setState(() => _paginasMuestra = l),
+              contraportada: _contraportada,
+              onContraportada: (u) => setState(() => _contraportada = u),
+              portada: _imagenUrl,
+              onPortada: (u) => setState(() => _imagenUrl = u),
+            )),
             const SizedBox(height: 10),
             _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _campo(_precioCtrl, 'Precio (ej: 14,50 €)'),
@@ -1365,6 +1392,12 @@ class _EditorCatalogoEmbebidoState extends State<_EditorCatalogoEmbebido> {
     opt('peso',              _pesoCtrl.text.trim());
     opt('campo_mes',         _mesCtrl.text.trim());
     opt('campo_dia',         _diaCtrl.text.trim());
+    // Libro institucional: se guardan siempre (aunque se apague) para no
+    // perder las páginas subidas si se vuelve a encender.
+    data['institucional']   = _institucional;
+    data['paginas_muestra'] = _paginasMuestra;
+    opt('campo_institucion', _institucionCtrl.text.trim());
+    opt('contraportada_url', _contraportada ?? '');
     try {
       await widget.svc.guardarItemCatalogo(widget.empresaId, docId, data);
       if (mounted) {

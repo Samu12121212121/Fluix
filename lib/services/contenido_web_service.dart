@@ -1,6 +1,5 @@
 ﻿import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -245,47 +244,62 @@ class ContenidoWebService {
   // IMÁGENES
   // ═══════════════════════════════════════════════════════════════════════════
 
-  /// Abre la galería del dispositivo, sube la imagen a Storage y devuelve URL
-  Future<String?> subirImagenDesdeGaleria(String empresaId, String carpeta) async {
+  /// Abre la galería del dispositivo, sube la imagen a Storage y devuelve URL.
+  /// Sube los bytes (no un `File`), así funciona también en la versión web.
+  Future<String?> subirImagenDesdeGaleria(String empresaId, String carpeta,
+      {double maxLado = 1200}) async {
     try {
       final XFile? img = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1200,
-        maxHeight: 1200,
+        maxWidth: maxLado,
+        maxHeight: maxLado,
         imageQuality: 85,
       );
       if (img == null) return null;
-      final file = File(img.path);
-      final ref = _storage
-          .ref()
-          .child('empresas/$empresaId/$carpeta/${DateTime.now().millisecondsSinceEpoch}.jpg');
-      await ref.putFile(file, SettableMetadata(contentType: 'image/jpeg'));
-      return await ref.getDownloadURL();
+      return await _subirXFile(img,
+          'empresas/$empresaId/$carpeta/${DateTime.now().millisecondsSinceEpoch}');
     } catch (e) {
       print('Error subiendo imagen desde galería: $e');
       return null;
     }
   }
 
-  /// Selecciona MÚLTIPLES imágenes de la galería, las sube y devuelve sus URLs.
-  Future<List<String>> subirMultiplesImagenes(String empresaId, String carpeta) async {
-    try {
-      final List<XFile> imgs = await _picker.pickMultiImage(
-        maxWidth: 1200, maxHeight: 1200, imageQuality: 85,
-      );
-      if (imgs.isEmpty) return [];
-      final urls = <String>[];
-      for (int i = 0; i < imgs.length; i++) {
-        final ref = _storage.ref().child(
-          'empresas/$empresaId/$carpeta/${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
-        );
-        await ref.putFile(File(imgs[i].path), SettableMetadata(contentType: 'image/jpeg'));
-        urls.add(await ref.getDownloadURL());
-      }
-      return urls;
-    } catch (e) {
-      return [];
+  /// Selecciona MÚLTIPLES imágenes de la galería, las sube y devuelve sus URLs
+  /// en el orden elegido. Si se cancela devuelve []; si falla la subida lanza
+  /// el error para que la pantalla lo muestre.
+  Future<List<String>> subirMultiplesImagenes(String empresaId, String carpeta,
+      {double maxLado = 1200, void Function(int hechas, int total)? onProgreso}) async {
+    final List<XFile> imgs = await _picker.pickMultiImage(
+      maxWidth: maxLado, maxHeight: maxLado, imageQuality: 85,
+    );
+    if (imgs.isEmpty) return [];
+    final base = DateTime.now().millisecondsSinceEpoch;
+    final urls = <String>[];
+    onProgreso?.call(0, imgs.length);
+    for (int i = 0; i < imgs.length; i++) {
+      urls.add(await _subirXFile(imgs[i], 'empresas/$empresaId/$carpeta/${base}_$i'));
+      onProgreso?.call(i + 1, imgs.length);
     }
+    return urls;
+  }
+
+  /// Sube una imagen elegida con image_picker (Android, iOS y web).
+  Future<String> _subirXFile(XFile img, String rutaSinExtension) async {
+    final bytes = await img.readAsBytes();
+    final mime = _mimeImagen(img);
+    final ext = mime == 'image/png' ? 'png' : mime == 'image/webp' ? 'webp' : 'jpg';
+    final ref = _storage.ref().child('$rutaSinExtension.$ext');
+    await ref.putData(bytes, SettableMetadata(contentType: mime));
+    return await ref.getDownloadURL();
+  }
+
+  static String _mimeImagen(XFile img) {
+    final m = img.mimeType;
+    if (m != null && m.startsWith('image/')) return m;
+    final n = img.name.toLowerCase();
+    if (n.endsWith('.png')) return 'image/png';
+    if (n.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
   }
 
   /// Abre el selector de archivos, sube el archivo a Storage y devuelve la URL de descarga.

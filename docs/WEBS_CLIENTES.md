@@ -258,7 +258,12 @@ No usa la CF `registrarVisita`.
 * **Contenido propio de Fluix:** libros (`catalogo_web`, con `es_libro_del_mes` y `es_mas_vendido`
   que pueblan la portada: 3 por sección), autores y su orden (`configuracion/orden_autores`).
   Contacto → `contacto_web` con `origen: 'web_acentuarte'`.
-* **Páginas de libro duplicadas:** `libro.html` (dinámica) **y** 12 `libro-*.html` estáticas (solo `site.js`, sin Fluix).
+* **Páginas de libro duplicadas:** `libro.html` (dinámica) **y** 12 `libro-*.html` estáticas; desde 2026-12-09
+  las estáticas cargan `ficha-estatica.js`, que redirige a `libro.html?id=…` si el libro está en Fluix.
+* **Libros institucionales (2026-12-09):** en el editor del catálogo (`BloqueLibroInstitucional`,
+  `lib/features/dashboard/widgets/`) se guardan `institucional`, `campo_institucion`, `paginas_muestra`
+  (URLs en orden, Storage `empresas/<id>/catalogo_web/muestra/`) y `contraportada_url`. `libro.html` monta con
+  ellos un libro 3D que se hojea (`libro-3d.js`): portada = `imagen_url`. Sin precio ni tienda; autoría = institución.
 * ⚠️ **Código muerto de una versión anterior (SPA):** `app.js` (con textos de servicios/contacto
   embebidos), `data.json` (42 KB con libros y autores) y `firebase-catalog.js` **no los carga ningún HTML**.
   `acentuarte-catalog.js?v=11` es la versión activa (cabecera «v8 2026-11-28»; el sufijo de

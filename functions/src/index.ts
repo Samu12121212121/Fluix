@@ -4830,7 +4830,9 @@ export const sincronizarLibroStripe = onDocumentWritten(
       // Campos de envío y preventa — no afectan al producto/precio de Stripe
       "campo_peso","peso","peso_gramos","preventa","es_preventa","preventa_envio_lejano",
       // Campos de sección/web
-      "seccion_id","es_libro_del_mes","novedades","en_seleccion"]);
+      "seccion_id","es_libro_del_mes","novedades","en_seleccion",
+      // Libro institucional (visor 3D de la web) — no afectan a Stripe
+      "institucional","campo_institucion","paginas_muestra","contraportada_url"]);
     if (after && before && after.stripe_product_id) {
       const realChanged = Object.keys({ ...after, ...before }).filter(k => {
         const av = after[k]; const bv = before[k];
