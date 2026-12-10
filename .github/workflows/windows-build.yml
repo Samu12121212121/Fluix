@@ -48,7 +48,7 @@ jobs:
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("prueba/captura.png")
+            $bmp.Save((Join-Path $PWD "prueba/captura.png"))
           } catch { Write-Host "Sin captura: $_" }
           if ($p.HasExited) {
             Write-Host "::error::Fluix.exe se cerró al arrancar (código $($p.ExitCode))."
