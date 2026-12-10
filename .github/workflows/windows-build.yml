@@ -34,6 +34,37 @@ jobs:
       - name: Compilar Windows (release)
         run: flutter build windows --release
 
+      - name: Probar que arranca
+        shell: pwsh
+        run: |
+          # Abre Fluix.exe, espera a que cargue y comprueba que sigue abierto (no se ha cerrado
+          # por un fallo al iniciar). Guarda una captura de pantalla para revisarla.
+          $exe = Get-ChildItem build/windows/x64/runner/Release -Filter *.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 30
+          New-Item -ItemType Directory -Force -Path prueba | Out-Null
+          try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("prueba/captura.png")
+          } catch { Write-Host "Sin captura: $_" }
+          if ($p.HasExited) {
+            Write-Host "::error::Fluix.exe se cerró al arrancar (código $($p.ExitCode))."
+            exit 1
+          }
+          Write-Host "Fluix.exe sigue abierto tras 30 s: arranca bien."
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prueba-arranque
+          path: prueba/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Empaquetar
         shell: pwsh
         run: |
