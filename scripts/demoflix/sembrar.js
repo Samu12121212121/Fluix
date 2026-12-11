@@ -53,7 +53,10 @@ async function main() {
   const base = { demo_video: true };
 
   // ── 1. Empleados: 2 nuevos + turnos para todos ──────────────────────────
-  const usuarios = (await db.collection('usuarios').where('empresa_id', '==', EID).get()).docs;
+  const u1 = (await db.collection('usuarios').where('empresa_id', '==', EID).get()).docs;
+  const u2 = (await db.collection('usuarios').where('empresa_ids', 'array-contains', EID).get()).docs;
+  const usuarios = [...u1, ...u2.filter((d) => !u1.some((x) => x.id === d.id))].filter((d) => !d.id.startsWith('dv_'));
+  console.log(`  Usuarios actuales: ${usuarios.map((u) => `${u.data().nombre || u.id} (${u.data().rol})`).join(', ')}`);
   const plantilla = usuarios.find((u) => (u.data().rol || '') !== 'admin' && (u.data().rol || '') !== 'propietario') || usuarios[0];
   const tpl = plantilla ? plantilla.data() : {};
   for (const e of D.EMPLEADOS_NUEVOS) {
@@ -201,7 +204,8 @@ async function main() {
   // ── 5. Facturas emitidas (eventos, catering, bonos) ─────────────────────
   const cfgRef = eref.collection('configuracion').doc('facturacion');
   const cfg = (await cfgRef.get()).data() || {};
-  let num = cfg.ultimo_numero_factura || 0;
+  const anio = HOY.getFullYear();
+  let num = cfg.anio_ultimo_fac === anio ? (cfg.ultimo_numero_fac || 0) : 0;
   const conceptos = [['Menú de grupo (por persona)', 10, 25], ['Catering de empresa', 10, 18], ['Alquiler de reservado', 21, 150],
     ['Bono 5 cortes de pelo', 21, 60], ['Desayunos de trabajo', 10, 6.5], ['Coctel de bienvenida (por persona)', 10, 12]];
   const yaFacturas = (await eref.collection('facturas').where('demo_video', '==', true).get()).docs.map((d) => d.id);
@@ -209,7 +213,7 @@ async function main() {
   else {
     for (let i = 0; i < 14; i++) {
       const cli = i % 3 === 0 ? clientes[Math.floor(azar() * D.NOMBRES.length)] : clientes[D.NOMBRES.length + (i % D.EMPRESAS_CLIENTES.length)];
-      const emision = dia(-85 + i * 6, 12);
+      const emision = dia(-80 + i * 6, 12);
       const lineas = [];
       const nl = 1 + Math.floor(azar() * 2);
       for (let k = 0; k < nl; k++) {
@@ -221,7 +225,7 @@ async function main() {
       const vence = new Date(emision.getTime() + 30 * 86400000);
       const estado = vence < HOY ? (i % 5 === 2 ? 'vencida' : 'pagada') : 'pendiente';
       num++;
-      const numero = `FAC-${emision.getFullYear()}-${String(num).padStart(4, '0')}`;
+      const numero = `F-${anio}-${String(num).padStart(4, '0')}`;
       const metodo = elige(['transferencia', 'tarjeta', 'bizum']);
       await L.set(eref.collection('facturas').doc(`dv_fac_${pad(i + 1)}`), {
         ...base, empresa_id: EID, numero_factura: numero, serie: 'fac', tipo: 'venta_directa', estado,
@@ -235,11 +239,18 @@ async function main() {
         fecha_pago: estado === 'pagada' ? TS.fromDate(new Date(emision.getTime() + 7 * 86400000)) : null,
       });
     }
-    await L.set(cfgRef, { ultimo_numero_factura: num }, true);
+    await L.set(cfgRef, { ultimo_numero_fac: num, anio_ultimo_fac: anio }, true);
     console.log(`  Facturas emitidas: 14 (hasta ${num})`);
   }
 
   // ── 6. Catálogo de comida con fotos + categorías del TPV ────────────────
+  // Los productos que ya había (no de comida) se desactivan; se guarda cuáles para poder reactivarlos.
+  const previos = (await eref.collection('catalogo').get()).docs.filter((d) => !d.id.startsWith('dv_') && d.data().activo !== false);
+  if (previos.length) {
+    await eref.collection('configuracion').doc('demo_video').set({ catalogo_desactivado: FV.arrayUnion(...previos.map((d) => d.id)) }, { merge: true });
+    for (const d of previos) await L.set(d.ref, { activo: false }, true);
+    console.log(`  Catálogo anterior desactivado: ${previos.map((d) => d.data().nombre).join(', ')}`);
+  }
   const fallback = {};
   for (const [i, p] of D.CATALOGO.entries()) {
     let img = null;
@@ -259,20 +270,19 @@ async function main() {
   console.log(`  Catálogo: ${D.CATALOGO.length} productos`);
 
   // Mesas (solo si la empresa no tiene)
-  const mesas = await eref.collection('mesas').limit(1).get();
-  if (mesas.empty) {
-    const plano = [['Salón', 4, 'cuadrada'], ['Salón', 4, 'cuadrada'], ['Salón', 6, 'rectangular'], ['Salón', 2, 'redonda'], ['Salón', 4, 'redonda'],
-      ['Salón', 8, 'rectangular'], ['Terraza', 4, 'redonda'], ['Terraza', 4, 'redonda'], ['Terraza', 2, 'redonda'], ['Terraza', 6, 'rectangular']];
+  {
+    const plano = [['Salón', 4, 'rect'], ['Salón', 4, 'rect'], ['Salón', 6, 'rect'], ['Salón', 2, 'circle'], ['Salón', 4, 'circle'],
+      ['Salón', 8, 'rect'], ['Terraza', 4, 'circle'], ['Terraza', 4, 'circle'], ['Terraza', 2, 'circle'], ['Terraza', 6, 'rect']];
     for (const [i, [zona, cap, forma]] of plano.entries()) {
       const col = i % 4; const fila = Math.floor((zona === 'Salón' ? i : i - 6) / 4);
       await L.set(eref.collection('mesas').doc(`dv_mesa_${pad(i + 1)}`), { ...base, numero: i + 1, nombre: `Mesa ${i + 1}`, zona, capacidad: cap,
-        estado: 'libre', forma, pos_x: 0.08 + col * 0.22, pos_y: 0.1 + fila * 0.3, comanda_id: null, camarero_uid: null, fecha_apertura: null,
+        estado: 'libre', forma, mesa_ancho: forma === 'circle' ? 0.15 : 0.18, mesa_alto: forma === 'circle' ? 0.15 : 0.14, pos_x: 0.08 + col * 0.22, pos_y: 0.1 + fila * 0.3, comanda_id: null, camarero_uid: null, fecha_apertura: null,
         fecha_creacion: TS.fromDate(dia(-40)) });
     }
-    await L.set(eref.collection('mesas').doc('dv_mesa_barra'), { ...base, numero: 11, nombre: 'Barra', zona: 'Salón', capacidad: 6, estado: 'libre', forma: 'bar',
+    await L.set(eref.collection('mesas').doc('dv_mesa_barra'), { ...base, numero: 11, nombre: 'Barra', zona: 'Salón', capacidad: 6, estado: 'libre', forma: 'bar', mesa_ancho: 0.32, mesa_alto: 0.1,
       pos_x: 0.1, pos_y: 0.75, comanda_id: null, camarero_uid: null, fecha_apertura: null, fecha_creacion: TS.fromDate(dia(-40)) });
-    console.log('  Mesas: 11');
-  } else console.log('  Mesas: ya tenía, no se tocan');
+    console.log('  Mesas: 11 (las 3 que ya había no se tocan)');
+  }
 
   // ── 7. Peluquería: servicios + citas (pasado reciente, hoy y próximos días) ──
   const servicios = D.SERVICIOS_PELU.map(([nombre, categoria, precio, min, desc], i) => ({ id: `dv_serv_${pad(i + 1)}`, nombre, categoria, precio, duracion_minutos: min, descripcion: desc }));
