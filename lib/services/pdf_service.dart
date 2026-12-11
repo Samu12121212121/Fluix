@@ -1575,7 +1575,7 @@ class PdfService {
               pw.Container(
                 width: 40, height: 40,
                 decoration: pw.BoxDecoration(
-                  color: PdfColor(colAcc.red, colAcc.green, colAcc.blue, 0.13),
+                  color: _tinte(colAcc, 0.13),
                   borderRadius: pw.BorderRadius.circular(9),
                 ),
                 alignment: pw.Alignment.center,
@@ -1599,7 +1599,7 @@ class PdfService {
               pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: pw.BoxDecoration(
-                  color: PdfColor(colAcc.red, colAcc.green, colAcc.blue, 0.13),
+                  color: _tinte(colAcc, 0.13),
                   borderRadius: pw.BorderRadius.circular(5),
                 ),
                 child: pw.Text(tipoDoc, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: colAcc)),
@@ -2492,11 +2492,11 @@ class PdfService {
             ]),
             pw.SizedBox(height: 20),
             pw.Row(children: [
-              _d3Pill('${_dTipoDoc(factura, tipoDoc, pdfCfg)} Nº ${_dNumFactura(factura, anio, tipoDoc)}'),
+              _d3Pill('${_dTipoDoc(factura, tipoDoc, pdfCfg)} Nº ${_dNumFactura(factura, anio, tipoDoc)}', heroColor),
               pw.SizedBox(width: 10),
-              _d3Pill('Emitida ${_dFecha(factura, anio)}'),
+              _d3Pill('Emitida ${_dFecha(factura, anio)}', heroColor),
               pw.SizedBox(width: 10),
-              _d3Pill('Vence 30 días'),
+              _d3Pill('Vence 30 días', heroColor),
             ]),
           ]),
         ),
@@ -2598,17 +2598,27 @@ class PdfService {
     return pdf.save();
   }
 
-  static pw.Widget _d3Pill(String t) => pw.Container(
+  /// La librería `pdf` ignora el canal alfa al rellenar: un color con
+  /// transparencia sale sólido (y tapaba el texto del mismo color). Se mezcla
+  /// a mano con el fondo sobre el que va.
+  static PdfColor _tinte(PdfColor c, double a, [PdfColor fondo = PdfColors.white]) =>
+      PdfColor(
+        fondo.red + (c.red - fondo.red) * a,
+        fondo.green + (c.green - fondo.green) * a,
+        fondo.blue + (c.blue - fondo.blue) * a,
+      );
+
+  static pw.Widget _d3Pill(String t, PdfColor fondo) => pw.Container(
     padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     decoration: pw.BoxDecoration(
-      color: PdfColor(1, 1, 1, 0.15), borderRadius: pw.BorderRadius.circular(20)),
+      color: _tinte(PdfColors.white, 0.15, fondo), borderRadius: pw.BorderRadius.circular(20)),
     child: pw.Text(t, style: pw.TextStyle(fontSize: 10.5, color: PdfColors.white)));
 
   static pw.Widget _d3Card(String lbl, String name, String detail, PdfColor c) =>
     pw.Container(
       padding: const pw.EdgeInsets.all(16),
       decoration: pw.BoxDecoration(
-        color: PdfColor(c.red, c.green, c.blue, 0.06),
+        color: _tinte(c, 0.06),
         borderRadius: pw.BorderRadius.circular(12)),
       child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Text(lbl.toUpperCase(), style: pw.TextStyle(fontSize: 9, color: c,
@@ -2803,7 +2813,7 @@ class PdfService {
           pw.Container(
             padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: pw.BoxDecoration(
-              color: PdfColor(green.red, green.green, green.blue, 0.1),
+              color: _tinte(green, 0.1),
               borderRadius: pw.BorderRadius.circular(20)),
             child: pw.Text('${_capitalizar(tipoDoc ?? _dTipoDoc(factura, null, pdfCfg))} Nº ${_dNumFactura(factura, anio, tipoDoc)}',
                 style: pw.TextStyle(color: green, fontSize: 10.5,
@@ -2858,7 +2868,7 @@ class PdfService {
             pw.Row(children: [
               pw.Container(width: 36, height: 36,
                 decoration: pw.BoxDecoration(
-                  color: PdfColor(green.red, green.green, green.blue, 0.1),
+                  color: _tinte(green, 0.1),
                   borderRadius: pw.BorderRadius.circular(9)),
                 child: pw.Center(child: pw.Text('*',
                     style: pw.TextStyle(color: green, fontSize: 14, fontWeight: pw.FontWeight.bold)))),
@@ -2965,7 +2975,7 @@ class PdfService {
                 pw.Container(
                   padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   decoration: pw.BoxDecoration(
-                    color: PdfColor(accent.red, accent.green, accent.blue, 0.15),
+                    color: _tinte(accent, 0.15, bgCol),
                     borderRadius: pw.BorderRadius.circular(6)),
                   child: pw.Text(_dTipoDoc(factura, tipoDoc, pdfCfg), style: pw.TextStyle(
                       color: accent, fontSize: 10, fontWeight: pw.FontWeight.bold, letterSpacing: 0.5))),
@@ -3535,11 +3545,11 @@ class PdfService {
             ]),
             pw.SizedBox(height: 20),
             pw.Row(children: [
-              _d3Pill(titulo),
+              _d3Pill(titulo, heroColor),
               pw.SizedBox(width: 10),
-              _d3Pill(esHoras ? _infNombre : DateFormat('dd/MM/yyyy').format(DateTime.now())),
+              _d3Pill(esHoras ? _infNombre : DateFormat('dd/MM/yyyy').format(DateTime.now()), heroColor),
               pw.SizedBox(width: 10),
-              _d3Pill('Octubre $anio'),
+              _d3Pill('Octubre $anio', heroColor),
             ]),
           ]),
         ),
@@ -3595,7 +3605,7 @@ class PdfService {
     pw.Expanded(child: pw.Container(
       padding: const pw.EdgeInsets.all(12),
       decoration: pw.BoxDecoration(
-        color: PdfColor(c.red, c.green, c.blue, 0.07),
+        color: _tinte(c, 0.07),
         borderRadius: pw.BorderRadius.circular(10)),
       child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         pw.Text(lbl, style: pw.TextStyle(fontSize: 8.5,
@@ -3739,9 +3749,9 @@ class PdfService {
         pw.Container(
           padding: const pw.EdgeInsets.all(12),
           decoration: pw.BoxDecoration(
-            color: PdfColor(colPrim.red, colPrim.green, colPrim.blue, 0.06),
+            color: _tinte(colPrim, 0.06),
             borderRadius: pw.BorderRadius.circular(8),
-            border: pw.Border.all(color: PdfColor(colPrim.red, colPrim.green, colPrim.blue, 0.2)),
+            border: pw.Border.all(color: _tinte(colPrim, 0.2)),
           ),
           child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceAround, children: [
             _statHoras('Total horas', '42h 30m', colPrim),
@@ -3823,14 +3833,14 @@ class PdfService {
         pw.Text('CLASIFICACIÓN: CONFIDENCIAL · Uso interno exclusivo',
             style: pw.TextStyle(fontSize: 8, color: PdfColor.fromHex('#757575'), fontStyle: pw.FontStyle.italic)),
         pw.SizedBox(height: 10),
-        pw.Divider(color: PdfColor(colPrim.red, colPrim.green, colPrim.blue, 0.3), thickness: 1.5),
+        pw.Divider(color: _tinte(colPrim, 0.3), thickness: 1.5),
         pw.SizedBox(height: 14),
         // Meta del informe
         pw.Container(
           padding: const pw.EdgeInsets.all(10),
           decoration: pw.BoxDecoration(
-            color: PdfColor(colPrim.red, colPrim.green, colPrim.blue, 0.05),
-            border: pw.Border.all(color: PdfColor(colPrim.red, colPrim.green, colPrim.blue, 0.15)),
+            color: _tinte(colPrim, 0.05),
+            border: pw.Border.all(color: _tinte(colPrim, 0.15)),
             borderRadius: pw.BorderRadius.circular(6),
           ),
           child: pw.Column(children: [
@@ -4075,7 +4085,7 @@ class PdfService {
               else
                 pw.Container(
                   width: 48, height: 48,
-                  decoration: pw.BoxDecoration(color: PdfColor(1, 1, 1, 0.2), borderRadius: pw.BorderRadius.circular(8)),
+                  decoration: pw.BoxDecoration(color: _tinte(PdfColors.white, 0.2, colPrim), borderRadius: pw.BorderRadius.circular(8)),
                   alignment: pw.Alignment.center,
                   child: pw.Text(
                     nombreEmpresa.substring(0, 1).toUpperCase(),
@@ -4098,7 +4108,7 @@ class PdfService {
             // Total destacado en la cabecera
             pw.Container(
               padding: const pw.EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: pw.BoxDecoration(color: PdfColor(1, 1, 1, 0.15), borderRadius: pw.BorderRadius.circular(8)),
+              decoration: pw.BoxDecoration(color: _tinte(PdfColors.white, 0.15, colPrim), borderRadius: pw.BorderRadius.circular(8)),
               child: pw.Row(mainAxisSize: pw.MainAxisSize.min, children: [
                 pw.Text('TOTAL A PAGAR: ', style: pw.TextStyle(color: PdfColor(1, 1, 1, 0.8), fontSize: 11, fontWeight: pw.FontWeight.bold)),
                 pw.Text('${(subtotal + iva).toStringAsFixed(2)} €',
@@ -4393,7 +4403,7 @@ class PdfService {
     final colSecun = PdfColor.fromHex(secundario);
     final colTxt   = PdfColor.fromHex('#111827');
     final colGris  = PdfColor.fromHex('#6B7280');
-    final colLight = PdfColor(1, 1, 1, 0.15);
+    final colLight = _tinte(PdfColors.white, 0.15, colPrim);
     final (fontR, fontB) = await _FC.nB;
     final pdf = pw.Document(theme: pw.ThemeData.withFont(base: fontR, bold: fontB));
 
