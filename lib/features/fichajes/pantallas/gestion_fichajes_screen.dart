@@ -586,7 +586,7 @@ class _GestionFichajesScreenState extends State<GestionFichajesScreen> {
       icon: Icons.access_time_outlined,
       iconBg: const Color(0xFFDCFCE7),
       iconColor: kFGreen,
-      label: 'Horas hoy',
+      label: 'Horas del equipo hoy',
       value: '${hHoy}h ${mHoy.toString().padLeft(2, '0')}m',
       sub: fichajes.isEmpty
           ? 'Sin registros'

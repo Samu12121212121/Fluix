@@ -1287,7 +1287,7 @@ class ComandaCocina {
       mesaId:            mesaId,
       mesaNombre:        d['mesa_nombre'] ?? d['mesaNombre']
           ?? d['nombre_mesa'] ?? d['mesa']
-          ?? (mesaId.isNotEmpty ? mesaId : 'Mesa'),
+          ?? 'Mesa', // nunca el ID interno del documento
       lineas:            (d['lineas'] as List<dynamic>?)
           ?.map((l) => LineaComandaCocina.fromMap(
           l as Map<String, dynamic>))

@@ -39,6 +39,7 @@ import '../../facturacion/pantallas/modulo_facturacion_screen.dart';
 import '../../facturacion/pantallas/pantalla_contabilidad.dart';
 import '../../reservas/pantallas/modulo_reservas_screen.dart';
 import '../../reservas/pantallas/detalle_reserva_screen.dart';
+import '../../reservas/modelo/reserva_vista.dart';
 import '../../clientes/pantallas/modulo_clientes_screen.dart';
 import '../../servicios/pantallas/modulo_servicios_screen.dart';
 import '../../nominas/pantallas/modulo_nominas_screen.dart';
@@ -4019,7 +4020,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
       _AppTile('empleados',  Icons.badge_rounded,          'Empleados',  Color(0xFF8B5CF6)),
       _AppTile('fichaje',    Icons.schedule_rounded,        'Fichajes',   Color(0xFF14B8A6)),
       _AppTile('vacaciones', Icons.beach_access_rounded,    'Vacaciones', Color(0xFF0EA5E9)),
-      _AppTile('reservas',   Icons.calendar_month_rounded,  'Reservas',   Color(0xFF6366F1)),
+      // Reservas tiene su propio módulo en la barra lateral: no es «Personal».
     ];
     return ColoredBox(
       color: bg,
@@ -5522,18 +5523,20 @@ class _PantallaDashboardState extends State<PantallaDashboard>
         const Divider(height: 1),
         // Datos de hoy en tiempo real
         Expanded(child: FutureBuilder<Map<String, int>>(
-          future: _cargarResumenHoy(hoy),
+          future: _resumenHoy(hoy),
           builder: (_, snap) {
+            final cargando = !snap.hasData;
             final data = snap.data ?? {};
             final reservasHoy  = data['reservas'] ?? 0;
             final pedidosHoy   = data['pedidos'] ?? 0;
             final facturasHoy  = data['facturas'] ?? 0;
             final tareasAbier  = data['tareas'] ?? 0;
+            String v(int n) => cargando ? '–' : '$n';
             final items = [
-              (Icons.calendar_today_outlined, const Color(0xFF8B5CF6), 'Reservas hoy', '$reservasHoy'),
-              (Icons.inventory_2_outlined, const Color(0xFFF59E0B), 'Pedidos nuevos', '$pedidosHoy'),
-              (Icons.receipt_long_outlined, const Color(0xFF3B82F6), 'Facturas emitidas', '$facturasHoy'),
-              (Icons.task_alt_rounded, const Color(0xFF22C55E), 'Tareas abiertas', '$tareasAbier'),
+              (Icons.calendar_today_outlined, const Color(0xFF8B5CF6), 'Reservas hoy', v(reservasHoy)),
+              (Icons.inventory_2_outlined, const Color(0xFFF59E0B), 'Pedidos nuevos', v(pedidosHoy)),
+              (Icons.receipt_long_outlined, const Color(0xFF3B82F6), 'Facturas emitidas', v(facturasHoy)),
+              (Icons.task_alt_rounded, const Color(0xFF22C55E), 'Tareas abiertas', v(tareasAbier)),
             ];
             return Padding(
               padding: const EdgeInsets.all(16),
@@ -5551,7 +5554,7 @@ class _PantallaDashboardState extends State<PantallaDashboard>
                   Expanded(child: _briefingItem(items[3].$1, items[3].$2, items[3].$3, items[3].$4, text, sub)),
                 ]),
                 const SizedBox(height: 10),
-                Flexible(
+                if (!cargando) Flexible(
                   child: _BriefingMensajeIA(
                     reservasHoy: reservasHoy,
                     pedidosHoy: pedidosHoy,
@@ -5601,34 +5604,60 @@ class _PantallaDashboardState extends State<PantallaDashboard>
     return 'Hoy llevas $actividad registrada${parts.length > 1 ? 's' : ''}.$tareasMsg';
   }
 
-  Future<Map<String, int>> _cargarResumenHoy(String hoy) async {
-    if (_empresaId == null) return {};
-    try {
-      final ref = FirebaseFirestore.instance.collection('empresas').doc(_empresaId);
-      final now = DateTime.now();
-      final inicioHoy = DateTime(now.year, now.month, now.day);
-      final finHoy    = inicioHoy.add(const Duration(days: 1));
-      final tsInicio  = Timestamp.fromDate(inicioHoy);
-      final tsFin     = Timestamp.fromDate(finHoy);
+  // Se guarda el Future por empresa y día: si se creara en cada build, el
+  // briefing volvería a mostrar 0 mientras recarga con cada repintado.
+  String? _resumenHoyClave;
+  Future<Map<String, int>>? _resumenHoyFuture;
 
-      final results = await Future.wait([
-        ref.collection('reservas').where('fecha', isGreaterThanOrEqualTo: tsInicio)
-            .where('fecha', isLessThan: tsFin).count().get(),
-        ref.collection('pedidos').where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
-            .where('fecha_creacion', isLessThan: tsFin).count().get(),
-        ref.collection('facturas').where('fecha_emision', isGreaterThanOrEqualTo: tsInicio)
-            .where('fecha_emision', isLessThan: tsFin).count().get(),
-        ref.collection('tareas').where('estado', whereIn: ['pendiente', 'enProgreso', 'enRevision']).count().get(),
-      ]);
-      return {
-        'reservas': results[0].count ?? 0,
-        'pedidos':  results[1].count ?? 0,
-        'facturas': results[2].count ?? 0,
-        'tareas':   results[3].count ?? 0,
-      };
-    } catch (_) {
-      return {'reservas': 0, 'pedidos': 0, 'facturas': 0, 'tareas': 0};
+  Future<Map<String, int>> _resumenHoy(String hoy) {
+    final clave = '$_empresaId|$hoy';
+    if (_resumenHoyFuture == null || _resumenHoyClave != clave) {
+      _resumenHoyClave = clave;
+      _resumenHoyFuture = _cargarResumenHoy();
     }
+    return _resumenHoyFuture!;
+  }
+
+  Future<Map<String, int>> _cargarResumenHoy() async {
+    if (_empresaId == null) return {};
+    final ref = FirebaseFirestore.instance.collection('empresas').doc(_empresaId);
+    final now = DateTime.now();
+    final inicioHoy = DateTime(now.year, now.month, now.day);
+    final finHoy    = inicioHoy.add(const Duration(days: 1));
+    final tsInicio  = Timestamp.fromDate(inicioHoy);
+    final tsFin     = Timestamp.fromDate(finHoy);
+
+    // Cada contador por separado: si uno falla, los demás siguen siendo válidos.
+    Future<int> contar(Query q) async {
+      try {
+        return (await q.count().get()).count ?? 0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    final reservas = ref.collection('reservas');
+    final results = await Future.wait([
+      // Las reservas guardan el día en `fecha_hora` (Timestamp); las antiguas,
+      // en texto ISO UTC. `fecha` es texto 'yyyy-MM-dd' y no sirve para un rango.
+      contar(reservas.where('fecha_hora', isGreaterThanOrEqualTo: tsInicio)
+          .where('fecha_hora', isLessThan: tsFin)),
+      contar(reservas
+          .where('fecha_hora', isGreaterThanOrEqualTo: inicioHoy.toUtc().toIso8601String())
+          .where('fecha_hora', isLessThan: finHoy.toUtc().toIso8601String())),
+      contar(ref.collection('pedidos').where('fecha_creacion', isGreaterThanOrEqualTo: tsInicio)
+          .where('fecha_creacion', isLessThan: tsFin)),
+      contar(ref.collection('facturas').where('fecha_emision', isGreaterThanOrEqualTo: tsInicio)
+          .where('fecha_emision', isLessThan: tsFin)),
+      contar(ref.collection('tareas')
+          .where('estado', whereIn: ['pendiente', 'enProgreso', 'enRevision'])),
+    ]);
+    return {
+      'reservas': results[0] + results[1],
+      'pedidos':  results[2],
+      'facturas': results[3],
+      'tareas':   results[4],
+    };
   }
 
   // ── Block 3: Agenda próximos 7 días ──────────────────────────────────────
@@ -5695,12 +5724,15 @@ class _PantallaDashboardState extends State<PantallaDashboard>
         ),
         Divider(height: 1, color: border),
         // ── Grid de 7 días ────────────────────────────────────────────────
-        StreamBuilder<QuerySnapshot>(
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          // Solo las reservas de los 7 días mostrados (antes se leían 80
+          // reservas activas cualesquiera y faltaban días enteros).
           stream: FirebaseFirestore.instance
               .collection('empresas').doc(_empresaId)
               .collection('reservas')
-              .where('estado', whereIn: ['pendiente', 'confirmada'])
-              .limit(80).snapshots(),
+              .where('fecha_hora', isGreaterThanOrEqualTo: Timestamp.fromDate(startDay))
+              .where('fecha_hora', isLessThan: Timestamp.fromDate(startDay.add(const Duration(days: 7))))
+              .snapshots(),
           builder: (_, rSnap) => StreamBuilder<QuerySnapshot>(
             stream: FirebaseFirestore.instance
                 .collection('empresas').doc(_empresaId)
@@ -5717,18 +5749,15 @@ class _PantallaDashboardState extends State<PantallaDashboard>
               builder: (_, eSnap) {
               final todos = <_AgendaEvento>[];
 
-              for (final doc in rSnap.data?.docs ?? []) {
-                final d = doc.data() as Map;
-                DateTime? dt;
-                final f = d['fecha'];
-                if (f is Timestamp) dt = f.toDate();
-                else if (f is String) dt = DateTime.tryParse(f);
-                if (dt == null) continue;
-                final nombre = d['nombre'] as String? ?? d['cliente'] as String? ?? 'Reserva';
-                final hora   = d['hora'] as String? ?? '';
+              for (final doc in rSnap.data?.docs ?? <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
+                final r = ReservaVista.desdeDoc(doc);
+                final dt = r.fechaHora;
+                if (dt == null || !r.activa) continue;
+                final hora = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
                 todos.add(_AgendaEvento(
-                  fecha: dt, titulo: nombre,
-                  subtitulo: hora.isNotEmpty ? hora : '',
+                  fecha: dt,
+                  titulo: r.servicio != null ? '${r.nombre} · ${r.servicio}' : r.nombre,
+                  subtitulo: hora,
                   tipo: 'reserva', color: accent,
                   icon: Icons.event_available_outlined,
                 ));

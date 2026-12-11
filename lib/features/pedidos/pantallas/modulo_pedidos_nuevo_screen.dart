@@ -1407,16 +1407,18 @@ class _ModuloPedidosNuevoScreenState extends State<ModuloPedidosNuevoScreen>
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
       decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(13),
         border: Border.all(color: _border)),
-      child: Stack(clipBehavior: Clip.none, children: [
-        Positioned(top: -14, right: -14, child: Container(width: 50, height: 50,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.transparent,
-            boxShadow: [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 18, spreadRadius: 10)]))),
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Acento de color sobrio (antes: una sombra difuminada que se salía
+      // de la tarjeta y se veía como una mancha).
+      child: Row(children: [
+        Container(width: 4, height: 30,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(num, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _text),
             overflow: TextOverflow.ellipsis),
           const SizedBox(height: 2),
           Text(label, style: TextStyle(fontSize: 10, color: _soft), maxLines: 1, overflow: TextOverflow.ellipsis),
-        ]),
+        ])),
       ]),
     ),
   );

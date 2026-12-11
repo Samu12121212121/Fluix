@@ -86,24 +86,41 @@ class ResumenReservas extends StatelessWidget {
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: p.borde),
                 ),
-                child: Row(children: [
-                  Container(
-                    width: 38, height: 38,
+                // Con el panel de detalle abierto cada tarjeta se estrecha:
+                // el icono pasa arriba y la cifra nunca se parte en dos líneas.
+                child: LayoutBuilder(builder: (_, c) {
+                  final estrecha = c.maxWidth < 130;
+                  final icono = Container(
+                    width: estrecha ? 30 : 38, height: estrecha ? 30 : 38,
                     decoration: BoxDecoration(
                       color: items[i].$4.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Icon(items[i].$1, color: items[i].$4, size: 20),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(items[i].$3, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: p.texto)),
-                      Text(items[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: p.secundario)),
-                    ]),
-                  ),
-                ]),
+                    child: Icon(items[i].$1, color: items[i].$4, size: estrecha ? 16 : 20),
+                  );
+                  final cifras = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(items[i].$3, maxLines: 1, softWrap: false,
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: p.texto)),
+                    ),
+                    Text(items[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.secundario)),
+                  ]);
+                  if (estrecha) {
+                    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      icono,
+                      const SizedBox(height: 8),
+                      cifras,
+                    ]);
+                  }
+                  return Row(children: [
+                    icono,
+                    const SizedBox(width: 12),
+                    Expanded(child: cifras),
+                  ]);
+                }),
               ),
             ),
           ),

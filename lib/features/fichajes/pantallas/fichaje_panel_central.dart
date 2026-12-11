@@ -30,7 +30,11 @@ class FichajeHeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entrada = misFichaje?.entrada?.toDate().toLocal();
+    // Recién fichado, la hora llega del servidor un instante después
+    // (serverTimestamp): mientras tanto se muestra la hora actual en vez de
+    // «Sin fichar hoy» junto a «Fichar salida».
+    final entrada = misFichaje?.entrada?.toDate().toLocal() ??
+        (misFichaje != null ? DateTime.now() : null);
     final entradaStr =
         entrada != null ? DateFormat('HH:mm').format(entrada) : null;
     final trabajando = misFichaje != null && misFichaje!.salida == null;
@@ -126,11 +130,13 @@ class FichajeHeroCard extends StatelessWidget {
                             : Icons.login_rounded,
                     size: 20),
             label: Text(
-              misFichaje == null
-                  ? 'Fichar entrada'
-                  : trabajando
-                      ? 'Fichar salida'
-                      : 'Fichar entrada',
+              fichando
+                  ? 'Registrando…'
+                  : misFichaje == null
+                      ? 'Fichar entrada'
+                      : trabajando
+                          ? 'Fichar salida'
+                          : 'Fichar entrada',
               style: const TextStyle(
                   fontSize: 16, fontWeight: FontWeight.w600),
             ),
@@ -140,6 +146,12 @@ class FichajeHeroCard extends StatelessWidget {
                       ? const Color(0xFF22C55E)
                       : const Color(0xFF3B82F6),
               foregroundColor: Colors.white,
+              // Mientras registra, el mismo color atenuado (no gris).
+              disabledBackgroundColor: (misFichaje != null && trabajando
+                      ? const Color(0xFF22C55E)
+                      : const Color(0xFF3B82F6))
+                  .withValues(alpha: 0.7),
+              disabledForegroundColor: Colors.white,
               elevation: 0,
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12)),
@@ -216,7 +228,11 @@ class _JornadaTimeline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final entrada = misFichaje?.entrada?.toDate().toLocal();
+    // Recién fichado, la hora llega del servidor un instante después
+    // (serverTimestamp): mientras tanto se muestra la hora actual en vez de
+    // «Sin fichar hoy» junto a «Fichar salida».
+    final entrada = misFichaje?.entrada?.toDate().toLocal() ??
+        (misFichaje != null ? DateTime.now() : null);
     final salida = misFichaje?.salida?.toDate().toLocal();
     final pausas = misFichaje?.pausas ?? [];
     final ultimaPausa = pausas.isNotEmpty ? pausas.last : null;

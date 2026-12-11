@@ -796,8 +796,25 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
         _cargarComandaDeMesa(nuevaMesaId);
       },
       holdNotifier: _holdNotifier,
-      onEnEspera: () {
+      onEnEspera: () async {
         if (_comandaActiva == null || _comandaActiva!.lineas.isEmpty) return;
+        // Nombre visible de la mesa, nunca el ID interno del documento.
+        String etiqueta = 'Venta directa';
+        final mesaId = _mesaSeleccionadaId;
+        if (mesaId != null) {
+          etiqueta = 'Mesa';
+          try {
+            final m = (await _db.collection('empresas').doc(widget.empresaId)
+                .collection('mesas').doc(mesaId).get()).data() ?? {};
+            final n = (m['nombre'] as String?)?.trim() ?? '';
+            if (n.isNotEmpty) {
+              etiqueta = n;
+            } else if (m['numero'] != null) {
+              etiqueta = 'Mesa ${m['numero']}';
+            }
+          } catch (_) {}
+        }
+        if (!mounted || _comandaActiva == null || _comandaActiva!.lineas.isEmpty) return;
         final lineasMap = _comandaActiva!.lineas.map((l) => {
           'productoId': l.productoId,
           'nombre': l.nombre,
@@ -807,9 +824,7 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
           if (l.notas != null) 'notas': l.notas,
         }).toList();
         _holdNotifier.guardar(
-          etiqueta: _mesaSeleccionadaId != null
-              ? 'Mesa ${_mesaSeleccionadaId!}'
-              : 'Venta directa',
+          etiqueta: etiqueta,
           lineas: lineasMap,
           total: _comandaActiva!.total,
         );
