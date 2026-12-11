@@ -270,6 +270,10 @@ class ImpresoraWindowsService {
     b.addAll([0x1B, 0x61, 0x01, 0x1D, 0x21, 0x11]);
     b.addAll(utf8.encode('TOTAL: ${fmt.format(ticket.total)}'));
     b.addAll([0x1D, 0x21, 0x00]);
+    if (ticket.propina > 0) {
+      b.addAll(utf8.encode('\nPropina: ${fmt.format(ticket.propina)}'
+          '\nCobrado: ${fmt.format(ticket.totalCobrado)}'));
+    }
     b.addAll(utf8.encode('\n\n'));
     b.addAll([0x1B, 0x61, 0x00]);
     b.addAll(utf8.encode('Pago: ${ticket.metodoPago}\n\n\n'));

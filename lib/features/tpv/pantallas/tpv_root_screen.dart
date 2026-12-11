@@ -443,7 +443,8 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
             ),
           ]),
         ),
-        Expanded(child: PelCierreDeCaja(empresaId: widget.empresaId, fecha: DateTime.now())),
+        Expanded(child: PelCierreDeCaja(
+            empresaId: widget.empresaId, fecha: DateTime.now(), esPeluqueria: false)),
       ]);
     }
 
@@ -779,25 +780,8 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
       importeTotal: 0,
     );
 
-    await _db
-        .collection('empresas')
-        .doc(widget.empresaId)
-        .collection('comandas')
-        .doc(nuevaComanda.id)
-        .set(nuevaComanda.toFirestore());
-
-    await _db
-        .collection('empresas')
-        .doc(widget.empresaId)
-        .collection('mesas')
-        .doc(mesaId)
-        .update({
-      'estado': 'ocupada',
-      'comanda_id': nuevaComanda.id,
-      'camarero_uid': uid,
-      'fecha_apertura': Timestamp.now(),
-    });
-
+    // La comanda vacía solo existe en pantalla: la mesa NO se marca ocupada
+    // hasta que tiene algún producto (lo hace _sincronizarComanda).
     setState(() => _comandaActiva = nuevaComanda);
   }
 
@@ -832,7 +816,8 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
       'ultima_actualizacion': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
-    if (_mesaSeleccionadaId != null) {
+    // Solo se ocupa la mesa cuando la comanda tiene productos.
+    if (_mesaSeleccionadaId != null && _comandaActiva!.lineas.isNotEmpty) {
       await _db
           .collection('empresas')
           .doc(widget.empresaId)
@@ -2271,7 +2256,7 @@ Future<void> mostrarDialogoAperturaCaja(
 // ── Cierre de caja — usa el diseño unificado del TPV peluquería ───────────
 Future<void> mostrarPantallaCierreCaja(
     BuildContext context, String empresaId) =>
-    mostrarCierreTPV(context, empresaId);
+    mostrarCierreTPV(context, empresaId, esPeluqueria: false);
 
 class _ResumenCounter extends StatelessWidget {
   final int count;
@@ -3252,7 +3237,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
         productoId: l.productoId,
         productoNombre: l.nombre,
         cantidad: l.cantidad,
-        precioUnitario: l.baseImponible, // PVP incluye IVA — guardamos base
+        precioUnitario: l.baseUnitaria, // PVP incluye IVA — guardamos base por unidad
         ivaPorcentaje: l.ivaPorcentaje,
         notasLinea: l.notas?.isNotEmpty == true ? l.notas : null,
       )).toList();
@@ -3879,19 +3864,37 @@ class _ColumnaComandaActiva extends StatelessWidget {
       productoId: l.productoId,
       productoNombre: l.nombre,
       cantidad: l.cantidad,
-      precioUnitario: l.baseImponible, // PVP incluye IVA — guardamos base
+      precioUnitario: l.baseUnitaria, // PVP incluye IVA — guardamos base por unidad
       ivaPorcentaje: l.ivaPorcentaje,
       notasLinea: l.notas?.isNotEmpty == true ? l.notas : null,
     ))
         .toList();
     debugPrint('💰 [COBRO] ✅ ${lineasPedido.length} líneas preparadas');
 
+    // Nombre visible de la mesa (nunca el ID interno del documento).
+    String nombreVenta = 'Caja rápida';
+    if (mesaId != null) {
+      try {
+        final mesaSnap = await FirebaseFirestore.instance
+            .collection('empresas').doc(empresaId)
+            .collection('mesas').doc(mesaId).get();
+        final m = mesaSnap.data() ?? {};
+        final nombreMesa = (m['nombre'] as String?)?.trim() ?? '';
+        nombreVenta = nombreMesa.isNotEmpty
+            ? (nombreMesa.toLowerCase().startsWith('mesa') ? nombreMesa : 'Mesa $nombreMesa')
+            : (m['numero'] != null ? 'Mesa ${m['numero']}' : 'Mesa');
+      } catch (_) {
+        nombreVenta = 'Mesa';
+      }
+    }
+    final propina = (pago['propina'] as num?)?.toDouble() ?? 0.0;
+
     debugPrint('💰 [COBRO] Paso 5: Creando pedido en Firestore...');
     late final Pedido pedidoCreado;
     try {
       pedidoCreado = await PedidosService().crearPedido(
         empresaId: empresaId,
-        clienteNombre: mesaId != null ? 'Mesa $mesaId' : 'Caja rápida',
+        clienteNombre: nombreVenta,
         lineas: lineasPedido,
         metodoPago: pago['metodo'] == 'efectivo'
             ? MetodoPago.efectivo
@@ -3902,7 +3905,10 @@ class _ColumnaComandaActiva extends StatelessWidget {
         numeroTicket: numeroTicket,
         importeEfectivo: pago['importe_efectivo'],
         importeTarjeta: pago['importe_tarjeta'],
-        importeTotal: (pago['total_final'] as double?) ?? comanda.total,
+        // El total de la venta NO incluye la propina (no es base imponible);
+        // la propina se guarda aparte para el cuadre de caja.
+        importeTotal: comanda.total,
+        propina: propina > 0 ? propina : null,
         mesaId: mesaId,
         estado: 'entregado',
         estadoPago: 'pagado',
@@ -3913,7 +3919,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
         // Sin conexión — guardar localmente
         await OfflineQueueService().encolar(empresaId, {
           'mesa_id': mesaId ?? '',
-          'mesa_nombre': mesaId != null ? 'Mesa $mesaId' : 'Caja rápida',
+          'mesa_nombre': nombreVenta,
           'lineas': comanda.lineas.map((l) => {
             'nombre': l.nombre, 'cantidad': l.cantidad,
             'precio_unitario': l.precioUnitario,
@@ -3949,7 +3955,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
           serie: 'TPV',
           numero: pedidoCreado.id.substring(0, 8).toUpperCase(),
           fecha: ahora,
-          importeTotal: (pago['total_final'] as double?) ?? comanda.total,
+          importeTotal: comanda.total,
         );
         await FirebaseFirestore.instance
             .collection('empresas').doc(empresaId)
@@ -3996,9 +4002,13 @@ class _ColumnaComandaActiva extends StatelessWidget {
       debugPrint('💰 [COBRO] ✅ Mesa $mesaId liberada');
     }
 
+    // Vaciar la comanda en pantalla YA: el cobro está hecho y la mesa libre.
+    // Así no queda el botón "Cobrar" visible mientras salen ticket y factura
+    // (evita cobrar dos veces). El ticket usa la copia local de `comanda`.
+    onCobrado();
+
     if (!context.mounted) {
       debugPrint('💰 [COBRO] Context desmontado antes de imprimir');
-      onCobrado(); 
       return; 
     }
 
@@ -4016,6 +4026,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
           .toList(),
       total: comanda.total,
       metodoPago: pago['metodo'] as String? ?? 'efectivo',
+      propina: propina,
     );
     debugPrint('💰 [COBRO] ✅ Ticket preparado');
 
@@ -4133,7 +4144,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              'Ticket #$numeroTicket cobrado — ${pago['metodo']} · ${comanda.total.toStringAsFixed(2)} €'),
+              'Ticket #$numeroTicket cobrado — ${pago['metodo']} · ${(comanda.total + propina).toStringAsFixed(2)} €'),
           backgroundColor: Colors.green.shade700,
         ),
       );
@@ -8287,6 +8298,25 @@ Future<void> _mostrarVistaTicket(
                             style: const TextStyle(color: Color(0xFF00FFC8), fontSize: 28, fontWeight: FontWeight.w900)),
                       ],
                     ),
+                    if (ticket.propina > 0) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Propina', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                          Text(fmt.format(ticket.propina),
+                              style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                        ],
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Total cobrado', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                          Text(fmt.format(ticket.totalCobrado),
+                              style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

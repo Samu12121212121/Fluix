@@ -542,6 +542,7 @@ class _TpvTiendaState extends State<TpvTiendaScreen> {
               Expanded(child: PelCierreDeCaja(
                 empresaId: widget.empresaId,
                 fecha: DateTime.now(),
+                esPeluqueria: false,
               )),
             ])
           : Column(children: [
@@ -3038,7 +3039,7 @@ class _TiendaComandaPanel extends StatelessWidget {
       productoId: l.productoId,
       productoNombre: l.nombre,
       cantidad: l.cantidad,
-      precioUnitario: l.baseImponible, // PVP incluye IVA — guardamos base
+      precioUnitario: l.baseUnitaria, // PVP incluye IVA — guardamos base por unidad
       ivaPorcentaje: l.ivaPorcentaje,
       notasLinea: l.notas?.isNotEmpty == true ? l.notas : null,
     ))

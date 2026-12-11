@@ -84,8 +84,20 @@ class _FormularioFacturaDialogState extends State<_FormularioFacturaDialog> {
   void initState() {
     super.initState();
     _nombreCtrl = TextEditingController(
-        text: widget.pedido.clienteNombre.isNotEmpty ? widget.pedido.clienteNombre : '');
+        text: _esNombreDeCliente(widget.pedido.clienteNombre)
+            ? widget.pedido.clienteNombre
+            : '');
     _emailCtrl = TextEditingController(text: widget.pedido.clienteCorreo ?? '');
+  }
+
+  /// En el TPV el pedido se guarda con el nombre de la mesa ("Mesa 3") o
+  /// "Caja rápida": eso no es un cliente y no debe salir como razón social.
+  static bool _esNombreDeCliente(String nombre) {
+    final n = nombre.trim().toLowerCase();
+    if (n.isEmpty) return false;
+    const noClientes = {'caja rápida', 'caja rapida', 'caja directa', 'mesa', 'pago parcial'};
+    if (noClientes.contains(n)) return false;
+    return !n.startsWith('mesa ');
   }
 
   @override
@@ -211,14 +223,29 @@ class _FormularioFacturaDialogState extends State<_FormularioFacturaDialog> {
                   border: OutlineInputBorder(),
                 ),
                 textCapitalization: TextCapitalization.characters,
+                // Revalida al escribir: el error desaparece en cuanto el NIF es correcto.
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return null; // opcional
-                  final nif = v.trim().toUpperCase();
+                  final nif = v.trim().toUpperCase().replaceAll(RegExp(r'[\s-]'), '');
                   // Formato básico: NIF (8d+1l), CIF (1l+7d+1d/l), NIE (X/Y/Z+7d+1l)
                   final valido = RegExp(
                       r'^([A-Z]\d{7}[A-Z0-9]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])$')
                       .hasMatch(nif);
-                  return valido ? null : 'Formato inválido (ej: B12345678 o 12345678A)';
+                  if (!valido) return 'Formato inválido (ej: B12345678 o 12345678A)';
+                  // DNI / NIE: comprobar la letra de control
+                  if (RegExp(r'^(\d{8}|[XYZ]\d{7})[A-Z]$').hasMatch(nif)) {
+                    final num = int.parse(nif
+                        .substring(0, 8)
+                        .replaceFirst('X', '0')
+                        .replaceFirst('Y', '1')
+                        .replaceFirst('Z', '2'));
+                    const letras = 'TRWAGMYFPDXBNJZSQVHLCKE';
+                    if (letras[num % 23] != nif[8]) {
+                      return 'La letra no corresponde a ese número';
+                    }
+                  }
+                  return null;
                 },
               ),
               const SizedBox(height: 12),

@@ -2429,9 +2429,7 @@ class PdfService {
         pw.Row(children: [
           if (_cfg(factura, tipoDoc, pdfCfg).mostrarPago)
             pw.Expanded(child: _d2FooterCol('PAGO',
-                ibanEmpresa?.isNotEmpty == true
-                    ? 'IBAN $ibanEmpresa\nTransferencia bancaria'
-                    : 'Transferencia bancaria')),
+                _textoPago(factura, ibanEmpresa, '\n'))),
           if (_cfg(factura, tipoDoc, pdfCfg).mostrarPago) pw.SizedBox(width: 60),
           pw.Expanded(child: _d2FooterCol('NOTAS', _dFooterLegal(factura, tipoDoc, pdfCfg))),
         ]),
@@ -3057,9 +3055,7 @@ class PdfService {
             pw.Row(children: [
               if (_cfg(factura, tipoDoc, pdfCfg).mostrarPago)
                 pw.Expanded(child: _d6FooterCol('PAGO',
-                    ibanEmpresa?.isNotEmpty == true
-                        ? 'IBAN $ibanEmpresa'
-                        : 'Transferencia bancaria', textS, textW)),
+                    _textoPago(factura, ibanEmpresa, '\n'), textS, textW)),
               pw.Expanded(child: _d6FooterCol('NOTAS',
                   _dFooterLegal(factura, tipoDoc, pdfCfg), textS, textW)),
             ]),
@@ -3227,9 +3223,7 @@ class PdfService {
           child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             if (_cfg(factura, tipoDoc, pdfCfg).mostrarPago)
               pw.Text(
-                ibanEmpresa?.isNotEmpty == true
-                    ? 'IBAN $ibanEmpresa — Transferencia bancaria'
-                    : 'Transferencia bancaria',
+                _textoPago(factura, ibanEmpresa, ' — '),
                 style: pw.TextStyle(fontSize: 9, color: soft, lineSpacing: 3)),
             pw.SizedBox(height: 3),
             pw.Text(_dFooterLegal(factura, tipoDoc, pdfCfg),
@@ -4786,6 +4780,18 @@ class PdfService {
         EstadoFactura.rectificada => PdfColor.fromHex('#E65100'),
         EstadoFactura.pendiente   => PdfColor.fromHex('#1565C0'),
       };
+
+  /// Texto del bloque "Pago" del pie: la forma de pago real de la factura.
+  /// Solo si no consta (o es transferencia) se indica la transferencia con IBAN.
+  static String _textoPago(Factura? factura, String? iban, String sep) {
+    final m = factura?.metodoPago;
+    if (m != null && m != MetodoPagoFactura.transferencia) {
+      return 'Pagado · ${_lblPago(m)}';
+    }
+    return iban?.isNotEmpty == true
+        ? 'IBAN $iban${sep}Transferencia bancaria'
+        : 'Transferencia bancaria';
+  }
 
   static String _lblPago(MetodoPagoFactura? m) {
     if (m == null) return '';

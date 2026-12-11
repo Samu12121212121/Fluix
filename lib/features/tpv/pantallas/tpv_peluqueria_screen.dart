@@ -2382,13 +2382,17 @@ class _CierreWrapper extends StatelessWidget {
 }
 
 // ── Función global para abrir el cierre completo desde cualquier TPV ─────────
-Future<void> mostrarCierreTPV(BuildContext context, String empresaId) =>
+Future<void> mostrarCierreTPV(BuildContext context, String empresaId,
+        {bool esPeluqueria = true}) =>
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => Scaffold(
           appBar: const FluixAppBar(titulo: 'Cierre de caja', showLeading: true),
-          body: PelCierreDeCaja(empresaId: empresaId, fecha: DateTime.now()),
+          body: PelCierreDeCaja(
+              empresaId: empresaId,
+              fecha: DateTime.now(),
+              esPeluqueria: esPeluqueria),
         ),
       ),
     );
@@ -8439,7 +8443,13 @@ class _DashChip extends StatelessWidget {
 class PelCierreDeCaja extends StatefulWidget {
   final String empresaId;
   final DateTime fecha;
-  const PelCierreDeCaja({required this.empresaId, required this.fecha});
+  /// En bar y tienda no hay profesionales con comisión ni "servicios".
+  final bool esPeluqueria;
+  const PelCierreDeCaja({
+    required this.empresaId,
+    required this.fecha,
+    this.esPeluqueria = true,
+  });
 
   @override
   State<PelCierreDeCaja> createState() => PelCierreDeCajaState();
@@ -8520,6 +8530,10 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
       final Map<String, double> porMetodo = {};
       double baseImponibleTotal = 0;
       double cuotaIvaTotal = 0;
+      // tipo IVA (ej. '10') → [base, cuota]
+      final ivaPorTipo = <String, List<double>>{};
+      double propinasTotal = 0;
+      double propinasEfectivo = 0;
       final top = <String, int>{};
       int ticketsPagados = 0;
 
@@ -8530,6 +8544,12 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
         ticketsPagados++;
         final pedTotal = (m['total'] as num?)?.toDouble() ?? 0.0;
         final met = m['metodo_pago'] as String? ?? 'efectivo';
+        // La propina va aparte del total de venta (no es base imponible).
+        final propina = (m['propina'] as num?)?.toDouble() ?? 0.0;
+        if (propina > 0) {
+          propinasTotal += propina;
+          if (met == 'efectivo') propinasEfectivo += propina;
+        }
         if (met == 'mixto') {
           // Usar el desglose detallado si existe (captura bizum, transferencia, etc.)
           final importes = (m['importes_por_metodo'] as Map?)
@@ -8563,6 +8583,10 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
           final iva = ((l['iva_porcentaje'] ?? l['porcentaje_iva'] ?? 21.0) as num).toDouble();
           baseImponibleTotal += base * cant;
           cuotaIvaTotal += base * cant * iva / 100;
+          final tipoKey = iva % 1 == 0 ? iva.toInt().toString() : iva.toString();
+          final acc = ivaPorTipo.putIfAbsent(tipoKey, () => [0.0, 0.0]);
+          acc[0] += base * cant;
+          acc[1] += base * cant * iva / 100;
         }
       }
 
@@ -8574,20 +8598,32 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
       if (baseImponibleTotal == 0 && total > 0) {
         baseImponibleTotal = total / 1.21;
         cuotaIvaTotal = total - baseImponibleTotal;
+        ivaPorTipo['21'] = [baseImponibleTotal, cuotaIvaTotal];
       }
+      final ivaDesglose = (ivaPorTipo.entries.toList()
+            ..sort((a, b) => double.parse(b.key).compareTo(double.parse(a.key))))
+          .map((e) => {
+                'tipo': e.key,
+                'base': e.value[0],
+                'cuota': e.value[1],
+              })
+          .toList();
 
       // ── Comisiones: citas completadas del día ──
       final fechaStr = DateFormat('yyyy-MM-dd').format(hoy);
-      final citasSnap = await FirebaseFirestore.instance
-          .collection('empresas')
-          .doc(widget.empresaId)
-          .collection('reservas')
-          .where('fecha', isEqualTo: fechaStr)
-          .where('estado', isEqualTo: 'completada')
-          .get();
+      final citasDocs = widget.esPeluqueria
+          ? (await FirebaseFirestore.instance
+                  .collection('empresas')
+                  .doc(widget.empresaId)
+                  .collection('reservas')
+                  .where('fecha', isEqualTo: fechaStr)
+                  .where('estado', isEqualTo: 'completada')
+                  .get())
+              .docs
+          : const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
 
       final Map<String, double> ventasPorProf = {};
-      for (final doc in citasSnap.docs) {
+      for (final doc in citasDocs) {
         final data = doc.data();
         final profId = data['prof_id'] as String? ??
             data['profesional_id'] as String? ?? '';
@@ -8778,8 +8814,11 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
             'ticket_medio': ticketsPagados == 0 ? 0.0 : total / ticketsPagados,
             'base_imponible': baseImponibleTotal,
             'cuota_iva': cuotaIvaTotal,
+            'iva_desglose': ivaDesglose,
+            'propinas': propinasTotal,
+            'propinas_efectivo': propinasEfectivo,
             'fondo_inicial': fondoInicial,
-            'efectivo_esperado': fondoInicial + ef,
+            'efectivo_esperado': fondoInicial + ef + propinasEfectivo,
             'apertura_usuario': aperturaUsuario ?? 'Sin registrar',
             'num_z': numZ,
             'top': (top.entries.toList()
@@ -9214,6 +9253,10 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
                 const SizedBox(width: 12),
                 Expanded(child: _filaCuadre('+ Efectivo cobrado', ef)),
               ]),
+              if (_n('propinas_efectivo') > 0) ...[
+                const SizedBox(height: 6),
+                _filaCuadre('+ Propinas en efectivo', _n('propinas_efectivo')),
+              ],
               const SizedBox(height: 6),
               _filaCuadreDestacada('Efectivo esperado en caja', efectivoEsperado),
               const SizedBox(height: 10),
@@ -9287,11 +9330,21 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
                           child: Text(h, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))))
                         .toList(),
                   ),
-                  TableRow(children: [
-                    '21%', fmt.format(baseImp), fmt.format(cuotaIva), fmt.format(total)
-                  ].map((v) => Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                      child: Text(v, style: const TextStyle(fontSize: 11)))).toList()),
+                  for (final t in _ivaDesglose(d))
+                    TableRow(children: [
+                      '${t['tipo']}%', fmt.format(t['base']), fmt.format(t['cuota']),
+                      fmt.format((t['base'] as double) + (t['cuota'] as double)),
+                    ].map((v) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        child: Text(v, style: const TextStyle(fontSize: 11)))).toList()),
+                  if (_ivaDesglose(d).length > 1)
+                    TableRow(children: [
+                      'Total', fmt.format(baseImp), fmt.format(cuotaIva),
+                      fmt.format(baseImp + cuotaIva),
+                    ].map((v) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        child: Text(v, style: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700)))).toList()),
                 ],
               ),
             ]),
@@ -9299,7 +9352,9 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
 
             // ── Top servicios ─────────────────────────────────────────
             if ((d['top'] as List).isNotEmpty)
-              _seccion('Top servicios del día', [
+              _seccion(widget.esPeluqueria
+                  ? 'Top servicios del día'
+                  : 'Productos más vendidos', [
                 ...(d['top'] as List).asMap().entries.map((e) {
                   final entry = e.value as MapEntry<String, int>;
                   final maxCnt = ((d['top'] as List).first as MapEntry<String, int>).value;
@@ -9333,7 +9388,8 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
             if ((d['top'] as List).isNotEmpty) const SizedBox(height: 10),
 
             // ── Comisiones ────────────────────────────────────────────
-            if ((d['comisiones'] as List? ?? []).isNotEmpty)
+            if (widget.esPeluqueria &&
+                (d['comisiones'] as List? ?? []).isNotEmpty)
               _seccion('Comisiones profesionales', [
                 Table(
                   columnWidths: const {0: FlexColumnWidth(3), 1: FlexColumnWidth(2),
@@ -9751,6 +9807,9 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
           _pSeccion('CUADRE DE CAJA'),
           _pRow('Fondo inicial (apertura)', fmt((d['fondo_inicial'] as num?)?.toDouble() ?? 0)),
           _pRow('+ Cobros en efectivo', fmt((d['efectivo'] as num).toDouble())),
+          if (((d['propinas_efectivo'] as num?) ?? 0) > 0)
+            _pRow('+ Propinas en efectivo',
+                fmt((d['propinas_efectivo'] as num).toDouble())),
           pw.Divider(thickness: 0.5, color: PdfColors.grey400),
           _pRowBold('Efectivo esperado en caja', fmt((d['efectivo_esperado'] as num?)?.toDouble() ?? 0)),
           if (_efectivoContado >= 0) ...[
@@ -9854,6 +9913,19 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
                 color: PdfColors.blueGrey700)),
       );
 
+  /// Desglose por tipo de IVA; si no viene (datos antiguos), una sola fila al 21 %.
+  List<Map<String, dynamic>> _ivaDesglose(Map<String, dynamic> d) {
+    final lista = (d['iva_desglose'] as List?)?.cast<Map<String, dynamic>>();
+    if (lista != null && lista.isNotEmpty) return lista;
+    return [
+      {
+        'tipo': '21',
+        'base': (d['base_imponible'] as num?)?.toDouble() ?? 0.0,
+        'cuota': (d['cuota_iva'] as num?)?.toDouble() ?? 0.0,
+      }
+    ];
+  }
+
   pw.Widget _pTablaIva(Map<String, dynamic> d) {
     final base = (d['base_imponible'] as double);
     final cuota = (d['cuota_iva'] as double);
@@ -9877,12 +9949,21 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
                   ))
               .toList(),
         ),
-        pw.TableRow(children: [
-          '21%', _fmtEur(base), _fmtEur(cuota), _fmtEur(total)
-        ].map((v) => pw.Padding(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: pw.Text(v, style: const pw.TextStyle(fontSize: 9)),
-            )).toList()),
+        for (final t in _ivaDesglose(d))
+          pw.TableRow(children: [
+            '${t['tipo']}%', _fmtEur(t['base'] as double), _fmtEur(t['cuota'] as double),
+            _fmtEur((t['base'] as double) + (t['cuota'] as double)),
+          ].map((v) => pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: pw.Text(v, style: const pw.TextStyle(fontSize: 9)),
+              )).toList()),
+        if (_ivaDesglose(d).length > 1)
+          pw.TableRow(children: [
+            'Total', _fmtEur(base), _fmtEur(cuota), _fmtEur(total)
+          ].map((v) => pw.Padding(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: pw.Text(v, style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold)),
+              )).toList()),
       ],
     );
   }

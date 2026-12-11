@@ -178,6 +178,7 @@ class PedidosService {
     Map<String, double>? importesPorMetodo,
     String? clienteId,       // ID del documento de cliente en Firestore
     String? direccionEnvio,
+    double? propina,         // Propina voluntaria, aparte del total de venta
   }) async {
     final ref = _pedidos(empresaId).doc();
     final total = importeTotal ?? lineas.fold<double>(0, (sum, l) => sum + l.subtotal);
@@ -212,6 +213,7 @@ class PedidosService {
       fechaCreacion: ahora,
       fechaEntrega: fechaEntrega,
       direccionEnvio: direccionEnvio,
+      propina: propina,
     );
     
     // Convertir a mapa extendido con campos TPV

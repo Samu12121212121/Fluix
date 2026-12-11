@@ -27,6 +27,9 @@ class LineaComanda {
   double get total => precioUnitario * cantidad;
   double get baseImponible => total / (1 + ivaPorcentaje / 100);
   double get  cuotaIva => total - baseImponible;
+  /// Base imponible de UNA unidad (precio sin IVA). Es lo que espera
+  /// `LineaPedido.precioUnitario`, que luego se multiplica por la cantidad.
+  double get baseUnitaria => precioUnitario / (1 + ivaPorcentaje / 100);
 
   factory LineaComanda.fromMap(Map<String, dynamic> m) => LineaComanda(
     productoId: m['producto_id'] as String?

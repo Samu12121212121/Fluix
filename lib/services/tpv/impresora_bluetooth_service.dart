@@ -36,8 +36,11 @@ class TicketData {
   final int numeroTicket;
   final DateTime fecha;
   final List<LineaTicket> lineas;
+  /// Total de la venta (productos), sin propina.
   final double total;
   final String metodoPago;
+  /// Propina voluntaria; se cobra aparte y no forma parte de la venta.
+  final double propina;
 
   const TicketData({
     required this.nombreEmpresa,
@@ -46,7 +49,10 @@ class TicketData {
     required this.lineas,
     required this.total,
     required this.metodoPago,
+    this.propina = 0,
   });
+
+  double get totalCobrado => total + propina;
 }
 
 // ── SERVICIO ───────────────────────────────────────────────────────────────────
@@ -136,6 +142,10 @@ class ImpressoraBluetooth {
 
     _bt.printCustom('--------------------------------', 1, 1);
     _bt.printCustom('TOTAL: ${fmt.format(ticket.total)}', 2, 1);
+    if (ticket.propina > 0) {
+      _bt.printCustom('Propina: ${fmt.format(ticket.propina)}', 1, 1);
+      _bt.printCustom('Cobrado: ${fmt.format(ticket.totalCobrado)}', 1, 1);
+    }
     _bt.printCustom('Pago: ${ticket.metodoPago}', 1, 1);
     _bt.printNewLine();
     _bt.printCustom('¡Gracias por su compra!', 1, 1);

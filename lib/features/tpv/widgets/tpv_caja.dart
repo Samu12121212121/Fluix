@@ -15,7 +15,7 @@ import 'dialogo_factura_tpv.dart';
 
 Future<void> mostrarPantallaCierreCaja(
     BuildContext context, String empresaId) =>
-    mostrarCierreTPV(context, empresaId);
+    mostrarCierreTPV(context, empresaId, esPeluqueria: false);
 
 // ═══════════════════════════════════════════════════════════════════════════
 // DIÁLOGO: APERTURA DE CAJA
