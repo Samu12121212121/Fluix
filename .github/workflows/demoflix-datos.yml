@@ -1,0 +1,34 @@
+name: DemoFlix — datos de ejemplo
+
+# Inspecciona o rellena la empresa DemoFlix en PRODUCCIÓN (planeaapp-4bea4).
+# Se lanza al subir cambios en scripts/demoflix/ en la rama de trabajo, o a mano.
+# Qué hace lo decide scripts/demoflix/accion.txt: «inspeccionar» o «sembrar».
+on:
+  push:
+    branches: ['claude/gifted-faraday-k7elzd']
+    paths: ['scripts/demoflix/**', '.github/workflows/demoflix-datos.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: demoflix-datos
+  cancel-in-progress: false
+
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Dependencias
+        working-directory: scripts/demoflix
+        run: npm install --no-save --no-audit --no-fund firebase-admin@12 firebase-tools@13
+      - name: Ejecutar
+        working-directory: scripts/demoflix
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          TZ: Europe/Madrid
+        run: node "$(tr -d '[:space:]' < accion.txt).js"
