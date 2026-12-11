@@ -42,7 +42,7 @@ class ModuloTpvScreen extends StatelessWidget {
               icono: Icons.store,
               titulo: 'TPV Base y adicionales',
               descripcion: 'Gestiona el catálogo estándar y crea TPVs adicionales con catálogos personalizados',
-              color: const Color(0xFF1565C0),
+              color: const Color(0xFF0F5E57),
               onTap: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => TpvGestionMultiScreen(empresaId: empresaId),
               )),
@@ -55,7 +55,7 @@ class ModuloTpvScreen extends StatelessWidget {
             icono: Icons.point_of_sale,
             titulo: 'Caja Rápida',
             descripcion: 'Cobra ventas en el mostrador con catálogo visual y ticket imprimible',
-            color: const Color(0xFF1565C0),
+            color: const Color(0xFF0F5E57),
             onTap: () => Navigator.push(context, MaterialPageRoute(
               builder: (_) => CajaRapidaScreen(empresaId: empresaId),
             )),

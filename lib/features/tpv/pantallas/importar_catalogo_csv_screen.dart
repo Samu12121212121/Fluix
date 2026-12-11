@@ -26,7 +26,7 @@ class ImportarCatalogoCsvScreen extends StatefulWidget {
 
 class _ImportarCatalogoCsvScreenState
     extends State<ImportarCatalogoCsvScreen> {
-  static const _color = Color(0xFF1565C0);
+  static const _color = Color(0xFF0F5E57);
 
   int _paso = 0;
   // 0 = Instrucciones
@@ -277,7 +277,7 @@ class _ImportarCatalogoCsvScreenState
           label: const Text('Descargar plantilla CSV de ejemplo'),
           style: OutlinedButton.styleFrom(
             foregroundColor: _color,
-            side: const BorderSide(color: Color(0xFF1565C0)),
+            side: const BorderSide(color: Color(0xFF0F5E57)),
             padding: const EdgeInsets.all(14),
           ),
         ),
@@ -311,7 +311,7 @@ class _ImportarCatalogoCsvScreenState
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
               color: obligatorio
-                  ? const Color(0xFF1565C0).withValues(alpha: 0.12)
+                  ? const Color(0xFF0F5E57).withValues(alpha: 0.12)
                   : Colors.grey[100],
               borderRadius: BorderRadius.circular(6),
             ),
@@ -533,7 +533,7 @@ class _ImportarCatalogoCsvScreenState
                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
             Text('$procesadas / $total',
-                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF1565C0))),
+                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF0F5E57))),
             const SizedBox(height: 16),
             LinearProgressIndicator(
               value: total > 0 ? procesadas / total : 0,
@@ -588,7 +588,7 @@ class _ImportarCatalogoCsvScreenState
                     label: const Text('Importar otro'),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.all(14),
-                      side: const BorderSide(color: Color(0xFF1565C0)),
+                      side: const BorderSide(color: Color(0xFF0F5E57)),
                       foregroundColor: _color,
                     ),
                   ),
@@ -814,7 +814,7 @@ class _SelectorImagenBibliotecaState
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
                         color: seleccionada
-                            ? const Color(0xFF1565C0)
+                            ? const Color(0xFF0F5E57)
                             : Colors.transparent,
                         width: 3,
                       ),
@@ -852,7 +852,7 @@ class _SelectorImagenBibliotecaState
                             const Positioned(
                               top: 4, right: 4,
                               child: Icon(Icons.check_circle,
-                                  color: Color(0xFF1565C0), size: 24),
+                                  color: Color(0xFF0F5E57), size: 24),
                             ),
                         ],
                       ),
@@ -886,7 +886,7 @@ class _SelectorImagenBibliotecaState
         child: Chip(
           label: Text(label, style: TextStyle(
               fontSize: 12, color: sel ? Colors.white : Colors.grey[700])),
-          backgroundColor: sel ? const Color(0xFF1565C0) : Colors.grey[200],
+          backgroundColor: sel ? const Color(0xFF0F5E57) : Colors.grey[200],
           padding: const EdgeInsets.symmetric(horizontal: 4),
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),

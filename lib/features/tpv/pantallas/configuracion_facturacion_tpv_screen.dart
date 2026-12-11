@@ -226,7 +226,7 @@ class _ConfiguracionFacturacionTpvScreenState
     }
   }
 
-  static const _primario = Color(0xFF1565C0);
+  static const _primario = Color(0xFF0F5E57);
 
   static const _navDestinos = [
     (icon: Icons.hardware_outlined,       sel: Icons.hardware,          label: 'Hardware'),
@@ -666,8 +666,8 @@ class _ConfiguracionFacturacionTpvScreenState
                 ? 'Generando…'
                 : 'Generar factura del día'),
             style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFF1565C0)),
-              foregroundColor: const Color(0xFF1565C0),
+              side: const BorderSide(color: Color(0xFF0F5E57)),
+              foregroundColor: const Color(0xFF0F5E57),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
           ),
@@ -868,7 +868,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 _nuevoMetodoCtrl.clear();
               },
               style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF1565C0),
+                  backgroundColor: const Color(0xFF0F5E57),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
               child: const Text('Añadir'),
             ),
@@ -948,19 +948,19 @@ class _ConfiguracionFacturacionTpvScreenState
               margin: const EdgeInsets.symmetric(vertical: 3),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: sel ? const Color(0xFF1565C0).withValues(alpha: 0.08) : null,
+                color: sel ? const Color(0xFF0F5E57).withValues(alpha: 0.08) : null,
                 borderRadius: BorderRadius.circular(8),
-                border: sel ? Border.all(color: const Color(0xFF1565C0), width: 1.5) : null,
+                border: sel ? Border.all(color: const Color(0xFF0F5E57), width: 1.5) : null,
               ),
               child: Row(children: [
                 Text(tipo.icono, style: const TextStyle(fontSize: 20)),
                 const SizedBox(width: 12),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(tipo.nombre, style: TextStyle(fontWeight: FontWeight.w600,
-                      color: sel ? const Color(0xFF1565C0) : null)),
+                      color: sel ? const Color(0xFF0F5E57) : null)),
                   Text(tipo.descripcion, style: TextStyle(fontSize: 11, color: _sub)),
                 ])),
-                if (sel) const Icon(Icons.check_circle, color: Color(0xFF1565C0)),
+                if (sel) const Icon(Icons.check_circle, color: Color(0xFF0F5E57)),
               ]),
             ),
           );
@@ -1082,7 +1082,7 @@ class _ConfiguracionFacturacionTpvScreenState
       initialTime: _config.horaGeneracion,
       builder: (context, child) => Theme(
         data: Theme.of(context).copyWith(
-          colorScheme: const ColorScheme.light(primary: Color(0xFF1565C0)),
+          colorScheme: const ColorScheme.light(primary: Color(0xFF0F5E57)),
         ),
         child: child!,
       ),
@@ -1357,9 +1357,9 @@ class _ConfiguracionFacturacionTpvScreenState
                   selected: sel,
                   tooltip: e.$3,
                   onSelected: (_) => setState(() => _config = _config.copyWith(terminalFisicaProtocolo: e.$1)),
-                  selectedColor: const Color(0xFF1565C0).withValues(alpha: 0.15),
+                  selectedColor: const Color(0xFF0F5E57).withValues(alpha: 0.15),
                   labelStyle: TextStyle(
-                    color: sel ? const Color(0xFF1565C0) : null,
+                    color: sel ? const Color(0xFF0F5E57) : null,
                     fontWeight: sel ? FontWeight.bold : null,
                   ),
                 );
@@ -1404,7 +1404,7 @@ class _ConfiguracionFacturacionTpvScreenState
                       : const Icon(Icons.wifi_find, size: 16),
                   label: Text(_terminalTestando ? 'Probando...' : 'Probar conexión'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF1565C0),
+                    backgroundColor: const Color(0xFF0F5E57),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   ),
                 ),
@@ -1500,7 +1500,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   decoration: BoxDecoration(
-                    color: !_barraUsaTcp ? const Color(0xFF1565C0) : Colors.transparent,
+                    color: !_barraUsaTcp ? const Color(0xFF0F5E57) : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1516,7 +1516,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   decoration: BoxDecoration(
-                    color: _barraUsaTcp ? const Color(0xFF1565C0) : Colors.transparent,
+                    color: _barraUsaTcp ? const Color(0xFF0F5E57) : Colors.transparent,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1672,7 +1672,7 @@ class _ConfiguracionFacturacionTpvScreenState
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     decoration: BoxDecoration(
-                      color: !_winUsaTcp ? const Color(0xFF1565C0) : Colors.transparent,
+                      color: !_winUsaTcp ? const Color(0xFF0F5E57) : Colors.transparent,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1690,7 +1690,7 @@ class _ConfiguracionFacturacionTpvScreenState
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     decoration: BoxDecoration(
-                      color: _winUsaTcp ? const Color(0xFF1565C0) : Colors.transparent,
+                      color: _winUsaTcp ? const Color(0xFF0F5E57) : Colors.transparent,
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1724,7 +1724,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _winDetectando ? null : _guardarPuertoWindows,
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1565C0),
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F5E57),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14)),
                   child: const Text('Guardar'),
                 ),
@@ -1739,8 +1739,8 @@ class _ConfiguracionFacturacionTpvScreenState
                       : const Icon(Icons.search, size: 18),
                   label: Text(_winDetectando ? 'Buscando COM1–COM20…' : 'Auto-detectar'),
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Color(0xFF1565C0)),
-                    foregroundColor: const Color(0xFF1565C0),
+                    side: const BorderSide(color: Color(0xFF0F5E57)),
+                    foregroundColor: const Color(0xFF0F5E57),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 )),
@@ -1775,7 +1775,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: _winDetectando ? null : _guardarIpWindows,
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1565C0),
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F5E57),
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14)),
                   child: _winDetectando
                       ? const SizedBox(width: 16, height: 16,
@@ -1925,7 +1925,7 @@ class _ConfiguracionFacturacionTpvScreenState
                 icon: const Icon(Icons.bluetooth_searching),
                 label: const Text('Buscar y conectar'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1565C0),
+                  backgroundColor: const Color(0xFF0F5E57),
                   foregroundColor: Colors.white,
                 ),
               ),
@@ -2036,7 +2036,7 @@ class _ConfiguracionFacturacionTpvScreenState
                   icon: const Icon(Icons.upload_file, size: 18),
                   label: const Text('Importar CSV'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1565C0),
+                    backgroundColor: const Color(0xFF0F5E57),
                     foregroundColor: Colors.white,
                   ),
                 ),
@@ -2130,7 +2130,7 @@ class _ConfiguracionFacturacionTpvScreenState
               icon: const Icon(Icons.image),
               label: const Text('Gestionar imágenes del catálogo'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1565C0),
+                backgroundColor: const Color(0xFF0F5E57),
                 foregroundColor: Colors.white,
               ),
             ),

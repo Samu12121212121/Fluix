@@ -5758,7 +5758,7 @@ class _TiendaCierreDeCajaState extends State<_TiendaCierreDeCaja> {
   };
 
   static Color _colorMetodo(String id) => switch (id) {
-    'efectivo' => const Color(0xFF2E7D32), 'tarjeta' => const Color(0xFF1565C0),
+    'efectivo' => const Color(0xFF2E7D32), 'tarjeta' => const Color(0xFF0F5E57),
     'bizum' => const Color(0xFF7B1FA2), 'transferencia' => const Color(0xFF00838F),
     'cheque_regalo' => const Color(0xFFF57F17), _ => const Color(0xFF546E7A),
   };

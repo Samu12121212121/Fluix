@@ -241,7 +241,7 @@ class _ImportarVentasCsvScreenState extends State<ImportarVentasCsvScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.upload_file, size: 80, color: Color(0xFF1565C0)),
+            const Icon(Icons.upload_file, size: 80, color: Color(0xFF0F5E57)),
             const SizedBox(height: 20),
             const Text('Selecciona el fichero CSV',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),

@@ -7,7 +7,7 @@ import '../../../core/widgets/fluix_app_bar.dart';
 // ─── Paleta TPV ───────────────────────────────────────────────────────────────
 class _C {
   static const bg       = Color(0xFF111111);
-  static const azul     = Color(0xFF1565C0);
+  static const azul     = Color(0xFF0F5E57);
   static const card     = Color(0xFF1E2139);
   static const divider  = Color(0xFF333333);
   static const cian     = Color(0xFF00BCD4);

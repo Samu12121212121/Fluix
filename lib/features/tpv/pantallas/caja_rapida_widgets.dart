@@ -118,7 +118,7 @@ class CatalogoCajaWidget extends StatelessWidget {
     return Padding(padding: const EdgeInsets.only(right: 6),
       child: FilterChip(
         label: Text(label, style: TextStyle(fontSize: 12, color: sel ? Colors.white : null)),
-        selected: sel, selectedColor: const Color(0xFF1565C0),
+        selected: sel, selectedColor: const Color(0xFF0F5E57),
         onSelected: (_) => onCategoria(valor),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -142,7 +142,7 @@ class CatalogoCajaWidget extends StatelessWidget {
                   fit: BoxFit.cover,
                   width: double.infinity,
                   placeholder: (_, __) => const Center(
-                      child: Icon(Icons.inventory_2, size: 40, color: Color(0xFF1565C0))),
+                      child: Icon(Icons.inventory_2, size: 40, color: Color(0xFF0F5E57))),
                   errorWidget: (_, __, ___) =>
                       const Icon(Icons.image_not_supported, size: 40, color: Colors.grey),
                   memCacheWidth: 400,
@@ -151,7 +151,7 @@ class CatalogoCajaWidget extends StatelessWidget {
               ))
             else
               const Expanded(child: Center(
-                  child: Icon(Icons.inventory_2, size: 40, color: Color(0xFF1565C0)))),
+                  child: Icon(Icons.inventory_2, size: 40, color: Color(0xFF0F5E57)))),
             Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
               child: Column(children: [
                 Text(p.nombre, maxLines: 2, overflow: TextOverflow.ellipsis,
@@ -159,7 +159,7 @@ class CatalogoCajaWidget extends StatelessWidget {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(_fmt(p.precio), style: const TextStyle(
-                    fontSize: 13, color: Color(0xFF1565C0), fontWeight: FontWeight.bold)),
+                    fontSize: 13, color: Color(0xFF0F5E57), fontWeight: FontWeight.bold)),
               ])),
           ]),
           if (qty > 0) Positioned(top: 6, right: 6,
@@ -231,7 +231,7 @@ class TicketPanelWidget extends StatelessWidget {
             border: Border(bottom: BorderSide(color: Color(0xFFE0E0E0))),
           ),
           child: const Row(children: [
-            Icon(Icons.receipt_long, size: 18, color: Color(0xFF1565C0)),
+            Icon(Icons.receipt_long, size: 18, color: Color(0xFF0F5E57)),
             SizedBox(width: 6),
             Text('TICKET ACTUAL',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, letterSpacing: 1)),
@@ -259,7 +259,7 @@ class TicketPanelWidget extends StatelessWidget {
             Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               const Text('TOTAL', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               Text(fmt(total), style: const TextStyle(
-                  fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1565C0))),
+                  fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0F5E57))),
             ]),
             if (descuentoCupon > 0)
               Text('Descuento cupón: -${fmt(descuentoCupon)}',
@@ -427,8 +427,8 @@ class TicketPanelWidget extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: sel ? const Color(0xFF1565C0) : const Color(0xFFF5F7FA),
-          border: Border.all(color: sel ? const Color(0xFF1565C0) : Colors.grey[300]!),
+          color: sel ? const Color(0xFF0F5E57) : const Color(0xFFF5F7FA),
+          border: Border.all(color: sel ? const Color(0xFF0F5E57) : Colors.grey[300]!),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Text(label, textAlign: TextAlign.center,

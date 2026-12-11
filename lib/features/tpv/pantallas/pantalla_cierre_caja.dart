@@ -19,7 +19,7 @@ class PantallaCierreCaja extends StatefulWidget {
 }
 
 class _PantallaCierreCajaState extends State<PantallaCierreCaja> {
-  static const Color _azul = Color(0xFF1565C0);
+  static const Color _azul = Color(0xFF0F5E57);
   static const Color _fondo = Color(0xFFF5F5F5);
 
   final _svc = CierreCajaService();
@@ -297,7 +297,7 @@ class _TarjetaResumen extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF1565C0),
+                    color: Color(0xFF0F5E57),
                   ),
                 ),
               ],
@@ -315,7 +315,7 @@ class _TarjetaResumen extends StatelessWidget {
               icono: Icons.credit_card_rounded,
               label: 'Tarjeta / Bizum',
               importe: cierre.totalTarjeta,
-              color: const Color(0xFF1565C0),
+              color: const Color(0xFF0F5E57),
             ),
             _FilaMetodo(
               icono: Icons.account_balance_rounded,
@@ -489,7 +489,7 @@ class _HistorialCierres extends StatelessWidget {
                 leading: CircleAvatar(
                   backgroundColor: const Color(0xFFE3F0FF),
                   child: const Icon(Icons.lock_rounded,
-                      color: Color(0xFF1565C0), size: 20),
+                      color: Color(0xFF0F5E57), size: 20),
                 ),
                 title: Text(fmtFecha.format(c.fecha),
                     style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -499,7 +499,7 @@ class _HistorialCierres extends StatelessWidget {
                 trailing: Text(fmt.format(c.totalGeneral),
                     style: const TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: Color(0xFF1565C0))),
+                        color: Color(0xFF0F5E57))),
               );
             },
           ),
@@ -544,7 +544,7 @@ class _TarjetaEfectivoContado extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Row(children: [
-              Icon(Icons.savings_rounded, size: 18, color: Color(0xFF1565C0)),
+              Icon(Icons.savings_rounded, size: 18, color: Color(0xFF0F5E57)),
               SizedBox(width: 8),
               Text('Control de efectivo',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),

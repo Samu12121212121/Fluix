@@ -5,6 +5,7 @@ import '../../../core/widgets/fluix_app_bar.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:planeag_flutter/core/widgets/flux_toast.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -82,7 +83,7 @@ class _TpvRootTema {
     borde:       Color(0xFFE0E3EC),
     texto:       Color(0xFF0A0F23),
     textoMuted:  Color(0xFF6B7280),
-    primario:    Color(0xFF00FFC8),
+    primario:    Color(0xFF0F5E57),
     isDark:      false,
   );
 
@@ -114,7 +115,30 @@ class _TpvRootTemaScope extends InheritedWidget {
 // ROOT SCREEN
 // ═══════════════════════════════════════════════════════════════════════════
 
-class TpvRootScreen extends StatefulWidget {
+/// Tema Material del TPV: acento verde azulado en lugar del azul por defecto,
+/// para que botones, chips y diálogos combinen con el plano de mesas.
+ThemeData _temaMaterialTpv(ThemeData base, _TpvRootTema tema) {
+  const acento = Color(0xFF0F5E57);
+  final esquema = ColorScheme.fromSeed(
+    seedColor: acento,
+    brightness: tema.isDark ? Brightness.dark : Brightness.light,
+  ).copyWith(primary: tema.isDark ? const Color(0xFF5FC4B8) : acento);
+  return base.copyWith(
+    colorScheme: esquema,
+    dialogTheme: base.dialogTheme.copyWith(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    ),
+  );
+}
+
+/// Envuelve el TPV en su tema (acento verde azulado) para que también los
+/// diálogos abiertos desde el estado de la pantalla lo hereden.
+class TpvRootScreen extends StatelessWidget {
   final String empresaId;
   final bool esAdmin;
   final bool esPropietario;
@@ -144,10 +168,55 @@ class TpvRootScreen extends StatefulWidget {
   });
 
   @override
-  State<TpvRootScreen> createState() => _TpvRootScreenState();
+  Widget build(BuildContext context) => Theme(
+        data: _temaMaterialTpv(Theme.of(context), _TpvRootTema.claro),
+        child: _TpvRootScreenCuerpo(
+          empresaId: empresaId,
+          esAdmin: esAdmin,
+          esPropietario: esPropietario,
+          mesaInicialId: mesaInicialId,
+          tpvPersonalizadoId: tpvPersonalizadoId,
+          tpvPersonalizadoNombre: tpvPersonalizadoNombre,
+          embedded: embedded,
+          onEmbedReady: onEmbedReady,
+        ),
+      );
 }
 
-class _TpvRootScreenState extends State<TpvRootScreen> {
+
+class _TpvRootScreenCuerpo extends StatefulWidget {
+  final String empresaId;
+  final bool esAdmin;
+  final bool esPropietario;
+
+  /// Si se proporciona, la pantalla pre-selecciona esta mesa al abrirse.
+  final String? mesaInicialId;
+
+  /// Si se proporciona, aplica los overrides del TPV personalizado al catálogo.
+  final String? tpvPersonalizadoId;
+
+  /// Nombre del TPV personalizado (para mostrarlo en el AppBar).
+  final String? tpvPersonalizadoNombre;
+
+  final bool embedded;
+  final void Function(TpvEmbedActions)? onEmbedReady;
+
+  const _TpvRootScreenCuerpo({
+    required this.empresaId,
+    this.esAdmin = false,
+    this.esPropietario = false,
+    this.mesaInicialId,
+    this.tpvPersonalizadoId,
+    this.tpvPersonalizadoNombre,
+    this.embedded = false,
+    this.onEmbedReady,
+  });
+
+  @override
+  State<_TpvRootScreenCuerpo> createState() => _TpvRootScreenState();
+}
+
+class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
   final _db = FirebaseFirestore.instance;
   final _pedidosService = PedidosService();
 
@@ -171,7 +240,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
   bool _mostrandoCierre = false;
   late final ValueNotifier<bool> _oscuroNotifier;
 
-  static const _tpvAppBarColor = Color(0xFF1565C0);
+  static const _tpvAppBarColor = Color(0xFF0F5E57);
 
   final _holdNotifier = HoldPedidosNotifier();
   late final ValueNotifier<int> _holdCountNotifier;
@@ -184,6 +253,8 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
   @override
   void initState() {
     super.initState();
+    // Un aviso fijo del panel tapaba los diálogos de cobro: se cierra al entrar.
+    FluxToast.dismiss();
     _oscuroNotifier = ValueNotifier(_oscuro);
     _holdCountNotifier = ValueNotifier(0);
     _holdNotifier.addListener(() => _holdCountNotifier.value = _holdNotifier.pedidos.length);
@@ -453,6 +524,8 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
 
     return _TpvRootTemaScope(
       tema: tema,
+      child: Theme(
+      data: _temaMaterialTpv(Theme.of(context), tema),
       child: Scaffold(
       backgroundColor: bgColor,
       appBar: widget.embedded ? null : FluixAppBar(
@@ -701,6 +774,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
         ],
       ),         // cierre Stack (body)
     ),           // cierre Scaffold
+    ),           // cierre Theme
     );           // cierre _TpvRootTemaScope
   }
 
@@ -1133,7 +1207,7 @@ class _TpvRootScreenState extends State<TpvRootScreen> {
                       style: FilledButton.styleFrom(
                         backgroundColor: yaFacturado
                             ? const Color(0xFF2A2E45)
-                            : const Color(0xFF1565C0),
+                            : const Color(0xFF0F5E57),
                         padding: const EdgeInsets.symmetric(vertical: 10),
                       ),
                       onPressed: () async {
@@ -1419,6 +1493,7 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
     final nombre = await showDialog<String>(
       context: ctx,
       builder: (_) => AlertDialog(
+      scrollable: true,
         title: const Text('Nueva zona'),
         content: TextField(
           controller: ctrl,
@@ -2034,6 +2109,7 @@ Future<void> mostrarDialogoEditarMesa(BuildContext context, String empresaId,
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx2, setS) => AlertDialog(
+        scrollable: true,
         title: const Text('Editar mesa'),
         content: SizedBox(
           width: 300,
@@ -2189,9 +2265,10 @@ Future<void> mostrarDialogoAperturaCaja(
   await showDialog(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: const Row(
         children: [
-          Icon(Icons.account_balance_wallet, color: Color(0xFF1565C0)),
+          Icon(Icons.account_balance_wallet, color: Color(0xFF0F5E57)),
           SizedBox(width: 8),
           Text('Apertura de caja'),
         ],
@@ -2343,11 +2420,9 @@ class _ColumnaComandaActiva extends StatelessWidget {
                   .snapshots(),
               builder: (ctx, snap) {
                 String nombre = 'Mesa';
-                int? numero;
                 if (snap.hasData && snap.data!.exists) {
                   final d = snap.data!.data() as Map<String, dynamic>;
                   nombre = d['nombre'] as String? ?? 'Mesa ${d['numero']}';
-                  numero = d['numero'] as int?;
                 }
                 return Column(mainAxisSize: MainAxisSize.min, children: [
                   // ── Fila 1: Comanda # + menú ──────────────────────────
@@ -2365,7 +2440,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          numero != null ? 'Comanda #$numero' : nombre,
+                          nombre,
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: tema.texto),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -2373,37 +2448,30 @@ class _ColumnaComandaActiva extends StatelessWidget {
                       PopupMenuButton<String>(
                         icon: Icon(Icons.more_vert, size: 18, color: tema.textoMuted),
                         color: tema.superficie,
+                        tooltip: 'Más acciones',
                         itemBuilder: (ctx2) {
                           final t = _TpvRootTemaScope.of(ctx2);
+                          final hayLineas = comandaActiva != null && comandaActiva!.lineas.isNotEmpty;
+                          final variasLineas = comandaActiva != null && comandaActiva!.lineas.length > 1;
+                          PopupMenuItem<String> item(String v, IconData ic, String txt, {bool on = true}) =>
+                              PopupMenuItem(value: v, enabled: on, child: Row(children: [
+                                Icon(ic, size: 16, color: on ? t.textoMuted : t.textoMuted.withValues(alpha: 0.4)),
+                                const SizedBox(width: 10),
+                                Text(txt, style: TextStyle(color: on ? t.texto : t.textoMuted, fontSize: 13)),
+                              ]));
                           return [
-                            PopupMenuItem(value: 'cocina', child: Row(children: [
-                              Icon(Icons.send, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Enviar a cocina', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'nota', child: Row(children: [
-                              Icon(Icons.note_add, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Añadir nota', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'libre', child: Row(children: [
-                              Icon(Icons.add_circle_outline, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Producto libre', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'descuento', child: Row(children: [
-                              Icon(Icons.discount_outlined, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Aplicar descuento', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'espera', child: Row(children: [
-                              Icon(Icons.pause_circle_outline, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Poner en espera', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'dividir', child: Row(children: [
-                              Icon(Icons.call_split, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Dividir comanda', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
-                            PopupMenuItem(value: 'transferir', child: Row(children: [
-                              Icon(Icons.swap_horiz, size: 14, color: t.textoMuted), const SizedBox(width: 8),
-                              Text('Trasladar mesa', style: TextStyle(color: t.texto, fontSize: 13)),
-                            ])),
+                            item('cocina', Icons.send, 'Enviar a cocina', on: hayLineas),
+                            item('nota', Icons.note_add, 'Añadir nota'),
+                            item('libre', Icons.add_circle_outline, 'Producto libre'),
+                            item('descuento', Icons.discount_outlined, 'Aplicar descuento', on: hayLineas),
+                            const PopupMenuDivider(),
+                            item('dividir', Icons.call_split, 'Dividir comanda', on: variasLineas),
+                            item('parcial', Icons.receipt_outlined, 'Pago parcial', on: variasLineas),
+                            item('transferir', Icons.swap_horiz, 'Trasladar a otra mesa', on: hayLineas),
+                            item('fusionar', Icons.merge_type, 'Juntar con otra mesa'),
+                            const PopupMenuDivider(),
+                            item('espera', Icons.pause_circle_outline, 'Poner en espera', on: hayLineas),
+                            item('reimprimir', Icons.print_outlined, 'Reimprimir último ticket'),
                           ];
                         },
                         onSelected: (v) {
@@ -2411,10 +2479,13 @@ class _ColumnaComandaActiva extends StatelessWidget {
                             case 'cocina':    _enviarACocina(context);
                             case 'nota':      _agregarNotaGeneral(context);
                             case 'libre':     _agregarProductoLibre(context);
-                            case 'descuento': if (comandaActiva != null && comandaActiva!.lineas.isNotEmpty) _aplicarDescuento(context);
-                            case 'espera':    if (comandaActiva != null && comandaActiva!.lineas.isNotEmpty) onEnEspera?.call();
-                            case 'dividir':   if (comandaActiva != null && comandaActiva!.lineas.length > 1) _mostrarDividirComanda(context, empresaId, mesaId!, comandaActiva!, onComandaActualizada);
+                            case 'descuento': _aplicarDescuento(context);
+                            case 'espera':    onEnEspera?.call();
+                            case 'dividir':   _mostrarDividirComanda(context, empresaId, mesaId!, comandaActiva!, onComandaActualizada);
+                            case 'parcial':   _cobroParcialLineas(context);
                             case 'transferir': _transferirComanda(context);
+                            case 'fusionar':  _fusionarConMesa(context);
+                            case 'reimprimir': _reimprimirUltimoTicket(context);
                           }
                         },
                       ),
@@ -2455,7 +2526,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                             Container(
                               width: 24, height: 24,
                               decoration: BoxDecoration(
-                                color: const Color(0xFF3B82F6),
+                                color: tema.primario,
                                 shape: BoxShape.circle,
                               ),
                               child: Center(child: Text(inicial,
@@ -2473,103 +2544,6 @@ class _ColumnaComandaActiva extends StatelessWidget {
                     )
                   else
                     const SizedBox(height: 6),
-                  // ── Fila 4: botones de acción compactos ───────────────
-                  Container(
-                    decoration: BoxDecoration(border: Border(top: BorderSide(color: tema.borde))),
-                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                    child: FittedBox(
-                      alignment: Alignment.centerLeft,
-                      child: Row(children: [
-                        _AccionIconBtn(
-                          icon: Icons.send,
-                          tooltip: 'Cocina',
-                          onTap: () => _enviarACocina(context),
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.swap_horiz,
-                          tooltip: 'Transferir',
-                          enabled: comandaActiva != null &&
-                              comandaActiva!.lineas.isNotEmpty &&
-                              mesaId != null,
-                          onTap: () => _transferirComanda(context),
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.merge_type,
-                          tooltip: 'Fusionar mesa',
-                          enabled: mesaId != null,
-                          onTap: () => _fusionarConMesa(context),
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.call_split,
-                          tooltip: 'Dividir',
-                          enabled: comandaActiva != null &&
-                              comandaActiva!.lineas.length > 1,
-                          onTap: comandaActiva != null &&
-                              comandaActiva!.lineas.length > 1
-                              ? () => _mostrarDividirComanda(
-                              context, empresaId, mesaId!,
-                              comandaActiva!, onComandaActualizada)
-                              : () {},
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.receipt_outlined,
-                          tooltip: 'Pago parcial',
-                          enabled: comandaActiva != null &&
-                              comandaActiva!.lineas.length > 1,
-                          onTap: comandaActiva != null &&
-                              comandaActiva!.lineas.length > 1
-                              ? () => _cobroParcialLineas(context)
-                              : () {},
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.note_add,
-                          tooltip: 'Nota',
-                          onTap: () => _agregarNotaGeneral(context),
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.add_circle_outline,
-                          tooltip: 'Prod. libre',
-                          onTap: () => _agregarProductoLibre(context),
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.discount_outlined,
-                          tooltip: 'Descuento',
-                          enabled: comandaActiva != null &&
-                              comandaActiva!.lineas.isNotEmpty,
-                          onTap: comandaActiva != null &&
-                              comandaActiva!.lineas.isNotEmpty
-                              ? () => _aplicarDescuento(context)
-                              : () {},
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.pause_circle_outline,
-                          tooltip: 'En espera',
-                          enabled: comandaActiva != null &&
-                              comandaActiva!.lineas.isNotEmpty,
-                          onTap: comandaActiva != null &&
-                              comandaActiva!.lineas.isNotEmpty
-                              ? () => onEnEspera?.call()
-                              : () {},
-                        ),
-                        const SizedBox(width: 4),
-                        _AccionIconBtn(
-                          icon: Icons.print_outlined,
-                          tooltip: 'Reimprimir ticket',
-                          enabled: mesaId != null,
-                          onTap: () => _reimprimirUltimoTicket(context),
-                        ),
-                      ],
-                    ),   // close Row
-                  ),     // close FittedBox
-                  ),     // close actions Container
                 ]);      // close mesa Column
               },
             )
@@ -2748,7 +2722,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                   Text('TOTAL', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: tema.textoMuted)),
                   FittedBox(fit: BoxFit.scaleDown,
                     child: Text(fmt.format(comandaActiva!.total),
-                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8)))),
+                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF0F5E57)))),
                 ]),
                 const SizedBox(height: 6),
                 // Cupón de descuento
@@ -2776,7 +2750,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                       child: Text('Cobrar ${fmt.format(comandaActiva!.total)}',
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
                     style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF1D4ED8),
+                      backgroundColor: const Color(0xFF0F5E57),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
@@ -3387,7 +3361,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('🖨️ Ticket reimpreso'),
-            backgroundColor: Color(0xFF1565C0),
+            backgroundColor: Color(0xFF0F5E57),
             duration: Duration(seconds: 2),
           ),
         );
@@ -3476,6 +3450,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+      scrollable: true,
         title: const Row(children: [
           Icon(Icons.note_add, color: Color(0xFFFFA000)),
           SizedBox(width: 8),
@@ -3519,6 +3494,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx2, setS) => AlertDialog(
+      scrollable: true,
         title: const Row(
           children: [
             Icon(Icons.add_circle_outline, color: Color(0xFFFFA000)),
@@ -3647,6 +3623,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
           }
 
           return AlertDialog(
+      scrollable: true,
             title: const Text('Aplicar descuento'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -3747,6 +3724,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+      scrollable: true,
         title: Text('Precio de "${linea.nombre}"'),
         content: TextField(
           controller: ctrl,
@@ -3784,6 +3762,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+      scrollable: true,
         title: Text('Nota: "${linea.nombre}"'),
         content: TextField(
           controller: ctrl,
@@ -4843,6 +4822,7 @@ class _ColumnaCatalogoProductosState extends State<_ColumnaCatalogoProductos> {
     final nombre = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
+      scrollable: true,
         title: const Row(
           children: [
             Icon(Icons.category_outlined, color: Color(0xFFFFA000)),
@@ -5473,6 +5453,7 @@ Future<void> _mostrarDialogoEditarProducto(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx2, setS) => AlertDialog(
+      scrollable: true,
         title: const Text('Editar producto'),
         content: SizedBox(
           width: 340,
@@ -5743,9 +5724,9 @@ class _ProductoCardBar extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w900,
-                        color: tema.primario == const Color(0xFF00FFC8)
-                            ? const Color(0xFF059669)  // verde oscuro en modo claro (legible)
-                            : const Color(0xFF00FFC8), // cian en modo oscuro
+                        color: tema.isDark
+                            ? const Color(0xFF00FFC8)  // cian en modo oscuro
+                            : const Color(0xFF0F5E57), // verde azulado en modo claro
                       ),
                     ),
                   ],
@@ -5819,6 +5800,7 @@ class _DialogoNuevaMesaState extends State<_DialogoNuevaMesa> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+        scrollable: true,
       title: const Text('Nueva Mesa'),
       content: SizedBox(
         width: 300,
@@ -5945,6 +5927,7 @@ class _DialogoNuevaMesaState extends State<_DialogoNuevaMesa> {
     showDialog(
       context: ctx,
       builder: (_) => AlertDialog(
+      scrollable: true,
         title: const Text('Nueva zona'),
         content: TextField(
           controller: ctrl,
@@ -6282,7 +6265,7 @@ class _DialogoMetodoPagoState extends State<_DialogoMetodoPago> {
   @override
   void initState() {
     super.initState();
-    final importe = (widget.total / _splitPersonas).toStringAsFixed(2);
+    final importe = (widget.total / _splitPersonas).toStringAsFixed(2).replaceAll('.', ',');
     _splitCtrls = List.generate(_splitPersonas, (_) => TextEditingController(text: importe));
     _cargarMetodosExtra();
     // Recalcular split cuando cambia la propina
@@ -6323,8 +6306,9 @@ class _DialogoMetodoPagoState extends State<_DialogoMetodoPago> {
 
   void _setSplitPersonas(int n) {
     for (final c in _splitCtrls) c.dispose();
-    final importe = (_totalFinal / n).toStringAsFixed(2);
+    final importe = (_totalFinal / n).toStringAsFixed(2).replaceAll('.', ',');
     setState(() {
+      _activo = null;
       _splitPersonas = n;
       _splitCtrls = List.generate(n, (_) => TextEditingController(text: importe));
     });
@@ -6345,454 +6329,475 @@ class _DialogoMetodoPagoState extends State<_DialogoMetodoPago> {
   void _calcularCambio(String val) {
     final entrega = double.tryParse(val.replaceAll(',', '.')) ?? 0;
     setState(() =>
-    _cambio = (entrega - widget.total).clamp(0, double.infinity));
+    _cambio = (entrega - _totalFinal).clamp(0, double.infinity));
   }
 
   void _autoRellenarTarjeta() {
     final ef = _efectivoMixto;
-    if (ef >= 0 && ef <= widget.total) {
-      final resto = widget.total - ef;
-      _tarjetaMixtoCtrl.text = resto.toStringAsFixed(2);
-      setState(() {});
+    if (ef >= 0 && ef <= _totalFinal) {
+      _ponerImporte(_tarjetaMixtoCtrl, _totalFinal - ef);
     }
   }
 
   void _autoRellenarEfectivo() {
     final ta = _tarjetaMixto;
-    if (ta >= 0 && ta <= widget.total) {
-      final resto = widget.total - ta;
-      _efectivoMixtoCtrl.text = resto.toStringAsFixed(2);
+    if (ta >= 0 && ta <= _totalFinal) {
+      _ponerImporte(_efectivoMixtoCtrl, _totalFinal - ta);
+    }
+  }
+
+  // ── Teclado numérico propio ─────────────────────────────────────────────
+  // Los importes se escriben con este teclado: en la tablet no aparece el
+  // teclado del sistema (que tapaba y aplastaba el diálogo) y siempre es
+  // numérico. Un teclado físico sigue funcionando.
+  TextEditingController? _activo;
+
+  TextEditingController? get _campoPorDefecto => switch (_metodo) {
+        'efectivo' => _entregaCtrl,
+        'mixto' => _efectivoMixtoCtrl,
+        'split' => _splitCtrls.isNotEmpty ? _splitCtrls.first : null,
+        _ => widget.mostrarPropina ? _propinaCtrl : null,
+      };
+
+  TextEditingController? get _campoActivo {
+    final a = _activo;
+    if (a == null) return _campoPorDefecto;
+    final valido = identical(a, _propinaCtrl) ||
+        (identical(a, _entregaCtrl) && _metodo == 'efectivo') ||
+        ((identical(a, _efectivoMixtoCtrl) || identical(a, _tarjetaMixtoCtrl)) && _metodo == 'mixto') ||
+        (_metodo == 'split' && _splitCtrls.any((c) => identical(c, a)));
+    return valido ? a : _campoPorDefecto;
+  }
+
+  static double _num(String v) => double.tryParse(v.replaceAll(',', '.')) ?? 0;
+
+  void _alCambiar(TextEditingController c) {
+    if (identical(c, _propinaCtrl)) {
+      _propina = _num(c.text);
+      _calcularCambio(_entregaCtrl.text);
+    } else if (identical(c, _entregaCtrl)) {
+      _calcularCambio(c.text);
+    } else {
       setState(() {});
     }
+  }
+
+  void _ponerImporte(TextEditingController c, double v) {
+    final t = v.toStringAsFixed(2).replaceAll('.', ',');
+    c.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    _alCambiar(c);
+  }
+
+  void _tecla(String k) {
+    final c = _campoActivo;
+    if (c == null) return;
+    var t = c.text;
+    if (k == 'borrar') {
+      if (t.isNotEmpty) t = t.substring(0, t.length - 1);
+    } else if (k == 'C') {
+      t = '';
+    } else if (k == ',') {
+      if (t.contains(',') || t.contains('.')) return;
+      t = t.isEmpty ? '0,' : '$t,';
+    } else {
+      final sep = t.contains(',') ? ',' : (t.contains('.') ? '.' : null);
+      if (sep != null && t.split(sep)[1].length >= 2) return;
+      t = t == '0' ? k : '$t$k';
+    }
+    c.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    _alCambiar(c);
+  }
+
+  Widget _campoImporte(TextEditingController c, String label, IconData icono,
+      {bool autofocus = false}) {
+    final cs = Theme.of(context).colorScheme;
+    final activo = identical(_campoActivo, c);
+    return TextField(
+      controller: c,
+      autofocus: autofocus,
+      keyboardType: TextInputType.none,
+      showCursor: true,
+      onTap: () => setState(() => _activo = c),
+      onChanged: (_) => _alCambiar(c),
+      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icono, size: 20),
+        suffixText: '€',
+        isDense: true,
+        filled: true,
+        fillColor: activo ? cs.primary.withValues(alpha: 0.06) : null,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+              color: activo ? cs.primary : cs.outlineVariant, width: activo ? 1.6 : 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: cs.primary, width: 1.6),
+        ),
+      ),
+    );
+  }
+
+  Widget _chipsImporte(List<(String, double)> opciones, TextEditingController c) =>
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (label, v) in opciones)
+          ActionChip(
+            label: Text(label, style: const TextStyle(fontSize: 12)),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() {
+              _activo = c;
+              _ponerImporte(c, v);
+            }),
+          ),
+      ]);
+
+  Widget _teclado() {
+    final cs = Theme.of(context).colorScheme;
+    Widget tecla(String k, {Widget? child}) => Padding(
+          padding: const EdgeInsets.all(3),
+          child: Material(
+            color: k == 'C' || k == 'borrar'
+                ? cs.surfaceContainerHighest
+                : cs.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => _tecla(k),
+              onLongPress: k == 'borrar' ? () => _tecla('C') : null,
+              child: SizedBox(
+                height: 50,
+                child: Center(
+                  child: child ??
+                      Text(k, style: TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w600, color: cs.onSurface)),
+                ),
+              ),
+            ),
+          ),
+        );
+    Widget fila(List<Widget> teclas) =>
+        Row(children: [for (final t in teclas) Expanded(child: t)]);
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      fila([tecla('7'), tecla('8'), tecla('9')]),
+      fila([tecla('4'), tecla('5'), tecla('6')]),
+      fila([tecla('1'), tecla('2'), tecla('3')]),
+      fila([
+        tecla(','),
+        tecla('0'),
+        tecla('borrar', child: Icon(Icons.backspace_outlined, size: 20, color: cs.onSurface)),
+      ]),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: const Text('Método de pago'),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cs.primaryContainer,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                children: [
-                  Text('Total',
-                      style: TextStyle(
-                          fontSize: 12, color: cs.onPrimaryContainer)),
-                  Text(
-                    '${(widget.total + _propina).toStringAsFixed(2)} €',
-                    style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onPrimaryContainer),
-                  ),
-                  if (_propina > 0)
-                    Text('incl. propina ${_propina.toStringAsFixed(2)} €',
-                        style: TextStyle(fontSize: 11, color: cs.onPrimaryContainer.withValues(alpha: 0.7))),
-                ],
-              ),
+    final fmt = NumberFormat.currency(locale: 'es_ES', symbol: '€', decimalDigits: 2);
+    final pantalla = MediaQuery.sizeOf(context);
+    final dosColumnas = pantalla.width >= 760;
+    final mostrarTeclado = _campoPorDefecto != null;
+    final anchoContenido = dosColumnas
+        ? 700.0
+        : (pantalla.width - 32 - 40).clamp(260.0, 380.0);
+    final anchoIzq = dosColumnas && mostrarTeclado ? anchoContenido - 260 : anchoContenido;
+
+    const iconosExtra = {
+      'bizum': Icons.qr_code,
+      'transferencia': Icons.account_balance,
+      'cheque_regalo': Icons.card_giftcard,
+    };
+    final metodos = <(String, String, IconData)>[
+      ('efectivo', 'Efectivo', Icons.payments_outlined),
+      ('tarjeta', 'Tarjeta', Icons.credit_card),
+      ('mixto', 'Mixto', Icons.swap_horiz),
+      ('split', 'Dividir', Icons.group_outlined),
+      ('terminal', 'Terminal', Icons.credit_score),
+      for (final m in _metodosExtra) (m.id, m.label, iconosExtra[m.id] ?? Icons.payment),
+    ];
+
+    final izquierda = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // ── Total ──────────────────────────────────────────────────────────
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: cs.primary.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: cs.primary.withValues(alpha: 0.25)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Total a cobrar',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                if (_propina > 0)
+                  Text('${fmt.format(widget.total)} + ${fmt.format(_propina)} propina',
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+              ]),
             ),
-            // ── Propina ──────────────────────────────────────────────────────
-            if (widget.mostrarPropina) ...[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _propinaCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                textInputAction: TextInputAction.done,
-                onChanged: (v) => setState(() => _propina = double.tryParse(v.replaceAll(',', '.')) ?? 0),
-                decoration: const InputDecoration(
-                  labelText: 'Propina (opcional)',
-                  prefixIcon: Icon(Icons.volunteer_activism),
-                  suffixText: '€',
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Wrap(spacing: 6, children: [1.0, 2.0, 5.0].map((v) =>
-                ActionChip(
-                  label: Text('$v €', style: const TextStyle(fontSize: 11)),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() { _propina = v; _propinaCtrl.text = v.toString(); }),
-                )).toList()),
-            ],
-            const SizedBox(height: 12),
-            // ── Métodos principales ───────────────────────────────────────────
-            Row(
-              children: [
-                Expanded(child: _PagoChip(
-                    label: 'Efectivo',
-                    icon: Icons.payments_outlined,
-                    selected: _metodo == 'efectivo',
-                    onTap: () => setState(() => _metodo = 'efectivo'))),
-                const SizedBox(width: 8),
-                Expanded(child: _PagoChip(
-                    label: 'Tarjeta',
-                    icon: Icons.credit_card,
-                    selected: _metodo == 'tarjeta',
-                    onTap: () => setState(() => _metodo = 'tarjeta'))),
-                const SizedBox(width: 8),
-                Expanded(child: _PagoChip(
-                    label: 'Mixto',
-                    icon: Icons.swap_horiz,
-                    selected: _metodo == 'mixto',
-                    onTap: () => setState(() => _metodo = 'mixto'))),
-                const SizedBox(width: 8),
-                Expanded(child: _PagoChip(
-                    label: 'Split',
-                    icon: Icons.group,
-                    selected: _metodo == 'split',
-                    onTap: () => setState(() => _metodo = 'split'))),
-                const SizedBox(width: 8),
-                Expanded(child: _PagoChip(
-                    label: 'Terminal',
-                    icon: Icons.credit_score,
-                    selected: _metodo == 'terminal',
-                    onTap: () => setState(() {
-                      _metodo = 'terminal';
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(fmt.format(_totalFinal),
+                  style: TextStyle(
+                      fontSize: 28, fontWeight: FontWeight.w800, color: cs.primary)),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        // ── Método de pago ─────────────────────────────────────────────────
+        Builder(builder: (_) {
+          // AlertDialog mide el ancho intrínseco: aquí no vale LayoutBuilder.
+          final porFila = anchoIzq >= 400 ? 5 : 3;
+          final ancho = ((anchoIzq - (porFila - 1) * 8) / porFila).floorToDouble();
+          return Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final (id, label, icono) in metodos)
+              SizedBox(
+                width: ancho,
+                child: _PagoChip(
+                  label: label,
+                  icon: icono,
+                  selected: _metodo == id,
+                  onTap: () => setState(() {
+                    _metodo = id;
+                    _activo = null;
+                    if (id == 'terminal') {
                       _terminalEstado = '';
                       _terminalError = null;
-                    }))),
-              ],
+                    }
+                  }),
+                ),
+              ),
+          ]);
+        }),
+        const SizedBox(height: 14),
+        if (_metodo == 'efectivo') ...[
+          _campoImporte(_entregaCtrl, 'Entrega el cliente', Icons.payments_outlined),
+          const SizedBox(height: 6),
+          _chipsImporte([
+            ('Exacto', _totalFinal),
+            ('5 €', 5), ('10 €', 10), ('20 €', 20), ('50 €', 50),
+          ], _entregaCtrl),
+          if (_cambio > 0) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF2F8F6B).withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(children: [
+                const Expanded(
+                  child: Text('Cambio a devolver',
+                      style: TextStyle(color: Color(0xFF1F6B4F), fontWeight: FontWeight.w600)),
+                ),
+                Text(fmt.format(_cambio),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, color: Color(0xFF1F6B4F), fontSize: 20)),
+              ]),
             ),
-            // ── Métodos extra (Bizum, Transferencia…) ────────────────────────
-            if (_metodosExtra.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 6, children: _metodosExtra.map((m) {
-                final icons = {
-                  'bizum': Icons.qr_code,
-                  'transferencia': Icons.account_balance,
-                  'cheque_regalo': Icons.card_giftcard,
-                };
-                return _PagoChip(
-                  label: '${m.emoji} ${m.label}',
-                  icon: icons[m.id] ?? Icons.payment,
-                  selected: _metodo == m.id,
-                  onTap: () => setState(() => _metodo = m.id),
-                );
-              }).toList()),
-            ],
-            const SizedBox(height: 16),
-            if (_metodo == 'efectivo') ...[
-              TextField(
-                controller: _entregaCtrl,
-                keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Entrega del cliente (€)',
-                  prefixIcon: Icon(Icons.payments_outlined),
-                ),
-                onChanged: _calcularCambio,
-              ),
-              if (_cambio > 0) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.green.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Cambio',
-                          style:
-                          TextStyle(color: Colors.green.shade800)),
-                      Text(
-                        '${_cambio.toStringAsFixed(2)} €',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: Colors.green.shade800,
-                            fontSize: 18),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-            if (_metodo == 'mixto') ...[
-              // Campo efectivo
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _efectivoMixtoCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Efectivo (€)',
-                        prefixIcon: Icon(Icons.payments_outlined),
-                        isDense: true,
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Tooltip(
-                    message: 'Rellenar con el resto',
-                    child: IconButton(
-                      icon: const Icon(Icons.arrow_downward, size: 18),
-                      onPressed: _autoRellenarEfectivo,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.grey.shade200,
-                        padding: const EdgeInsets.all(6),
-                        minimumSize: const Size(32, 32),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              // Campo tarjeta
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _tarjetaMixtoCtrl,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(
-                        labelText: 'Tarjeta (€)',
-                        prefixIcon: Icon(Icons.credit_card),
-                        isDense: true,
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Tooltip(
-                    message: 'Rellenar con el resto',
-                    child: IconButton(
-                      icon: const Icon(Icons.arrow_downward, size: 18),
-                      onPressed: _autoRellenarTarjeta,
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.grey.shade200,
-                        padding: const EdgeInsets.all(6),
-                        minimumSize: const Size(32, 32),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              // Indicador en tiempo real
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: _restoMixto.abs() < 0.01
-                      ? Colors.green.shade50
-                      : Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: _restoMixto.abs() < 0.01
-                        ? Colors.green.shade300
-                        : Colors.orange.shade300,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _restoMixto.abs() < 0.01
-                          ? Icons.check_circle
-                          : Icons.info_outline,
-                      size: 16,
-                      color: _restoMixto.abs() < 0.01
-                          ? Colors.green.shade700
-                          : Colors.orange.shade700,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _restoMixto.abs() < 0.01
-                          ? Text(
-                              'Pago completo ✓  '
-                              '${_efectivoMixto.toStringAsFixed(2)} € efectivo + '
-                              '${_tarjetaMixto.toStringAsFixed(2)} € tarjeta',
-                              style: TextStyle(
-                                  fontSize: 12, color: Colors.green.shade700),
-                            )
-                          : Text(
-                              _restoMixto > 0
-                                  ? 'Falta ${_restoMixto.toStringAsFixed(2)} € por asignar'
-                                  : 'Exceso de ${(-_restoMixto).toStringAsFixed(2)} €',
-                              style: TextStyle(
-                                  fontSize: 12, color: Colors.orange.shade700),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (_metodo == 'tarjeta') ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(Icons.info_outline, size: 16, color: cs.primary),
-                  const SizedBox(width: 6),
-                  Text('Cobro por datáfono',
-                      style: TextStyle(fontSize: 13, color: cs.primary)),
-                ],
-              ),
-            ],
-            if (_metodo == 'split') ...[
-              const SizedBox(height: 12),
-              Row(children: [
-                const Text('Personas:', style: TextStyle(fontSize: 13)),
-                const SizedBox(width: 8),
-                ...[2, 3, 4, 5, 6].map((n) => Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
+          ],
+        ],
+        if (_metodo == 'mixto') ...[
+          Row(children: [
+            Expanded(child: _campoImporte(_efectivoMixtoCtrl, 'Efectivo', Icons.payments_outlined)),
+            IconButton(
+              tooltip: 'Poner el resto',
+              icon: const Icon(Icons.south, size: 18),
+              onPressed: _autoRellenarEfectivo,
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: _campoImporte(_tarjetaMixtoCtrl, 'Tarjeta', Icons.credit_card)),
+            IconButton(
+              tooltip: 'Poner el resto',
+              icon: const Icon(Icons.south, size: 18),
+              onPressed: _autoRellenarTarjeta,
+            ),
+          ]),
+          const SizedBox(height: 8),
+          _estadoReparto(
+            ok: _restoMixto.abs() < 0.01,
+            texto: _restoMixto.abs() < 0.01
+                ? '${fmt.format(_efectivoMixto)} efectivo + ${fmt.format(_tarjetaMixto)} tarjeta'
+                : _restoMixto > 0
+                    ? 'Faltan ${fmt.format(_restoMixto)} por asignar'
+                    : 'Sobran ${fmt.format(-_restoMixto)}',
+          ),
+        ],
+        if (_metodo == 'tarjeta')
+          Row(children: [
+            Icon(Icons.info_outline, size: 16, color: cs.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('Cobra ${fmt.format(_totalFinal)} en el datáfono y confirma.',
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+            ),
+          ]),
+        if (_metodosExtra.any((m) => m.id == _metodo))
+          Row(children: [
+            Icon(Icons.info_outline, size: 16, color: cs.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('Comprueba que has recibido ${fmt.format(_totalFinal)} y confirma.',
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+            ),
+          ]),
+        if (_metodo == 'split') ...[
+          Row(children: [
+            Text('Personas', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(spacing: 6, children: [
+                for (final n in [2, 3, 4, 5, 6])
+                  ChoiceChip(
                     label: Text('$n'),
                     selected: _splitPersonas == n,
-                    onSelected: (_) => _setSplitPersonas(n),
-                    selectedColor: cs.primaryContainer,
-                    labelStyle: TextStyle(
-                      color: _splitPersonas == n ? cs.onPrimaryContainer : null,
-                      fontWeight: _splitPersonas == n ? FontWeight.bold : null,
-                    ),
                     visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _setSplitPersonas(n),
                   ),
-                )),
               ]),
-              const SizedBox(height: 10),
-              ...List.generate(_splitPersonas, (i) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(children: [
-                  Container(
-                    width: 28, height: 28,
-                    decoration: BoxDecoration(
-                      color: cs.primaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text('${i + 1}', style: TextStyle(fontWeight: FontWeight.bold, color: cs.onPrimaryContainer, fontSize: 12)),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _splitCtrls[i],
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      textInputAction: TextInputAction.done,
-                      onChanged: (_) => setState(() {}),
-                      decoration: InputDecoration(
-                        labelText: 'Persona ${i + 1} (€)',
-                        isDense: true,
-                        prefixIcon: const Icon(Icons.person_outline, size: 18),
-                      ),
-                    ),
-                  ),
-                ]),
-              )),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: (_totalSplit - _totalFinal).abs() < 0.01
-                      ? Colors.green.shade50 : Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: (_totalSplit - _totalFinal).abs() < 0.01
-                        ? Colors.green.shade300 : Colors.orange.shade300,
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      (_totalSplit - _totalFinal).abs() < 0.01
-                          ? '✓ Suma correcta'
-                          : 'Falta ${(_totalFinal - _totalSplit).toStringAsFixed(2)} € por repartir',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: (_totalSplit - _totalFinal).abs() < 0.01
-                            ? Colors.green.shade700 : Colors.orange.shade700,
-                      ),
-                    ),
-                    Text('${_totalSplit.toStringAsFixed(2)} / ${_totalFinal.toStringAsFixed(2)} €',
-                        style: const TextStyle(fontSize: 12)),
-                  ],
-                ),
-              ),
-            ],
-            if (_metodo == 'terminal') ...[
-              const SizedBox(height: 16),
-              _UiTerminalFisica(
-                total: _totalFinal,
-                estado: _terminalEstado,
-                error: _terminalError,
-                procesando: _terminalProcesando,
-                onIniciarCobro: _iniciarCobroTerminal,
-                onConfirmarManual: () => setState(() => _terminalEstado = 'exito'),
-                onRechazar: () => setState(() { _terminalEstado = 'error'; _terminalError = 'Pago rechazado'; }),
-              ),
-            ],
-          ],
+            ),
+          ]),
+          const SizedBox(height: 10),
+          for (var i = 0; i < _splitPersonas; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _campoImporte(_splitCtrls[i], 'Persona ${i + 1}', Icons.person_outline),
+            ),
+          _estadoReparto(
+            ok: (_totalSplit - _totalFinal).abs() < 0.01,
+            texto: (_totalSplit - _totalFinal).abs() < 0.01
+                ? 'La suma cuadra: ${fmt.format(_totalSplit)}'
+                : 'Faltan ${fmt.format(_totalFinal - _totalSplit)} por repartir',
+          ),
+        ],
+        if (_metodo == 'terminal')
+          _UiTerminalFisica(
+            total: _totalFinal,
+            estado: _terminalEstado,
+            error: _terminalError,
+            procesando: _terminalProcesando,
+            onIniciarCobro: _iniciarCobroTerminal,
+            onConfirmarManual: () => setState(() => _terminalEstado = 'exito'),
+            onRechazar: () => setState(() { _terminalEstado = 'error'; _terminalError = 'Pago rechazado'; }),
+          ),
+        // ── Propina ─────────────────────────────────────────────────────────
+        if (widget.mostrarPropina) ...[
+          const SizedBox(height: 14),
+          _campoImporte(_propinaCtrl, 'Propina (opcional)', Icons.volunteer_activism_outlined),
+          const SizedBox(height: 6),
+          _chipsImporte([('Sin propina', 0), ('1 €', 1), ('2 €', 2), ('5 €', 5)], _propinaCtrl),
+        ],
+      ],
+    );
+
+    return AlertDialog(
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      titlePadding: const EdgeInsets.fromLTRB(20, 14, 8, 0),
+      contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+      title: Row(children: [
+        const Expanded(
+          child: Text('Cobrar', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
         ),
+        IconButton(
+          tooltip: 'Cancelar',
+          icon: const Icon(Icons.close),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ]),
+      content: SizedBox(
+        width: anchoContenido,
+        child: dosColumnas
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: izquierda),
+                if (mostrarTeclado) ...[
+                  const SizedBox(width: 20),
+                  SizedBox(width: 240, child: _teclado()),
+                ],
+              ])
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                izquierda,
+                if (mostrarTeclado) ...[
+                  const SizedBox(height: 12),
+                  _teclado(),
+                ],
+              ]),
       ),
       actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar')),
-        FilledButton(
-          onPressed: _metodo == 'terminal' && _terminalEstado != 'exito' ? null : () {
-            double efectivo = 0, tarjeta = 0;
-            if (_metodo == 'efectivo') {
-              efectivo = _totalFinal;
-            } else if (_metodo == 'tarjeta') {
-              tarjeta = _totalFinal;
-            } else if (_metodo == 'terminal') {
-              tarjeta = _totalFinal;
-            } else if (_metodo == 'split') {
-              if ((_totalSplit - _totalFinal).abs() > 0.01) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Los importes del split no suman el total')),
-                );
-                return;
-              }
-              efectivo = _totalFinal;
-            } else {
-              efectivo = double.tryParse(
-                  _efectivoMixtoCtrl.text.replaceAll(',', '.')) ??
-                  0;
-              tarjeta = double.tryParse(
-                  _tarjetaMixtoCtrl.text.replaceAll(',', '.')) ??
-                  0;
-              if ((efectivo + tarjeta - _totalFinal).abs() > 0.01) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                      content: Text('Los importes no suman el total')),
-                );
-                return;
-              }
-            }
-            Navigator.pop(context, {
-              'metodo': _metodo,
-              'importe_efectivo': efectivo,
-              'importe_tarjeta': tarjeta,
-              'propina': _propina,
-              'total_final': _totalFinal,
-              if (_metodo == 'split') ...{
-                'split_personas': _splitPersonas,
-                'split_importes': _splitCtrls.map((c) => double.tryParse(c.text.replaceAll(',', '.')) ?? 0.0).toList(),
-              },
-              // Métodos extra (Bizum, Transferencia, etc.)
-              if (_metodosExtra.any((m) => m.id == _metodo))
-                'importes': <String, double>{_metodo: _totalFinal},
-            });
-          },
-          child: Text('Confirmar cobro ${_totalFinal.toStringAsFixed(2)} €'),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: FilledButton(
+            onPressed: _metodo == 'terminal' && _terminalEstado != 'exito' ? null : _confirmar,
+            child: Text('Cobrar ${fmt.format(_totalFinal)}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
         ),
       ],
     );
+  }
+
+  Widget _estadoReparto({required bool ok, required String texto}) {
+    final color = ok ? const Color(0xFF1F6B4F) : const Color(0xFF9A6A12);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(children: [
+        Icon(ok ? Icons.check_circle : Icons.info_outline, size: 16, color: color),
+        const SizedBox(width: 8),
+        Expanded(child: Text(texto, style: TextStyle(fontSize: 12, color: color))),
+      ]),
+    );
+  }
+
+  void _confirmar() {
+    double efectivo = 0, tarjeta = 0;
+    if (_metodo == 'efectivo') {
+      efectivo = _totalFinal;
+    } else if (_metodo == 'tarjeta' || _metodo == 'terminal') {
+      tarjeta = _totalFinal;
+    } else if (_metodo == 'split') {
+      if ((_totalSplit - _totalFinal).abs() > 0.01) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Los importes por persona no suman el total')),
+        );
+        return;
+      }
+      efectivo = _totalFinal;
+    } else if (_metodo == 'mixto') {
+      efectivo = _efectivoMixto;
+      tarjeta = _tarjetaMixto;
+      if ((efectivo + tarjeta - _totalFinal).abs() > 0.01) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Efectivo + tarjeta no suman el total')),
+        );
+        return;
+      }
+    }
+    Navigator.pop(context, {
+      'metodo': _metodo,
+      'importe_efectivo': efectivo,
+      'importe_tarjeta': tarjeta,
+      'propina': _propina,
+      'total_final': _totalFinal,
+      if (_metodo == 'split') ...{
+        'split_personas': _splitPersonas,
+        'split_importes': _splitCtrls.map((c) => _num(c.text)).toList(),
+      },
+      // Métodos extra (Bizum, Transferencia, etc.)
+      if (_metodosExtra.any((m) => m.id == _metodo))
+        'importes': <String, double>{_metodo: _totalFinal},
+    });
   }
 }
 
@@ -6811,37 +6816,42 @@ class _PagoChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    // No retorna Expanded: el widget se usa tanto en Row como en Wrap.
-    // El Expanded lo añade el padre cuando sea necesario (call site en Row).
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? cs.primaryContainer : cs.surfaceVariant,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? cs.primary : Colors.transparent,
-            width: selected ? 1.5 : 0,
-          ),
+    final color = selected ? cs.primary : cs.onSurfaceVariant;
+    return Material(
+      color: selected ? cs.primary.withValues(alpha: 0.08) : cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected ? cs.primary : cs.outlineVariant,
+          width: selected ? 1.6 : 1,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon,
-                size: 20,
-                color: selected ? cs.primary : cs.onSurfaceVariant),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: selected ? cs.primary : cs.onSurfaceVariant,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22, color: color),
+              const SizedBox(height: 4),
+              // Una sola línea: antes se partía en "Efectiv-o", "Termin-al".
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: color,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -8492,43 +8502,6 @@ class _TemaToggleBtn extends StatelessWidget {
 }
 
 // ── Botón de icono compacto para acciones de comanda ─────────────────────────
-class _AccionIconBtn extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool enabled;
-
-  const _AccionIconBtn({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.enabled = true,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tema = _TpvRootTemaScope.of(context);
-    final color = enabled ? tema.textoMuted : tema.textoMuted.withValues(alpha: 0.3);
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          width: 32,
-          height: 28,
-          decoration: BoxDecoration(
-            color: tema.superficie,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: tema.borde),
-          ),
-          child: Icon(icon, size: 15, color: color),
-        ),
-      ),
-    );
-  }
-}
-
 class _BotonAccion extends StatelessWidget {
   final IconData icon;
   final String label;

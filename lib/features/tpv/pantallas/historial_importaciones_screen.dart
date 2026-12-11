@@ -71,7 +71,7 @@ class _TarjetaImportacion extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.upload_file, size: 18, color: Color(0xFF1565C0)),
+                const Icon(Icons.upload_file, size: 18, color: Color(0xFF0F5E57)),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(item.nombreFichero,

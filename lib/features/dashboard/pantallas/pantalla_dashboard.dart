@@ -483,7 +483,8 @@ class _PantallaDashboardState extends State<PantallaDashboard>
             cuerpo:  'Tienes $count aviso${count == 1 ? '' : 's'} sin leer — toca para ver',
             icono:   Icons.notifications_active_rounded,
             color:   const Color(0xFF3B82F6),
-            persistente: true,
+            // No persistente: un aviso fijo tapaba los diálogos del TPV.
+            persistente: false,
           );
         });
       }

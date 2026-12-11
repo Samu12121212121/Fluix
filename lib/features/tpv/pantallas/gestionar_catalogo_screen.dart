@@ -391,7 +391,7 @@ class _ProductoItem extends StatelessWidget {
                         style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 13,
-                            color: Color(0xFF1565C0))),
+                            color: Color(0xFF0F5E57))),
                     const SizedBox(width: 8),
                     Text('IVA ${iva.toStringAsFixed(0)}%',
                         style: TextStyle(
@@ -696,7 +696,7 @@ class _DialogoEditarProductoState extends State<_DialogoEditarProducto> {
                   label: const Text('Cocina', style: TextStyle(fontSize: 11)),
                   selected: _destino == 'cocina',
                   onSelected: (_) => setState(() => _destino = 'cocina'),
-                  selectedColor: const Color(0xFF1565C0).withValues(alpha: 0.2),
+                  selectedColor: const Color(0xFF0F5E57).withValues(alpha: 0.2),
                   visualDensity: VisualDensity.compact,
                 ),
                 const SizedBox(width: 8),
@@ -715,12 +715,12 @@ class _DialogoEditarProductoState extends State<_DialogoEditarProducto> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: _controlStock
-                      ? const Color(0xFF1565C0).withValues(alpha: 0.05)
+                      ? const Color(0xFF0F5E57).withValues(alpha: 0.05)
                       : Colors.grey[50],
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: _controlStock
-                        ? const Color(0xFF1565C0).withValues(alpha: 0.3)
+                        ? const Color(0xFF0F5E57).withValues(alpha: 0.3)
                         : Colors.grey[300]!,
                   ),
                 ),
@@ -729,7 +729,7 @@ class _DialogoEditarProductoState extends State<_DialogoEditarProducto> {
                   children: [
                     Row(children: [
                       const Icon(Icons.inventory_2_outlined,
-                          size: 16, color: Color(0xFF1565C0)),
+                          size: 16, color: Color(0xFF0F5E57)),
                       const SizedBox(width: 6),
                       const Expanded(
                         child: Text('Control de stock',
@@ -738,7 +738,7 @@ class _DialogoEditarProductoState extends State<_DialogoEditarProducto> {
                       ),
                       Switch(
                         value: _controlStock,
-                        activeColor: const Color(0xFF1565C0),
+                        activeColor: const Color(0xFF0F5E57),
                         onChanged: (v) => setState(() => _controlStock = v),
                       ),
                     ]),
@@ -1026,8 +1026,8 @@ class _AlertaItem extends StatelessWidget {
             icon: const Icon(Icons.edit_outlined, size: 14),
             label: const Text('Ajustar', style: TextStyle(fontSize: 12)),
             style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF1565C0),
-              side: const BorderSide(color: Color(0xFF1565C0)),
+              foregroundColor: const Color(0xFF0F5E57),
+              side: const BorderSide(color: Color(0xFF0F5E57)),
               padding:
                   const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               visualDensity: VisualDensity.compact,
@@ -1065,7 +1065,7 @@ class _AlertaItem extends StatelessWidget {
               Navigator.pop(context, v);
             },
             style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF1565C0)),
+                backgroundColor: const Color(0xFF0F5E57)),
             child: const Text('Guardar'),
           ),
         ],

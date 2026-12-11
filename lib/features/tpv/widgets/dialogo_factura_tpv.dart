@@ -21,7 +21,7 @@ class DialogoFacturaTpv {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Row(children: [
-          Icon(Icons.receipt_long, color: Color(0xFF1565C0)),
+          Icon(Icons.receipt_long, color: Color(0xFF0F5E57)),
           SizedBox(width: 10),
           Text('¿Generar factura?', style: TextStyle(fontSize: 17)),
         ]),
@@ -36,7 +36,7 @@ class DialogoFacturaTpv {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1565C0)),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F5E57)),
             child: const Text('Sí, generar factura'),
           ),
         ],
@@ -173,7 +173,7 @@ class _FormularioFacturaDialogState extends State<_FormularioFacturaDialog> {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: const Row(children: [
-        Icon(Icons.receipt_long, color: Color(0xFF1565C0)),
+        Icon(Icons.receipt_long, color: Color(0xFF0F5E57)),
         SizedBox(width: 10),
         Text('Datos de la factura', style: TextStyle(fontSize: 17)),
       ]),
@@ -186,19 +186,19 @@ class _FormularioFacturaDialogState extends State<_FormularioFacturaDialog> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF0F7FF),
+                  color: const Color(0xFFEAF4F2),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(children: [
-                  const Icon(Icons.point_of_sale, size: 16, color: Color(0xFF1565C0)),
+                  const Icon(Icons.point_of_sale, size: 16, color: Color(0xFF0F5E57)),
                   const SizedBox(width: 8),
-                  Text(
-                    'Ticket #${widget.pedido.numeroTicket}  ·  ${widget.pedido.total.toStringAsFixed(2)} €  ·  ${widget.pedido.metodoPago.name}',
+                  Expanded(child: Text(
+                    'Ticket #${widget.pedido.numeroTicket}  ·  ${widget.pedido.total.toStringAsFixed(2).replaceAll('.', ',')} €  ·  ${widget.pedido.metodoPago.name}',
                     style: const TextStyle(
                         fontSize: 12,
-                        color: Color(0xFF1565C0),
+                        color: Color(0xFF0F5E57),
                         fontWeight: FontWeight.w600),
-                  ),
+                  )),
                 ]),
               ),
               const SizedBox(height: 16),
@@ -291,7 +291,7 @@ class _FormularioFacturaDialogState extends State<_FormularioFacturaDialog> {
                       strokeWidth: 2, color: Colors.white))
               : const Icon(Icons.receipt_long, size: 16),
           label: Text(_generando ? 'Generando…' : 'Generar factura'),
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1565C0)),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F5E57)),
         ),
       ],
     );
@@ -396,9 +396,10 @@ class _DialogoFacturaGeneradaState extends State<_DialogoFacturaGenerada> {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+      scrollable: true,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Row(children: [
-          Icon(Icons.email_outlined, color: Color(0xFF1565C0)),
+          Icon(Icons.email_outlined, color: Color(0xFF0F5E57)),
           SizedBox(width: 10),
           Text('¿A qué email enviamos?', style: TextStyle(fontSize: 16)),
         ]),
@@ -425,7 +426,7 @@ class _DialogoFacturaGeneradaState extends State<_DialogoFacturaGenerada> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF1565C0)),
+                backgroundColor: const Color(0xFF0F5E57)),
             onPressed: () {
               final email = ctrl.text.trim();
               if (_esEmailValido(email)) {
@@ -454,7 +455,7 @@ class _DialogoFacturaGeneradaState extends State<_DialogoFacturaGenerada> {
   @override
   Widget build(BuildContext context) {
     final f = widget.factura;
-    const primario = Color(0xFF1565C0);
+    const primario = Color(0xFF0F5E57);
     const fondo = Color(0xFFF5F7FA);
 
     return Dialog(

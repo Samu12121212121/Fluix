@@ -140,7 +140,7 @@ class _TpvSelectorNegocioScreenState extends State<TpvSelectorNegocioScreen> {
     switch (tipo) {
       case 'peluqueria_estetica': return const Color(0xFF7B1FA2);
       case 'tienda':              return const Color(0xFF2E7D32);
-      default:                    return const Color(0xFF1565C0);
+      default:                    return const Color(0xFF0F5E57);
     }
   }
 
@@ -150,17 +150,17 @@ class _TpvSelectorNegocioScreenState extends State<TpvSelectorNegocioScreen> {
         children: [
           // ── Banner explicativo ────────────────────────────────────────────
           Container(
-            color: const Color(0xFF0D47A1).withValues(alpha: 0.08),
+            color: const Color(0xFF0F5E57).withValues(alpha: 0.08),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
               children: [
-                const Icon(Icons.info_outline, size: 18, color: Color(0xFF0D47A1)),
+                const Icon(Icons.info_outline, size: 18, color: Color(0xFF0F5E57)),
                 const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
                     'Selecciona un negocio para acceder a su TPV como propietario. '
                     'Puedes visualizar y operar cualquier vista del TPV.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF0D47A1)),
+                    style: TextStyle(fontSize: 12, color: Color(0xFF0F5E57)),
                   ),
                 ),
               ],
@@ -574,7 +574,7 @@ class _TarjetaTpvBase extends StatelessWidget {
       elevation: 3,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFF1565C0), width: 2),
+        side: const BorderSide(color: Color(0xFF0F5E57), width: 2),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
@@ -587,13 +587,13 @@ class _TarjetaTpvBase extends StatelessWidget {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1565C0).withValues(alpha: 0.12),
+                  color: const Color(0xFF0F5E57).withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                      color: const Color(0xFF1565C0).withValues(alpha: 0.4)),
+                      color: const Color(0xFF0F5E57).withValues(alpha: 0.4)),
                 ),
                 child: const Icon(Icons.store,
-                    color: Color(0xFF1565C0), size: 28),
+                    color: Color(0xFF0F5E57), size: 28),
               ),
               const SizedBox(width: 14),
               const Expanded(
@@ -604,7 +604,7 @@ class _TarjetaTpvBase extends StatelessWidget {
                         style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 15,
-                            color: Color(0xFF1565C0))),
+                            color: Color(0xFF0F5E57))),
                     SizedBox(height: 2),
                     Text('Catálogo estándar de la aplicación',
                         style: TextStyle(fontSize: 12, color: Colors.grey)),
@@ -612,12 +612,12 @@ class _TarjetaTpvBase extends StatelessWidget {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.star, size: 11, color: Color(0xFF1565C0)),
+                        Icon(Icons.star, size: 11, color: Color(0xFF0F5E57)),
                         SizedBox(width: 4),
                         Text('Por defecto',
                             style: TextStyle(
                                 fontSize: 10,
-                                color: Color(0xFF1565C0),
+                                color: Color(0xFF0F5E57),
                                 fontWeight: FontWeight.w600)),
                       ],
                     ),
@@ -627,7 +627,7 @@ class _TarjetaTpvBase extends StatelessWidget {
               FilledButton.icon(
                 onPressed: lanzando ? null : onTap,
                 style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF1565C0),
+                  backgroundColor: const Color(0xFF0F5E57),
                   foregroundColor: Colors.white,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

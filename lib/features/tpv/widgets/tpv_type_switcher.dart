@@ -47,17 +47,17 @@ class TpvTypeSwitcher extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(t['icono'] as IconData, size: 18,
-                      color: esActual ? const Color(0xFF1565C0) : null),
+                      color: esActual ? const Color(0xFF0F5E57) : null),
                   const SizedBox(width: 10),
                   Text(t['label'] as String,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: esActual ? FontWeight.w700 : FontWeight.normal,
-                        color: esActual ? const Color(0xFF1565C0) : null,
+                        color: esActual ? const Color(0xFF0F5E57) : null,
                       )),
                   if (esActual) ...[
                     const Spacer(),
-                    const Icon(Icons.check, size: 16, color: Color(0xFF1565C0)),
+                    const Icon(Icons.check, size: 16, color: Color(0xFF0F5E57)),
                   ],
                 ],
               ),

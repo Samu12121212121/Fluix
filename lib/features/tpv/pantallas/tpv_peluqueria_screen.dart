@@ -9576,7 +9576,7 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
 
   static Color _colorMetodo(String id) => switch (id) {
     'efectivo'      => const Color(0xFF2E7D32),
-    'tarjeta'       => const Color(0xFF1565C0),
+    'tarjeta'       => const Color(0xFF0F5E57),
     'bizum'         => const Color(0xFF7B1FA2),
     'transferencia' => const Color(0xFF00838F),
     'cheque_regalo' => const Color(0xFFF57F17),
@@ -9643,15 +9643,15 @@ class PelCierreDeCajaState extends State<PelCierreDeCaja> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF1565C0).withValues(alpha: 0.07),
+        color: const Color(0xFF0F5E57).withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFF1565C0).withValues(alpha: 0.3)),
+        border: Border.all(color: const Color(0xFF0F5E57).withValues(alpha: 0.3)),
       ),
       child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
         Text(fmt2.format(valor),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800,
-                color: Color(0xFF1565C0))),
+                color: Color(0xFF0F5E57))),
       ]),
     );
   }

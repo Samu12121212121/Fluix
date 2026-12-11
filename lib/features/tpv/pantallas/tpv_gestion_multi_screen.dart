@@ -38,7 +38,7 @@ class TpvGestionMultiScreen extends StatelessWidget {
                     icon: const Icon(Icons.add, size: 18),
                     label: const Text('Nuevo TPV'),
                     style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF1565C0)),
+                        foregroundColor: const Color(0xFF0F5E57)),
                   ),
                 ],
               ),
@@ -169,11 +169,11 @@ class _TarjetaTpvBase extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1565C0).withValues(alpha: 0.12),
+                        color: const Color(0xFF0F5E57).withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Icon(Icons.store,
-                          color: Color(0xFF1565C0), size: 28),
+                          color: Color(0xFF0F5E57), size: 28),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -195,7 +195,7 @@ class _TarjetaTpvBase extends StatelessWidget {
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
                               color: Colors.white)),
-                      backgroundColor: Color(0xFF1565C0),
+                      backgroundColor: Color(0xFF0F5E57),
                       padding: EdgeInsets.symmetric(horizontal: 6),
                     ),
                   ],
@@ -622,7 +622,7 @@ class _TabCatalogoBase extends StatelessWidget {
                 leading: Switch(
                   value: !oculto,
                   onChanged: (_) => onToggleOculto(d.id),
-                  activeThumbColor: const Color(0xFF1565C0),
+                  activeThumbColor: const Color(0xFF0F5E57),
                 ),
                 title: Text(nombre,
                     style: TextStyle(
@@ -631,7 +631,7 @@ class _TabCatalogoBase extends StatelessWidget {
                         color: oculto ? Colors.grey : null)),
                 subtitle: Text('€${precio.toStringAsFixed(2)}',
                     style: const TextStyle(
-                        color: Color(0xFF1565C0),
+                        color: Color(0xFF0F5E57),
                         fontWeight: FontWeight.w600)),
                 trailing: IconButton(
                   icon: Icon(
@@ -639,7 +639,7 @@ class _TabCatalogoBase extends StatelessWidget {
                         ? Icons.image
                         : Icons.add_photo_alternate_outlined,
                     color: tieneImagenPersonal
-                        ? const Color(0xFF1565C0)
+                        ? const Color(0xFF0F5E57)
                         : Colors.grey,
                     size: 22,
                   ),
@@ -693,7 +693,7 @@ class _TabProductosExtra extends StatelessWidget {
                     icon: const Icon(Icons.add, size: 16),
                     label: const Text('Añadir'),
                     style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF1565C0),
+                        backgroundColor: const Color(0xFF0F5E57),
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 8)),
                   ),
@@ -725,7 +725,7 @@ class _TabProductosExtra extends StatelessWidget {
                               '€${precio.toStringAsFixed(2)}'
                               '${cat.isNotEmpty ? '  ·  $cat' : ''}',
                               style: const TextStyle(
-                                  color: Color(0xFF1565C0),
+                                  color: Color(0xFF0F5E57),
                                   fontWeight: FontWeight.w600),
                             ),
                             trailing: IconButton(
