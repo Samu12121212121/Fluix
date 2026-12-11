@@ -679,58 +679,7 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
           // COLUMNA IZQUIERDA (25%): TICKET / COMANDA ACTIVA
           Expanded(
             flex: 25,
-            child: _ColumnaComandaActiva(
-              empresaId: widget.empresaId,
-              comandaActiva: _comandaActiva,
-              mesaId: _mesaSeleccionadaId,
-              estaOnline: _estaOnline,
-              onActualizarOffline: _actualizarContadorOffline,
-              onAbrirConfig: widget.esAdmin ? () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => ConfiguracionFacturacionTpvScreen(
-                      empresaId: widget.empresaId,
-                      esPropietario: widget.esPropietario))) : null,
-              onComandaActualizada: (comanda) {
-                setState(() => _comandaActiva = comanda);
-                _sincronizarComanda();
-              },
-              onCobrado: () {
-                setState(() {
-                  _mesaSeleccionadaId = null;
-                  _comandaActiva = null;
-                });
-              },
-              onVolverAMesas: () => setState(() {
-                _mesaSeleccionadaId = null;
-                _comandaActiva = null;
-              }),
-              onTransferirComanda: (nuevaMesaId) {
-                setState(() => _mesaSeleccionadaId = nuevaMesaId);
-                _cargarComandaDeMesa(nuevaMesaId);
-              },
-              holdNotifier: _holdNotifier,
-              onEnEspera: () {
-                if (_comandaActiva == null || _comandaActiva!.lineas.isEmpty) return;
-                final lineasMap = _comandaActiva!.lineas.map((l) => {
-                  'productoId': l.productoId,
-                  'nombre': l.nombre,
-                  'precioUnitario': l.precioUnitario,
-                  'cantidad': l.cantidad,
-                  'ivaPorcentaje': l.ivaPorcentaje,
-                  if (l.notas != null) 'notas': l.notas,
-                }).toList();
-                _holdNotifier.guardar(
-                  etiqueta: _mesaSeleccionadaId != null
-                      ? 'Mesa ${_mesaSeleccionadaId!}'
-                      : 'Venta directa',
-                  lineas: lineasMap,
-                  total: _comandaActiva!.total,
-                );
-                setState(() {
-                  _comandaActiva = null;
-                  _mesaSeleccionadaId = null;
-                });
-              },
-            ),
+            child: _columnaComanda(),
           ),
           VerticalDivider(width: 1, thickness: 1, color: _TpvRootTemaScope.of(context).borde),
           // COLUMNA CENTRAL (45%): PLANO DE MESAS
@@ -747,6 +696,7 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
                 await _cargarComandaDeMesa(mesaId);
               },
               mesaSeleccionadaId: _mesaSeleccionadaId,
+              onAccionRapida: _accionRapidaMesa,
             ),
           ),
           VerticalDivider(width: 1, thickness: 1, color: _TpvRootTemaScope.of(context).borde),
@@ -857,6 +807,96 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
     // La comanda vacía solo existe en pantalla: la mesa NO se marca ocupada
     // hasta que tiene algún producto (lo hace _sincronizarComanda).
     setState(() => _comandaActiva = nuevaComanda);
+  }
+
+  /// Panel de la comanda. Se construye también fuera del árbol para lanzar
+  /// sus acciones desde las «acciones rápidas» del plano de mesas.
+  _ColumnaComandaActiva _columnaComanda() => _ColumnaComandaActiva(
+      empresaId: widget.empresaId,
+      comandaActiva: _comandaActiva,
+      mesaId: _mesaSeleccionadaId,
+      estaOnline: _estaOnline,
+      onActualizarOffline: _actualizarContadorOffline,
+      onAbrirConfig: widget.esAdmin ? () => Navigator.push(context, MaterialPageRoute(
+          builder: (_) => ConfiguracionFacturacionTpvScreen(
+              empresaId: widget.empresaId,
+              esPropietario: widget.esPropietario))) : null,
+      onComandaActualizada: (comanda) {
+        setState(() => _comandaActiva = comanda);
+        _sincronizarComanda();
+      },
+      onCobrado: () {
+        setState(() {
+          _mesaSeleccionadaId = null;
+          _comandaActiva = null;
+        });
+      },
+      onVolverAMesas: () => setState(() {
+        _mesaSeleccionadaId = null;
+        _comandaActiva = null;
+      }),
+      onTransferirComanda: (nuevaMesaId) {
+        setState(() => _mesaSeleccionadaId = nuevaMesaId);
+        _cargarComandaDeMesa(nuevaMesaId);
+      },
+      holdNotifier: _holdNotifier,
+      onEnEspera: () {
+        if (_comandaActiva == null || _comandaActiva!.lineas.isEmpty) return;
+        final lineasMap = _comandaActiva!.lineas.map((l) => {
+          'productoId': l.productoId,
+          'nombre': l.nombre,
+          'precioUnitario': l.precioUnitario,
+          'cantidad': l.cantidad,
+          'ivaPorcentaje': l.ivaPorcentaje,
+          if (l.notas != null) 'notas': l.notas,
+        }).toList();
+        _holdNotifier.guardar(
+          etiqueta: _mesaSeleccionadaId != null
+              ? 'Mesa ${_mesaSeleccionadaId!}'
+              : 'Venta directa',
+          lineas: lineasMap,
+          total: _comandaActiva!.total,
+        );
+        setState(() {
+          _comandaActiva = null;
+          _mesaSeleccionadaId = null;
+        });
+      },
+    );
+
+  void _accionRapidaMesa(BuildContext ctx, String accion) {
+    final col = _columnaComanda();
+    final lineas = _comandaActiva?.lineas ?? const <LineaComanda>[];
+    final unidades = lineas.fold<int>(0, (s, l) => s + l.cantidad);
+    void aviso(String m) => ScaffoldMessenger.of(ctx).showSnackBar(
+        SnackBar(content: Text(m), duration: const Duration(seconds: 2)));
+    if (_mesaSeleccionadaId == null) {
+      aviso('Primero toca una mesa en el plano');
+      return;
+    }
+    switch (accion) {
+      case 'unir':
+        col._fusionarConMesa(ctx);
+      case 'dividir':
+        if (unidades < 2) {
+          aviso('Para dividir, la mesa necesita al menos 2 productos');
+        } else {
+          _mostrarDividirComanda(ctx, widget.empresaId, _mesaSeleccionadaId!,
+              _comandaActiva!, col.onComandaActualizada);
+        }
+      case 'descuento':
+        if (lineas.isEmpty) {
+          aviso('La mesa no tiene productos');
+        } else {
+          col._aplicarDescuento(ctx);
+        }
+      case 'trasladar':
+        if (lineas.isEmpty) {
+          aviso('La mesa no tiene productos que trasladar');
+        } else {
+          col._transferirComanda(ctx);
+        }
+    }
   }
 
   Future<void> _sincronizarComanda() async {
@@ -1470,6 +1510,7 @@ class _ColumnaListaMesas extends StatefulWidget {
   final ValueChanged<String> onZonaChanged;
   final ValueChanged<String> onMesaSeleccionada;
   final String? mesaSeleccionadaId;
+  final void Function(BuildContext ctx, String accion)? onAccionRapida;
 
   const _ColumnaListaMesas({
     required this.empresaId,
@@ -1479,6 +1520,7 @@ class _ColumnaListaMesas extends StatefulWidget {
     required this.onZonaChanged,
     required this.onMesaSeleccionada,
     this.mesaSeleccionadaId,
+    this.onAccionRapida,
   });
 
   @override
@@ -1682,28 +1724,28 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
                                   icon: Icons.merge_type,
                                   label: 'Unir mesas',
                                   enabled: hasMesa,
-                                  onTap: hasMesa ? () => _mostrarMenuContextualMesa(context, mesasFiltradas.firstWhere((m) => m.id == widget.mesaSeleccionadaId, orElse: () => mesasFiltradas.first), widget.empresaId) : null,
+                                  onTap: () => widget.onAccionRapida?.call(context, 'unir'),
                                 ),
                                 const SizedBox(width: 10),
                                 _AccionRapida(
                                   icon: Icons.call_split,
                                   label: 'Dividir',
                                   enabled: hasMesa,
-                                  onTap: hasMesa ? () {} : null,
+                                  onTap: () => widget.onAccionRapida?.call(context, 'dividir'),
                                 ),
                                 const SizedBox(width: 10),
                                 _AccionRapida(
                                   icon: Icons.discount_outlined,
                                   label: 'Descuento',
                                   enabled: hasMesa,
-                                  onTap: hasMesa ? () {} : null,
+                                  onTap: () => widget.onAccionRapida?.call(context, 'descuento'),
                                 ),
                                 const SizedBox(width: 10),
                                 _AccionRapida(
                                   icon: Icons.swap_horiz,
                                   label: 'Trasladar',
                                   enabled: hasMesa,
-                                  onTap: hasMesa ? () {} : null,
+                                  onTap: () => widget.onAccionRapida?.call(context, 'trasladar'),
                                 ),
                               ]),
                             ]),
@@ -2453,6 +2495,8 @@ class _ColumnaComandaActiva extends StatelessWidget {
                           final t = _TpvRootTemaScope.of(ctx2);
                           final hayLineas = comandaActiva != null && comandaActiva!.lineas.isNotEmpty;
                           final variasLineas = comandaActiva != null && comandaActiva!.lineas.length > 1;
+                          final variasUnidades = comandaActiva != null &&
+                              comandaActiva!.lineas.fold<int>(0, (s, l) => s + l.cantidad) > 1;
                           PopupMenuItem<String> item(String v, IconData ic, String txt, {bool on = true}) =>
                               PopupMenuItem(value: v, enabled: on, child: Row(children: [
                                 Icon(ic, size: 16, color: on ? t.textoMuted : t.textoMuted.withValues(alpha: 0.4)),
@@ -2465,7 +2509,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                             item('libre', Icons.add_circle_outline, 'Producto libre'),
                             item('descuento', Icons.discount_outlined, 'Aplicar descuento', on: hayLineas),
                             const PopupMenuDivider(),
-                            item('dividir', Icons.call_split, 'Dividir comanda', on: variasLineas),
+                            item('dividir', Icons.call_split, 'Dividir comanda', on: variasUnidades),
                             item('parcial', Icons.receipt_outlined, 'Pago parcial', on: variasLineas),
                             item('transferir', Icons.swap_horiz, 'Trasladar a otra mesa', on: hayLineas),
                             item('fusionar', Icons.merge_type, 'Juntar con otra mesa'),
@@ -2779,12 +2823,13 @@ class _ColumnaComandaActiva extends StatelessWidget {
                   _miniAccion(Icons.note_add_outlined, 'Nota', tema,
                       onTap: () => _agregarNotaGeneral(context)),
                   _miniAccion(Icons.call_split, 'Dividir', tema,
-                      enabled: (comandaActiva?.lineas.length ?? 0) > 1,
-                      onTap: comandaActiva != null && comandaActiva!.lineas.length > 1
-                          ? () => _mostrarDividirComanda(context, empresaId, mesaId ?? '', comandaActiva!, onComandaActualizada)
-                          : () {}),
-                  _miniAccion(Icons.more_horiz, 'Más', tema,
-                      onTap: () {}),
+                      enabled: mesaId != null &&
+                          comandaActiva!.lineas.fold<int>(0, (s, l) => s + l.cantidad) > 1,
+                      onTap: () => _mostrarDividirComanda(
+                          context, empresaId, mesaId!, comandaActiva!, onComandaActualizada)),
+                  _miniAccion(Icons.swap_horiz, 'Trasladar', tema,
+                      enabled: mesaId != null,
+                      onTap: () => _transferirComanda(context)),
                 ]),
               ]),
             ),
@@ -2839,57 +2884,12 @@ class _ColumnaComandaActiva extends StatelessWidget {
       return;
     }
 
-    final mesaDestinoId = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: const Color(0xFF1E2139),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.45,
-        minChildSize: 0.25,
-        maxChildSize: 0.85,
-        builder: (_, ctrl) => Column(
-          children: [
-            Container(
-              width: 36, height: 4,
-              margin: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Row(
-                children: [
-                  Icon(Icons.swap_horiz, color: Color(0xFF00FFC8), size: 18),
-                  SizedBox(width: 8),
-                  Text('Transferir a mesa libre',
-                      style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
-                ],
-              ),
-            ),
-            const Divider(color: Color(0xFF2A2E45), height: 1),
-            Expanded(child: ListView(
-              controller: ctrl,
-              children: [
-                ...mesasLibres.map((m) {
-                  final nombre = (m['nombre'] as String?) ?? 'Mesa ${m['numero'] ?? ''}';
-                  final zona = m['zona'] as String? ?? '';
-                  return ListTile(
-                    leading: const Icon(Icons.table_restaurant_outlined, color: Colors.green, size: 20),
-                    title: Text(nombre, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                    subtitle: zona.isNotEmpty
-                        ? Text(zona, style: const TextStyle(color: Colors.white38, fontSize: 11))
-                        : null,
-                    onTap: () => Navigator.pop(context, m['id'] as String),
-                  );
-                }),
-                const SizedBox(height: 12),
-              ],
-            )),
-          ],
-        ),
-      ),
+    final mesaDestinoId = await _elegirMesa(
+      context,
+      titulo: 'Trasladar a otra mesa',
+      ayuda: 'Toca la mesa libre a la que pasa la comanda.',
+      icono: Icons.swap_horiz,
+      mesas: mesasLibres,
     );
 
     if (mesaDestinoId == null || !context.mounted) return;
@@ -2899,9 +2899,10 @@ class _ColumnaComandaActiva extends StatelessWidget {
     final batch = FirebaseFirestore.instance.batch();
 
     // Actualizar comanda → nueva mesa
-    batch.update(
+    batch.set(
       db.collection('comandas').doc(comandaActiva!.id),
       {'mesa_id': mesaDestinoId},
+      SetOptions(merge: true),
     );
 
     // Liberar mesa origen
@@ -2965,47 +2966,12 @@ class _ColumnaComandaActiva extends StatelessWidget {
       return;
     }
 
-    final mesaOrigenId = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: const Color(0xFF1E2139),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (_) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 36, height: 4,
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Row(
-              children: [
-                Icon(Icons.merge_type, color: Color(0xFFFF3296), size: 18),
-                SizedBox(width: 8),
-                Text('Fusionar con mesa',
-                    style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
-              ],
-            ),
-          ),
-          const Divider(color: Color(0xFF2A2E45), height: 1),
-          ...mesasOcupadas.map((m) {
-            final nombre = (m['nombre'] as String?) ?? 'Mesa';
-            final zona = m['zona'] as String? ?? '';
-            return ListTile(
-              leading: const Icon(Icons.table_restaurant, color: Color(0xFFFF3296), size: 20),
-              title: Text(nombre, style: const TextStyle(color: Colors.white, fontSize: 14)),
-              subtitle: zona.isNotEmpty
-                  ? Text(zona, style: const TextStyle(color: Colors.white38, fontSize: 11))
-                  : null,
-              onTap: () => Navigator.pop(context, m['id'] as String),
-            );
-          }),
-          const SizedBox(height: 12),
-        ],
-      ),
+    final mesaOrigenId = await _elegirMesa(
+      context,
+      titulo: 'Juntar con otra mesa',
+      ayuda: 'Sus productos se añaden a esta comanda y esa mesa queda libre.',
+      icono: Icons.merge_type,
+      mesas: mesasOcupadas,
     );
 
     if (mesaOrigenId == null || !context.mounted) return;
@@ -3032,77 +2998,36 @@ class _ColumnaComandaActiva extends StatelessWidget {
 
     final comandaOrigenDoc = comandasOrigen.docs.first;
     final lineasOrigen = (comandaOrigenDoc.data()['lineas'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>();
+        .map((m) => LineaComanda.fromMap(Map<String, dynamic>.from(m as Map)))
+        .toList();
+    final actual = comandaActiva;
+    if (actual == null) return;
 
-    // Fusionar: unir las líneas de la comanda origen a la comanda actual
-    final lineasActuales = (comandaActiva?.lineas ?? []).map((l) => {
-      'producto_id': l.productoId,
-      'nombre': l.nombre,
-      'cantidad': l.cantidad,
-      'precio_unitario': l.precioUnitario,
-      'iva_porcentaje': l.ivaPorcentaje,
-      'notas': l.notas,
-      'es_nuevo': l.esNuevo,
-      'subtotal': l.total,
-    }).toList();
-
-    final lineasFusionadas = [...lineasActuales, ...lineasOrigen];
-    final nuevoTotal = lineasFusionadas.fold<double>(
-        0.0, (s, l) => s + ((l['subtotal'] as num?)?.toDouble() ?? 0));
+    // Primero se guardan las líneas en esta comanda (la sincronización la crea
+    // si aún no existía y ocupa la mesa); después se cierra la otra. Antes se
+    // hacía al revés y, si esta comanda no estaba guardada, la otra se perdía.
+    onComandaActualizada(actual.copyWith(lineas: [...actual.lineas, ...lineasOrigen]));
 
     final db = FirebaseFirestore.instance.collection('empresas').doc(empresaId);
     final batch = FirebaseFirestore.instance.batch();
-
-    // Actualizar comanda actual con líneas fusionadas
-    if (comandaActiva != null) {
-      batch.update(db.collection('comandas').doc(comandaActiva!.id), {
-        'lineas': lineasFusionadas,
-        'importe_total': nuevoTotal,
-        'ultima_actualizacion': FieldValue.serverTimestamp(),
-      });
-    }
-
-    // Cerrar comanda origen
     batch.update(db.collection('comandas').doc(comandaOrigenDoc.id), {
       'estado': 'fusionada',
-      'fusionada_en': comandaActiva?.id ?? '',
+      'fusionada_en': actual.id,
       'fecha_fusion': FieldValue.serverTimestamp(),
     });
-
-    // Liberar mesa origen
     batch.update(db.collection('mesas').doc(mesaOrigenId), {
       'estado': 'libre',
       'comanda_id': null,
       'camarero_uid': null,
       'fecha_apertura': null,
     });
-
     await batch.commit();
-
-    // Recargar la comanda actual
-    if (comandaActiva != null) {
-      final doc = await db.collection('comandas').doc(comandaActiva!.id).get();
-      if (doc.exists) {
-        final lineasNuevas = (doc.data()!['lineas'] as List<dynamic>? ?? [])
-            .map((l) => LineaComanda(
-              productoId: l['producto_id'] as String? ?? '',
-              nombre: l['nombre'] as String? ?? '',
-              precioUnitario: (l['precio_unitario'] as num?)?.toDouble() ?? 0,
-              cantidad: (l['cantidad'] as num?)?.toInt() ?? 1,
-              ivaPorcentaje: (l['iva_porcentaje'] as num?)?.toDouble() ?? 21,
-              notas: l['notas'] as String?,
-            )).toList();
-        onComandaActualizada(comandaActiva!.copyWith(
-            lineas: lineasNuevas, importeTotal: nuevoTotal));
-      }
-    }
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('✅ Mesas fusionadas'),
-          backgroundColor: Color(0xFFFF3296),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text('Mesas juntadas: ${lineasOrigen.length} productos añadidos'),
+          duration: const Duration(seconds: 2),
         ),
       );
     }
@@ -3612,7 +3537,10 @@ class _ColumnaComandaActiva extends StatelessWidget {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx2, setS) {
-          final totalBase = comandaActiva!.total;
+          // Sobre el subtotal sin descuento: antes se calculaba sobre el total
+          // ya rebajado y un segundo descuento pisaba mal al primero.
+          final totalBase = comandaActiva!.lineas.fold<double>(0, (s, l) => s + l.total);
+          final descuentoActual = comandaActiva!.descuento ?? 0;
           double descuentoPreview = 0;
           if (modoPct && pct > 0) {
             descuentoPreview = totalBase * pct / 100;
@@ -3629,7 +3557,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Total: ${fmt.format(totalBase)}',
+                  'Subtotal: ${fmt.format(totalBase)}',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 12),
@@ -3693,6 +3621,14 @@ class _ColumnaComandaActiva extends StatelessWidget {
               ],
             ),
             actions: [
+              if (descuentoActual > 0)
+                TextButton(
+                  onPressed: () {
+                    onComandaActualizada(comandaActiva!.copyWith(clearDescuento: true));
+                    Navigator.pop(ctx2);
+                  },
+                  child: Text('Quitar descuento (${fmt.format(descuentoActual)})'),
+                ),
               TextButton(
                   onPressed: () => Navigator.pop(ctx2),
                   child: const Text('Cancelar')),
@@ -3838,12 +3774,16 @@ class _ColumnaComandaActiva extends StatelessWidget {
     final fechaHoraTs = Timestamp.fromDate(ahora);
 
     debugPrint('💰 [COBRO] Paso 4: Preparando líneas del pedido...');
+    // Si hay descuento, se reparte en proporción entre las líneas para que la
+    // factura (base + IVA) sume exactamente lo cobrado.
+    final subtotalLineas = comanda.lineas.fold<double>(0, (s, l) => s + l.total);
+    final factorDescuento = subtotalLineas > 0 ? comanda.total / subtotalLineas : 1.0;
     final lineasPedido = comanda.lineas
         .map((l) => LineaPedido(
       productoId: l.productoId,
       productoNombre: l.nombre,
       cantidad: l.cantidad,
-      precioUnitario: l.baseUnitaria, // PVP incluye IVA — guardamos base por unidad
+      precioUnitario: l.baseUnitaria * factorDescuento, // PVP incluye IVA — guardamos base por unidad
       ivaPorcentaje: l.ivaPorcentaje,
       notasLinea: l.notas?.isNotEmpty == true ? l.notas : null,
     ))
@@ -7830,6 +7770,91 @@ Future<void> _mostrarTransferirComanda(
 // DIVIDIR COMANDA
 // ═══════════════════════════════════════════════════════════════════════════
 
+/// Selector de mesa centrado, en cuadrícula (trasladar / juntar).
+Future<String?> _elegirMesa(
+  BuildContext context, {
+  required String titulo,
+  required String ayuda,
+  required IconData icono,
+  required List<Map<String, dynamic>> mesas,
+}) {
+  String nombreDe(Map<String, dynamic> m) {
+    final n = (m['nombre'] as String?)?.trim() ?? '';
+    return n.isNotEmpty ? n : 'Mesa ${m['numero'] ?? ''}';
+  }
+
+  final ordenadas = [...mesas]..sort((a, b) {
+      final z = ((a['zona'] as String?) ?? '').compareTo((b['zona'] as String?) ?? '');
+      return z != 0 ? z : nombreDe(a).compareTo(nombreDe(b));
+    });
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) {
+      final cs = Theme.of(ctx).colorScheme;
+      return AlertDialog(
+        title: Row(children: [
+          Icon(icono, color: cs.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text(titulo)),
+        ]),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(ayuda, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                const SizedBox(height: 14),
+                Wrap(spacing: 10, runSpacing: 10, children: [
+                  for (final m in ordenadas)
+                    SizedBox(
+                      width: 128,
+                      height: 76,
+                      child: Material(
+                        color: cs.surfaceContainerLow,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: cs.outlineVariant),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => Navigator.pop(ctx, m['id'] as String),
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(nombreDe(m),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 15, fontWeight: FontWeight.w700)),
+                                if (((m['zona'] as String?) ?? '').isNotEmpty)
+                                  Text(m['zona'] as String,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 11, color: cs.onSurfaceVariant)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        ],
+      );
+    },
+  );
+}
+
 Future<void> _mostrarDividirComanda(
     BuildContext context,
     String empresaId,
@@ -7837,77 +7862,110 @@ Future<void> _mostrarDividirComanda(
     Comanda comanda,
     ValueChanged<Comanda> onComandaActualizada,
     ) async {
-  final selectedIndices = <int>{};
+  // Unidades de cada línea que pasan a la cuenta nueva (permite separar
+  // 1 de los 3 cafés, no solo líneas enteras).
+  final mover = List<int>.filled(comanda.lineas.length, 0);
+  final totalUnidades = comanda.lineas.fold<int>(0, (s, l) => s + l.cantidad);
+  final fmt = NumberFormat.currency(locale: 'es_ES', symbol: '€', decimalDigits: 2);
 
   final confirmar = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx2, setS) => AlertDialog(
-        title: const Text('Dividir comanda'),
-        content: SizedBox(
-          width: 340,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                    'Selecciona los artículos que van a una nueva comanda:',
-                    style: TextStyle(fontSize: 13)),
-                const SizedBox(height: 8),
-                ...comanda.lineas.asMap().entries.map((e) =>
-                    CheckboxListTile(
-                      dense: true,
-                      title: Text(
-                          '${e.value.nombre} ×${e.value.cantidad}',
-                          style: const TextStyle(fontSize: 13)),
-                      subtitle: Text(
-                          NumberFormat.currency(
-                              symbol: '€', decimalDigits: 2)
-                              .format(e.value.total),
-                          style: const TextStyle(fontSize: 11)),
-                      value: selectedIndices.contains(e.key),
-                      onChanged: (v) => setS(() {
-                        if (v == true)
-                          selectedIndices.add(e.key);
-                        else
-                          selectedIndices.remove(e.key);
-                      }),
-                    )),
-              ],
+      builder: (ctx2, setS) {
+        final cs = Theme.of(ctx2).colorScheme;
+        final unidadesMovidas = mover.fold<int>(0, (s, n) => s + n);
+        double importeNueva = 0;
+        for (var i = 0; i < mover.length; i++) {
+          importeNueva += comanda.lineas[i].precioUnitario * mover[i];
+        }
+        final valido = unidadesMovidas > 0 && unidadesMovidas < totalUnidades;
+        return AlertDialog(
+          title: const Text('Dividir comanda'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Elige cuántas unidades de cada producto pasan a una cuenta nueva.',
+                      style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < comanda.lineas.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(comanda.lineas[i].nombre,
+                                maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                            Text('${comanda.lineas[i].cantidad} × ${fmt.format(comanda.lineas[i].precioUnitario)}',
+                                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                          ]),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: mover[i] > 0 ? () => setS(() => mover[i]--) : null,
+                        ),
+                        SizedBox(
+                          width: 28,
+                          child: Text('${mover[i]}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: mover[i] > 0 ? cs.primary : cs.onSurfaceVariant)),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: mover[i] < comanda.lineas[i].cantidad
+                              ? () => setS(() => mover[i]++)
+                              : null,
+                        ),
+                      ]),
+                    ),
+                  const Divider(height: 20),
+                  Row(children: [
+                    Expanded(
+                      child: Text('Cuenta nueva: $unidadesMovidas ud.',
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    Text(fmt.format(importeNueva),
+                        style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary, fontSize: 16)),
+                  ]),
+                  if (unidadesMovidas == totalUnidades)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('Deja al menos un producto en esta mesa (para moverlo todo usa «Trasladar»).',
+                          style: TextStyle(fontSize: 12, color: cs.error)),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx2, false),
-              child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: selectedIndices.isEmpty ||
-                selectedIndices.length == comanda.lineas.length
-                ? null
-                : () => Navigator.pop(ctx2, true),
-            child: const Text('Dividir'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx2, false), child: const Text('Cancelar')),
+            FilledButton(
+              onPressed: valido ? () => Navigator.pop(ctx2, true) : null,
+              child: const Text('Dividir'),
+            ),
+          ],
+        );
+      },
     ),
   );
 
-  if (confirmar != true || selectedIndices.isEmpty) return;
+  if (confirmar != true) return;
 
-  final lineasOrigen = comanda.lineas
-      .asMap()
-      .entries
-      .where((e) => !selectedIndices.contains(e.key))
-      .map((e) => e.value)
-      .toList();
-  final lineasNueva = comanda.lineas
-      .asMap()
-      .entries
-      .where((e) => selectedIndices.contains(e.key))
-      .map((e) => e.value)
-      .toList();
+  final lineasOrigen = <LineaComanda>[];
+  final lineasNueva = <LineaComanda>[];
+  for (var i = 0; i < comanda.lineas.length; i++) {
+    final l = comanda.lineas[i];
+    final quedan = l.cantidad - mover[i];
+    if (quedan > 0) lineasOrigen.add(l.copyWith(cantidad: quedan));
+    if (mover[i] > 0) lineasNueva.add(l.copyWith(cantidad: mover[i]));
+  }
 
   List<Map<String, dynamic>> lineasToMap(List<LineaComanda> lineas) =>
       lineas.map((l) => {
@@ -7919,6 +7977,7 @@ Future<void> _mostrarDividirComanda(
         'notas': l.notas,
         'es_nuevo': l.esNuevo,
         'subtotal': l.total,
+        if (l.destino != null) 'destino': l.destino,
       }).toList();
 
   final db = FirebaseFirestore.instance
@@ -8574,4 +8633,3 @@ class _MesaActionBtn extends StatelessWidget {
     );
   }
 }
-
