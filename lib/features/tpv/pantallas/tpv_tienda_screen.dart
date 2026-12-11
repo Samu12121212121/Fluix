@@ -670,26 +670,6 @@ class _TpvTiendaState extends State<TpvTiendaScreen> {
           ),
         ),
         const SizedBox(width: 4),
-        // Botón modo oscuro / claro
-        Tooltip(
-          message: _modoOscuro ? 'Modo claro' : 'Modo oscuro',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setState(() => _modoOscuro = !_modoOscuro),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: _modoOscuro ? const Color(0xFF1F2937) : const Color(0xFFF3F4F6),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                _modoOscuro ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
-                size: 16,
-                color: _modoOscuro ? const Color(0xFFFBBF24) : const Color(0xFF6B7280),
-              ),
-            ),
-          ),
-        ),
         const SizedBox(width: 8),
         // Configuración TPV — acceso directo en el header (admin)
         if (_esAdmin)

@@ -30,15 +30,12 @@ import 'package:intl/intl.dart';
 import 'tpv_peluqueria_screen.dart' hide Producto, ImpressoraBluetooth, LineaTicket, TicketData, CierreCajaService;
 import 'tpv_tienda_screen.dart';
 import 'configuracion_facturacion_tpv_screen.dart';
-import 'pantalla_cocina_screen.dart';
-import 'pantalla_fiados_screen.dart';
 import '../widgets/tpv_type_switcher.dart';
 import '../widgets/dialogo_devoluciones.dart';
 import '../widgets/empleados_banner_widget.dart';
 import '../widgets/floor_plan_widget.dart';
 import '../providers/mesa_theme_provider.dart';
 import 'package:provider/provider.dart';
-import '../widgets/mesa_theme_selector_bottom_sheet.dart';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -245,10 +242,6 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
   final _holdNotifier = HoldPedidosNotifier();
   late final ValueNotifier<int> _holdCountNotifier;
 
-  void _toggleTema() {
-    setState(() => _oscuro = !_oscuro);
-    _oscuroNotifier.value = _oscuro;
-  }
 
   @override
   void initState() {
@@ -337,8 +330,6 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
           },
           holdCount: _holdCountNotifier,
           masOpciones: () => _mostrarMasOpcionesTPV(context),
-          toggleTema: _toggleTema,
-          temaOscuro: _oscuroNotifier,
         ));
       });
     }
@@ -377,29 +368,6 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
                     shape: const RoundedRectangleBorder(
                         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
                     builder: (_) => EstadisticasTurnoWidget(empresaId: widget.empresaId));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.palette_outlined),
-              title: const Text('Personalizar tema'),
-              onTap: () { Navigator.pop(ctx); mostrarMesaThemeSelector(ctx); },
-            ),
-            ListTile(
-              leading: const Icon(Icons.restaurant_menu),
-              title: const Text('Pantalla de cocina'),
-              onTap: () {
-                Navigator.pop(ctx);
-                Navigator.push(ctx, MaterialPageRoute(
-                    builder: (_) => PantallaCocinaScreen(empresaId: widget.empresaId)));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.schedule_rounded),
-              title: const Text('Fiados pendientes'),
-              onTap: () {
-                Navigator.pop(ctx);
-                Navigator.push(ctx, MaterialPageRoute(
-                    builder: (_) => PantallaFiadosScreen(empresaId: widget.empresaId)));
               },
             ),
             ListTile(
@@ -625,16 +593,6 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
                     ),
                     builder: (_) => EstadisticasTurnoWidget(empresaId: widget.empresaId),
                   );
-                case 'tema':
-                  mostrarMesaThemeSelector(context);
-                case 'cocina':
-                  Navigator.push(context, MaterialPageRoute(
-                    builder: (_) => PantallaCocinaScreen(empresaId: widget.empresaId),
-                  ));
-                case 'fiados':
-                  Navigator.push(context, MaterialPageRoute(
-                    builder: (_) => PantallaFiadosScreen(empresaId: widget.empresaId),
-                  ));
                 case 'devoluciones':
                   showDialog(context: context,
                     builder: (_) => DialogoDevoluciones(
@@ -657,10 +615,7 @@ class _TpvRootScreenState extends State<_TpvRootScreenCuerpo> {
               const PopupMenuItem(value: 'historial', child: ListTile(leading: Icon(Icons.history), title: Text('Historial de ventas'), contentPadding: EdgeInsets.zero)),
               const PopupMenuItem(value: 'tickets', child: ListTile(leading: Icon(Icons.receipt_long), title: Text('Tickets del turno'), contentPadding: EdgeInsets.zero)),
               const PopupMenuItem(value: 'stats', child: ListTile(leading: Icon(Icons.bar_chart), title: Text('Estadísticas'), contentPadding: EdgeInsets.zero)),
-              const PopupMenuItem(value: 'cocina', child: ListTile(leading: Icon(Icons.restaurant_menu), title: Text('Pantalla de cocina'), contentPadding: EdgeInsets.zero)),
-              const PopupMenuItem(value: 'fiados', child: ListTile(leading: Icon(Icons.schedule_rounded, color: Color(0xFFFFCC00)), title: Text('Fiados pendientes'), contentPadding: EdgeInsets.zero)),
               const PopupMenuItem(value: 'devoluciones', child: ListTile(leading: Icon(Icons.keyboard_return), title: Text('Devoluciones'), contentPadding: EdgeInsets.zero)),
-              const PopupMenuItem(value: 'tema', child: ListTile(leading: Icon(Icons.palette_outlined), title: Text('Tema del plano'), contentPadding: EdgeInsets.zero)),
               const PopupMenuItem(value: 'impresora', child: ListTile(leading: Icon(Icons.print), title: Text('Impresora'), contentPadding: EdgeInsets.zero)),
               if (widget.esAdmin)
                 const PopupMenuItem(value: 'config', child: ListTile(leading: Icon(Icons.settings), title: Text('Configuración TPV'), contentPadding: EdgeInsets.zero)),
@@ -2508,6 +2463,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                             item('nota', Icons.note_add, 'Añadir nota'),
                             item('libre', Icons.add_circle_outline, 'Producto libre'),
                             item('descuento', Icons.discount_outlined, 'Aplicar descuento', on: hayLineas),
+                            item('cupon', Icons.confirmation_number_outlined, 'Código de cupón', on: hayLineas),
                             const PopupMenuDivider(),
                             item('dividir', Icons.call_split, 'Dividir comanda', on: variasUnidades),
                             item('parcial', Icons.receipt_outlined, 'Pago parcial', on: variasLineas),
@@ -2524,6 +2480,7 @@ class _ColumnaComandaActiva extends StatelessWidget {
                             case 'nota':      _agregarNotaGeneral(context);
                             case 'libre':     _agregarProductoLibre(context);
                             case 'descuento': _aplicarDescuento(context);
+                            case 'cupon':     _aplicarCupon(context);
                             case 'espera':    onEnEspera?.call();
                             case 'dividir':   _mostrarDividirComanda(context, empresaId, mesaId!, comandaActiva!, onComandaActualizada);
                             case 'parcial':   _cobroParcialLineas(context);
@@ -2674,13 +2631,9 @@ class _ColumnaComandaActiva extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     itemCount: comandaActiva!.lineas.length,
                     itemBuilder: (context, idx) {
-                      final count = comandaActiva!.lineas.length;
-                      // Compacto si hay más de 5 líneas
-                      final bool compact = count > 5;
                       final linea = comandaActiva!.lineas[idx];
                       return _LineaComandaCard(
                         linea: linea,
-                        compact: compact,
                         onCantidadChanged: (delta) {
                           final nuevaCantidad = linea.cantidad + delta;
                           final lineasActualizadas =
@@ -2769,20 +2722,6 @@ class _ColumnaComandaActiva extends StatelessWidget {
                         style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF0F5E57)))),
                 ]),
                 const SizedBox(height: 6),
-                // Cupón de descuento
-                CuponInputWidget(
-                  empresaId: empresaId,
-                  totalBase: comandaActiva!.total,
-                  onAplicado: (cuponId, descuento) {
-                    onComandaActualizada(comandaActiva!.copyWith(
-                      descuento: (comandaActiva!.descuento ?? 0) + descuento,
-                    ));
-                  },
-                  onRetirar: () {
-                    onComandaActualizada(comandaActiva!.copyWith(clearDescuento: true));
-                  },
-                ),
-                const SizedBox(height: 10),
                 // Botón Cobrar
                 SizedBox(
                   width: double.infinity,
@@ -2795,22 +2734,6 @@ class _ColumnaComandaActiva extends StatelessWidget {
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF0F5E57),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                // Botón Enviar a cocina
-                SizedBox(
-                  width: double.infinity,
-                  height: 40,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _enviarACocina(context),
-                    icon: Icon(Icons.restaurant_outlined, size: 16, color: tema.textoMuted),
-                    label: Text('Enviar a cocina',
-                        style: TextStyle(fontSize: 13, color: tema.texto, fontWeight: FontWeight.w500)),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: tema.borde),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
@@ -3343,15 +3266,6 @@ class _ColumnaComandaActiva extends StatelessWidget {
           ),
         );
 
-        // ═══════════════════════════════════════════════════════════════════
-        // NAVEGACIÓN A PANTALLA DE COCINA
-        // ═══════════════════════════════════════════════════════════════════
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (ctx) => PantallaCocinaScreen(empresaId: empresaId),
-          ),
-        );
       }
     } catch (e) {
       if (context.mounted) {
@@ -3527,6 +3441,35 @@ class _ColumnaComandaActiva extends StatelessWidget {
   }
 
   // ── Descuento sobre el total (% o importe fijo) ─────────────────────────
+  // ── Cupón (desde el menú ⋮; antes ocupaba sitio fijo en el ticket) ──────
+  Future<void> _aplicarCupon(BuildContext context) async {
+    final comanda = comandaActiva;
+    if (comanda == null) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Código de cupón'),
+        content: SizedBox(
+          width: 340,
+          child: CuponInputWidget(
+            empresaId: empresaId,
+            totalBase: comanda.total,
+            onAplicado: (cuponId, descuento) {
+              onComandaActualizada(comanda.copyWith(
+                descuento: (comanda.descuento ?? 0) + descuento,
+              ));
+              Navigator.pop(ctx);
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _aplicarDescuento(BuildContext context) async {
     double pct = 0;
     bool modoPct = true;
@@ -4237,7 +4180,6 @@ class _LineaComandaCard extends StatelessWidget {
   final ValueChanged<int> onCantidadChanged;
   final VoidCallback onEditarPrecio;
   final VoidCallback onEditarNota;
-  final bool compact;
   final VoidCallback? onDescuento;
 
   const _LineaComandaCard({
@@ -4245,264 +4187,115 @@ class _LineaComandaCard extends StatelessWidget {
     required this.onCantidadChanged,
     required this.onEditarPrecio,
     required this.onEditarNota,
-    this.compact = false,
     this.onDescuento,
   });
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat.currency(symbol: '€', decimalDigits: 2);
+    final fmt = NumberFormat.currency(locale: 'es_ES', symbol: '€', decimalDigits: 2);
     final tema = _TpvRootTemaScope.of(context);
+    final tieneNota = linea.notas?.isNotEmpty == true;
 
-    if (compact) return _buildCompact(fmt, tema);
+    Widget botonCantidad(IconData icono, int delta, Color color) => InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => onCantidadChanged(delta),
+          child: SizedBox(width: 30, height: 32, child: Icon(icono, size: 16, color: color)),
+        );
 
+    // Todas las líneas con la misma altura, compactas: caben muchas más y la
+    // lista se desplaza.
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
+      height: 48,
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(left: 4, right: 0),
       decoration: BoxDecoration(
         color: tema.superficie,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: tema.borde),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              // ── Indicador "enviado a cocina" ──
-              if (!linea.esNuevo)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Tooltip(
-                    message: 'Ya enviado a cocina',
-                    child: Container(
-                      width: 18,
-                      height: 18,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF2E7D32),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.check, size: 12, color: Colors.white),
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: Text(linea.nombre,
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: linea.esNuevo ? tema.texto : tema.textoMuted)),
-              ),
-              // Botón descuento por línea
-              if (onDescuento != null)
-                Tooltip(
-                  message: 'Descuento en esta línea',
-                  child: GestureDetector(
-                    onTap: onDescuento,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                      child: Icon(Icons.local_offer_outlined, size: 14,
-                          color: tema.primario.withValues(alpha: 0.8)),
-                    ),
-                  ),
-                ),
-              // Botón editar precio
-              GestureDetector(
-                onTap: onEditarPrecio,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: tema.fondo,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: tema.borde),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.edit, size: 11, color: tema.textoMuted.withValues(alpha: 0.5)),
-                      const SizedBox(width: 4),
-                      Text(fmt.format(linea.precioUnitario),
-                          style: TextStyle(fontSize: 11, color: tema.textoMuted)),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+      child: Row(children: [
+        Container(
+          decoration: BoxDecoration(
+            color: tema.fondo,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: tema.borde),
           ),
-          // Nota si existe
-          if (linea.notas != null && linea.notas!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                children: [
-                  const Icon(Icons.notes, size: 12, color: Colors.amber),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(linea.notas!,
-                        style: const TextStyle(
-                            fontSize: 11, color: Colors.amber, fontStyle: FontStyle.italic)),
-                  ),
-                ],
-              ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            botonCantidad(Icons.remove, -1, tema.textoMuted),
+            SizedBox(
+              width: 22,
+              child: Text('${linea.cantidad}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tema.texto)),
             ),
-          const SizedBox(height: 8),
-          Row(
+            botonCantidad(Icons.add, 1, tema.primario),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Botones cantidad
-              Container(
-                decoration: BoxDecoration(
-                  color: tema.fondo,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: tema.borde),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(Icons.remove, size: 18, color: tema.textoMuted),
-                      onPressed: () => onCantidadChanged(-1),
-                      padding: const EdgeInsets.all(8),
-                      constraints:
-                      const BoxConstraints(minWidth: 36, minHeight: 36),
+              Row(children: [
+                if (!linea.esNuevo)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 4),
+                    child: Tooltip(
+                      message: 'Ya enviado a cocina',
+                      child: Icon(Icons.check_circle, size: 12, color: Color(0xFF2F8F6B)),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: Text('${linea.cantidad}',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: tema.texto)),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.add, size: 18, color: tema.primario),
-                      onPressed: () => onCantidadChanged(1),
-                      padding: const EdgeInsets.all(8),
-                      constraints:
-                      const BoxConstraints(minWidth: 36, minHeight: 36),
-                    ),
-                  ],
+                  ),
+                Expanded(
+                  child: Text(linea.nombre,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: linea.esNuevo ? tema.texto : tema.textoMuted)),
                 ),
-              ),
-              // ── IMPLEMENTADO: Botón nota por línea ──
-              const SizedBox(width: 8),
-              IconButton(
-                icon: Icon(
-                  Icons.notes,
-                  size: 18,
-                  color: (linea.notas?.isNotEmpty == true)
-                      ? Colors.amber
-                      : tema.textoMuted.withValues(alpha: 0.4),
-                ),
-                tooltip: 'Añadir nota',
-                onPressed: onEditarNota,
-                padding: EdgeInsets.zero,
-                constraints:
-                const BoxConstraints(minWidth: 32, minHeight: 32),
-              ),
-              const Spacer(),
-              // Total línea
+              ]),
               Text(
-                fmt.format(linea.total),
-                style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFFFFA000)),
+                tieneNota ? linea.notas! : '${fmt.format(linea.precioUnitario)} / ud.',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: tieneNota ? const Color(0xFFB7791F) : tema.textoMuted,
+                  fontStyle: tieneNota ? FontStyle.italic : FontStyle.normal,
+                ),
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  // ── Layout compacto (cuando hay muchos ítems y hay que encoger) ────────────
-  Widget _buildCompact(NumberFormat fmt, _TpvRootTema tema) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      decoration: BoxDecoration(
-        color: tema.superficie,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: tema.borde),
-      ),
-      child: Row(
-        children: [
-          // Botones cantidad compactos
-          Container(
-            decoration: BoxDecoration(
-              color: tema.fondo,
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InkWell(
-                  onTap: () => onCantidadChanged(-1),
-                  child: SizedBox(
-                    width: 26, height: 26,
-                    child: Icon(Icons.remove, size: 13, color: tema.textoMuted),
-                  ),
-                ),
-                SizedBox(
-                  width: 22,
-                  child: Text(
-                    '${linea.cantidad}',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w800, color: tema.texto),
-                  ),
-                ),
-                InkWell(
-                  onTap: () => onCantidadChanged(1),
-                  child: SizedBox(
-                    width: 26, height: 26,
-                    child: Icon(Icons.add, size: 13, color: tema.primario),
-                  ),
-                ),
-              ],
-            ),
+        ),
+        const SizedBox(width: 6),
+        Text(fmt.format(linea.total),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: tema.texto)),
+        SizedBox(
+          width: 32,
+          child: PopupMenuButton<String>(
+            tooltip: 'Opciones de la línea',
+            padding: EdgeInsets.zero,
+            icon: Icon(Icons.more_vert, size: 18, color: tema.textoMuted),
+            onSelected: (v) {
+              switch (v) {
+                case 'precio': onEditarPrecio();
+                case 'nota': onEditarNota();
+                case 'descuento': onDescuento?.call();
+                case 'quitar': onCantidadChanged(-linea.cantidad);
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'precio', child: Text('Cambiar precio')),
+              PopupMenuItem(value: 'nota', child: Text(tieneNota ? 'Editar nota' : 'Añadir nota')),
+              if (onDescuento != null)
+                const PopupMenuItem(value: 'descuento', child: Text('Descuento en esta línea')),
+              const PopupMenuItem(value: 'quitar', child: Text('Quitar producto')),
+            ],
           ),
-          const SizedBox(width: 4),
-          // Indicador enviado a cocina (compacto)
-          if (!linea.esNuevo)
-            const Padding(
-              padding: EdgeInsets.only(right: 3),
-              child: Icon(Icons.check_circle, size: 12, color: Color(0xFF4CAF50)),
-            ),
-          // Nombre
-          Expanded(
-            child: Text(
-              linea.nombre,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 11, fontWeight: FontWeight.w600,
-                  color: linea.esNuevo ? tema.texto : tema.textoMuted),
-            ),
-          ),
-          const SizedBox(width: 4),
-          // Precio editable
-          GestureDetector(
-            onTap: onEditarPrecio,
-            child: Text(
-              fmt.format(linea.total),
-              style: const TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFFFA000)),
-            ),
-          ),
-          const SizedBox(width: 4),
-          // Nota
-          InkWell(
-            onTap: onEditarNota,
-            child: Icon(
-              Icons.notes,
-              size: 14,
-              color: (linea.notas?.isNotEmpty == true)
-                  ? Colors.amber
-                  : tema.textoMuted.withValues(alpha: 0.35),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 }
@@ -8523,44 +8316,6 @@ class _LeyendaItem extends StatelessWidget {
 }
 
 // ── Botón toggle claro / oscuro ───────────────────────────────────────────────
-class _TemaToggleBtn extends StatelessWidget {
-  final bool oscuro;
-  final VoidCallback onToggle;
-  final _TpvRootTema tema;
-
-  const _TemaToggleBtn({
-    required this.oscuro,
-    required this.onToggle,
-    required this.tema,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: oscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro',
-      child: InkWell(
-        onTap: onToggle,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: 36,
-          height: 32,
-          decoration: BoxDecoration(
-            color: tema.superficie,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: tema.borde),
-          ),
-          child: Icon(
-            oscuro ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-            size: 16,
-            color: oscuro ? const Color(0xFF00FFC8) : tema.textoMuted,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Botón de icono compacto para acciones de comanda ─────────────────────────
 class _BotonAccion extends StatelessWidget {
   final IconData icon;
   final String label;

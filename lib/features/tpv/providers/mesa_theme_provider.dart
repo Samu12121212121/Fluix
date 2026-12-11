@@ -9,10 +9,10 @@ class MesaThemeProvider extends ChangeNotifier {
 
   MesaColorTheme get temaActual => _temaActual;
 
+  /// El tema del plano ya no se puede elegir: siempre «Sala clara» (blanco),
+  /// aunque alguien hubiera guardado otro antes.
   Future<void> cargarTema() async {
-    final prefs = await SharedPreferences.getInstance();
-    final id = prefs.getString(_prefKey) ?? MesaColorTheme.salaClara.id;
-    _temaActual = MesaColorTheme.porId(id);
+    _temaActual = MesaColorTheme.salaClara;
     notifyListeners();
   }
 

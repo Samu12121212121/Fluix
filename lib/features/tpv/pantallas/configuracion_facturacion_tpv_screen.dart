@@ -96,7 +96,9 @@ class _ConfiguracionFacturacionTpvScreenState
   Color get _surf => _isDark ? const Color(0xFF1E293B) : Colors.white;
   Color get _bdr  => _isDark ? const Color(0xFF334155) : Colors.grey.shade200;
   Color get _txt  => _isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1A1A2E);
-  Color get _sub  => _isDark ? const Color(0xFF94A3B8) : _sub;
+  // Antes el modo claro devolvía `_sub` (se llamaba a sí mismo): bucle infinito
+  // y la pantalla no llegaba a pintarse.
+  Color get _sub  => _isDark ? const Color(0xFF94A3B8) : const Color(0xFF6B7280);
 
   @override
   void initState() {
@@ -166,24 +168,35 @@ class _ConfiguracionFacturacionTpvScreenState
   }
 
   Future<void> _cargar() async {
-    final config = await _svc.obtenerConfig(widget.empresaId);
+    ConfiguracionFacturacionTpv config = const ConfiguracionFacturacionTpv();
+    try {
+      config = await _svc.obtenerConfig(widget.empresaId)
+          .timeout(const Duration(seconds: 10));
+    } catch (e) {
+      if (mounted) FluxToast.error(context, 'No se pudo cargar la configuración: $e');
+    }
     List<PdfTemplate> plantillas = [];
-    try { plantillas = await _pdfSvc.getPlantillas(widget.empresaId); } catch (_) {}
+    try {
+      plantillas = await _pdfSvc.getPlantillas(widget.empresaId)
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
 
     // Cargar métodos de pago del TPV
     try {
       final doc = await FirebaseFirestore.instance
           .collection('empresas').doc(widget.empresaId)
-          .collection('configuracion').doc('tpv_cobro').get();
+          .collection('configuracion').doc('tpv_cobro').get()
+          .timeout(const Duration(seconds: 8));
       if (doc.exists) {
         final habilitados = (doc.data()?['metodos_habilitados'] as List?)
             ?.map((e) => e.toString()).toSet() ?? {'efectivo', 'tarjeta'};
         final custom = (doc.data()?['metodos_custom'] as List?)
             ?.map((e) => e.toString()).toList() ?? [];
-        setState(() { _metodosHabilitados = habilitados; _metodosCustom = custom; });
+        if (mounted) setState(() { _metodosHabilitados = habilitados; _metodosCustom = custom; });
       }
     } catch (_) {}
 
+    if (!mounted) return;
     setState(() { _config = config; _plantillas = plantillas; _cargando = false; });
     // Inicializar controles de impresora de barra
     _barraPuertoCtrl.text = config.impresoraBarraPuerto;
@@ -746,7 +759,11 @@ class _ConfiguracionFacturacionTpvScreenState
 
   // Mantener _titulo para compatibilidad con secciones antiguas — ahora usa _ch
   Widget _titulo(String t) {
-    final clean = t.replaceAll(RegExp(r'[🧾📄📋🖨️🗄️]'), '').trim();
+    // Con `unicode: true` se quita el emoji entero. Sin ello se borraban
+    // mitades de emoji y quedaba un carácter roto (p. ej. en «💳 TERMINAL»).
+    final clean = t
+        .replaceAll(RegExp(r'[\p{Extended_Pictographic}\u{FE0F}]', unicode: true), '')
+        .trim();
     return _ch(clean);
   }
 
