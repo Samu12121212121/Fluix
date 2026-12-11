@@ -1137,9 +1137,11 @@ class _PantallaContenidoWebState extends State<PantallaContenidoWeb>
           if (sec == null) return const Center(child: Text('Sección no encontrada'));
           switch (sec.tipo) {
             case 'blog':
+              // Sin filtrar por seccion_id: los artículos no lo guardan (ni el
+              // editor ni las funciones lo escriben) y la web muestra todos.
+              // Con el filtro, la lista salía siempre vacía.
               return _BlogSplitView(
                 empresaId: widget.empresaId, svc: _svc, isDark: _isDark,
-                seccionId: seccionId,
                 onAbrirEditor: (entrada, cats) => _abrirSubVista(
                   tipo: 'editar_blog', entrada: entrada, categorias: cats));
             case 'noticias':
