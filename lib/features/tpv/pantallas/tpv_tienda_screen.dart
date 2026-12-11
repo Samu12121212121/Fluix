@@ -20,6 +20,7 @@ import '../../../domain/modelos/comanda.dart';
 import '../../../domain/modelos/pedido.dart';
 import '../../../services/pedidos_service.dart';
 import '../../../services/tpv_facturacion_service.dart';
+import '../widgets/dialogo_cobro_tpv.dart';
 import '../widgets/tpv_type_switcher.dart';
 import '../widgets/dialogo_factura_tpv.dart';
 import '../widgets/dialogo_devoluciones.dart';
@@ -2979,7 +2980,14 @@ class _TiendaComandaPanel extends StatelessWidget {
     final pago = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _TiendaDialogoPago(total: totalConDescuento, metodoInicial: metodoInicial),
+      builder: (_) => DialogoCobroTpv(
+        total: totalConDescuento,
+        empresaId: empresaId,
+        mostrarPropina: false,
+        metodoInicial: metodoInicial,
+        metodosFijos: const ['bizum'],
+        colorPrimario: const Color(0xFF0F5E57),
+      ),
     );
     if (pago == null) return;
 
@@ -3031,11 +3039,12 @@ class _TiendaComandaPanel extends StatelessWidget {
         clienteNombre: extra.clienteNombre ?? 'Caja rápida',
         clienteId: extra.clienteId,
         lineas: lineasPedido,
-        metodoPago: pago['metodo'] == 'efectivo'
-            ? MetodoPago.efectivo
-            : pago['metodo'] == 'tarjeta'
-            ? MetodoPago.tarjeta
-            : MetodoPago.mixto,
+        metodoPago: switch (pago['metodo'] as String? ?? 'efectivo') {
+          'efectivo' => MetodoPago.efectivo,
+          'tarjeta' => MetodoPago.tarjeta,
+          'bizum' => MetodoPago.bizum,
+          _ => MetodoPago.mixto,
+        },
         origen: OrigenPedido.presencial,
         numeroTicket: numTicket,
         importeEfectivo: pago['importe_efectivo'],
@@ -4130,282 +4139,6 @@ class _DialogoEditarProductoState extends State<_DialogoEditarProducto> {
 // DIÁLOGO DE PAGO
 // ═══════════════════════════════════════════════════════════════════════════
 
-class _TiendaDialogoPago extends StatefulWidget {
-  final double total;
-  final String metodoInicial;
-  const _TiendaDialogoPago({required this.total, this.metodoInicial = 'efectivo'});
-
-  @override
-  State<_TiendaDialogoPago> createState() => _TiendaDialogoPagoState();
-}
-
-class _TiendaDialogoPagoState extends State<_TiendaDialogoPago> {
-  late String _metodo;
-  bool _terminalProcesando = false;
-  String _terminalEstado = '';
-  String? _terminalError;
-
-  @override
-  void initState() {
-    super.initState();
-    _metodo = widget.metodoInicial;
-  }
-  final _entregaCtrl = TextEditingController();
-  final _efectivoCtrl = TextEditingController();
-  final _tarjetaCtrl = TextEditingController();
-  double _cambio = 0;
-
-  @override
-  void dispose() {
-    _entregaCtrl.dispose();
-    _efectivoCtrl.dispose();
-    _tarjetaCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _iniciarCobroTerminal() async {
-    setState(() { _terminalProcesando = true; _terminalEstado = 'procesando'; _terminalError = null; });
-    final res = await TerminalFisicaService().cobrar(
-      widget.total,
-      descripcion: 'Venta TPV ${widget.total.toStringAsFixed(2)}€',
-    );
-    if (!mounted) return;
-    if (res.esManual) {
-      setState(() { _terminalProcesando = false; _terminalEstado = 'manual'; });
-    } else if (res.exito) {
-      setState(() { _terminalProcesando = false; _terminalEstado = 'exito'; });
-    } else {
-      setState(() { _terminalProcesando = false; _terminalEstado = 'error'; _terminalError = res.error; });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final fmt = NumberFormat.currency(symbol: '€', decimalDigits: 2);
-
-    return AlertDialog(
-      title: const Text('Método de pago'),
-      content: SizedBox(
-        width: double.infinity,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.green.shade50,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.green.shade200),
-            ),
-            child: Column(children: [
-              const Text('Total',
-                  style: TextStyle(
-                      fontSize: 12, color: Color(0xFF1B5E20))),
-              Text(fmt.format(widget.total),
-                  style: const TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1B5E20))),
-            ]),
-          ),
-          const SizedBox(height: 16),
-          Wrap(spacing: 8, runSpacing: 6, children: [
-            _TChip(
-              label: 'Efectivo',
-              icon: Icons.payments_outlined,
-              selected: _metodo == 'efectivo',
-              onTap: () => setState(() => _metodo = 'efectivo'),
-              color: const Color(0xFF4CAF50),
-            ),
-            _TChip(
-              label: 'Tarjeta',
-              icon: Icons.credit_card,
-              selected: _metodo == 'tarjeta',
-              onTap: () => setState(() => _metodo = 'tarjeta'),
-              color: const Color(0xFF2196F3),
-            ),
-            _TChip(
-              label: 'Bizum',
-              icon: Icons.smartphone_outlined,
-              selected: _metodo == 'bizum',
-              onTap: () => setState(() => _metodo = 'bizum'),
-              color: const Color(0xFF7B1FA2),
-            ),
-            _TChip(
-              label: 'Mixto',
-              icon: Icons.swap_horiz,
-              selected: _metodo == 'mixto',
-              onTap: () => setState(() => _metodo = 'mixto'),
-              color: const Color(0xFFFF9800),
-            ),
-            _TChip(
-              label: 'Terminal',
-              icon: Icons.credit_score,
-              selected: _metodo == 'terminal',
-              onTap: () => setState(() { _metodo = 'terminal'; _terminalEstado = ''; _terminalError = null; }),
-              color: const Color(0xFF546E7A),
-            ),
-          ]),
-          // UI terminal física
-          if (_metodo == 'terminal') ...[
-            const SizedBox(height: 12),
-            _buildTerminalUi(),
-          ],
-          const SizedBox(height: 16),
-          if (_metodo == 'efectivo') ...[
-            TextField(
-              controller: _entregaCtrl,
-              autofocus: true,
-              keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: 'Entrega del cliente (€)',
-                  prefixIcon: Icon(Icons.payments_outlined)),
-              onChanged: (v) {
-                final e =
-                    double.tryParse(v.replaceAll(',', '.')) ?? 0;
-                setState(() => _cambio =
-                    (e - widget.total).clamp(0.0, double.infinity));
-              },
-            ),
-            if (_cambio > 0) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.green.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Cambio',
-                        style:
-                        TextStyle(color: Colors.green.shade800)),
-                    Text(fmt.format(_cambio),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: Colors.green.shade800,
-                            fontSize: 18)),
-                  ],
-                ),
-              ),
-            ],
-          ],
-          if (_metodo == 'mixto') ...[
-            TextField(
-              controller: _efectivoCtrl,
-              keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: 'Importe en efectivo (€)',
-                  prefixIcon: Icon(Icons.payments_outlined)),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _tarjetaCtrl,
-              keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: 'Importe en tarjeta (€)',
-                  prefixIcon: Icon(Icons.credit_card)),
-            ),
-          ],
-          if (_metodo == 'tarjeta') ...[
-            const SizedBox(height: 8),
-            Row(children: [
-              Icon(Icons.info_outline, size: 16, color: cs.primary),
-              const SizedBox(width: 6),
-              Text('Cobro por datáfono',
-                  style: TextStyle(
-                      fontSize: 13, color: cs.primary)),
-            ]),
-          ],
-        ]),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar')),
-        FilledButton(
-          onPressed: (_metodo == 'terminal' && _terminalEstado != 'exito' && _terminalEstado != 'manual')
-              ? null
-              : () {
-            double ef = 0, tj = 0, bz = 0;
-            if (_metodo == 'efectivo') {
-              ef = widget.total;
-            } else if (_metodo == 'tarjeta' || _metodo == 'terminal') {
-              tj = widget.total;
-            } else if (_metodo == 'bizum') {
-              bz = widget.total;
-            } else {
-              // mixto
-              ef = double.tryParse(_efectivoCtrl.text.replaceAll(',', '.')) ?? 0;
-              tj = double.tryParse(_tarjetaCtrl.text.replaceAll(',', '.')) ?? 0;
-              if ((ef + tj - widget.total).abs() > 0.01) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Los importes no suman el total')));
-                return;
-              }
-            }
-            Navigator.pop(context, {
-              'metodo': _metodo == 'terminal' ? 'tarjeta' : _metodo,
-              'importe_efectivo': ef,
-              'importe_tarjeta': tj,
-              'importe_bizum': bz,
-              'importes': <String, double>{
-                if (ef > 0) 'efectivo': ef,
-                if (tj > 0) 'tarjeta': tj,
-                if (bz > 0) 'bizum': bz,
-              },
-            });
-          },
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF4A7C59)),
-          child: const Text('Confirmar cobro'),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTerminalUi() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF3E5F5),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF7B1FA2).withValues(alpha: 0.3)),
-      ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (_terminalEstado == '' || _terminalEstado == 'error') ...[
-          if (_terminalError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_terminalError!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-            ),
-          FilledButton.icon(
-            onPressed: _terminalProcesando ? null : _iniciarCobroTerminal,
-            icon: _terminalProcesando
-                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.credit_score, size: 16),
-            label: Text(_terminalProcesando ? 'Conectando con terminal…' : 'Iniciar cobro en terminal'),
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF7B1FA2)),
-          ),
-        ],
-        if (_terminalEstado == 'manual') ...[
-          const Icon(Icons.phonelink_off, color: Color(0xFF7B1FA2)),
-          const SizedBox(height: 6),
-          const Text('Sin terminal configurado — confirma el pago manualmente', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
-        ],
-        if (_terminalEstado == 'exito') ...[
-          const Icon(Icons.check_circle, color: Color(0xFF2E7D32), size: 28),
-          const SizedBox(height: 4),
-          const Text('Pago confirmado por terminal', style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
-        ],
-      ]),
-    );
-  }
-}
 
 // ── Widget fila de resumen (subtotal / descuento / IVA) ──────────────────────
 
