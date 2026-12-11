@@ -39,10 +39,9 @@ async function imagenValida(url) {
 }
 
 async function buscarEmpresa() {
-  const snap = await db.collection('empresas').get();
-  const c = snap.docs.filter((d) => /flix/i.test(`${d.id} ${d.data().nombre || ''}`));
-  if (c.length !== 1) throw new Error(`Esperaba 1 empresa DemoFlix, hay ${c.length}: ${c.map((d) => d.id).join(', ')}`);
-  return c[0];
+  const e = await db.collection('empresas').doc('demo_empresa_fluix2026').get();
+  if (!e.exists) throw new Error('No existe la empresa demo_empresa_fluix2026');
+  return e;
 }
 
 async function main() {

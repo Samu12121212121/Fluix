@@ -4,6 +4,7 @@ const admin = iniciar();
 const db = admin.firestore();
 
 const recorta = (v) => {
+  if (v && typeof v === 'object') v = Object.fromEntries(Object.entries(v).filter(([k]) => !/pass|token|secret|clave|iban/i.test(k)));
   const s = JSON.stringify(v, (k, x) => (x && x._seconds !== undefined ? `TS(${new Date(x._seconds * 1000).toISOString()})` : x));
   return s.length > 1500 ? s.slice(0, 1500) + '…' : s;
 };
@@ -21,7 +22,7 @@ async function muestraColeccion(ref, n = 2) {
   const candidatas = empresas.docs.filter((d) => /flix|demo/i.test(`${d.id} ${d.data().nombre || ''}`));
   console.log('Empresas candidatas:');
   for (const d of candidatas) console.log(`  ${d.id} → ${recorta(d.data())}`);
-  const objetivo = candidatas.filter((d) => /flix/i.test(`${d.id} ${d.data().nombre || ''}`));
+  const objetivo = candidatas.filter((d) => d.id === 'demo_empresa_fluix2026');
   for (const e of objetivo) {
     console.log(`\n===== ${e.id} =====`);
     console.log(recorta((await e.ref.get()).data()));
@@ -36,12 +37,5 @@ async function muestraColeccion(ref, n = 2) {
     const us = await db.collection('usuarios').where('empresa_id', '==', e.id).get();
     console.log(`  usuarios con empresa_id: ${us.size}`);
     for (const d of us.docs) console.log(`      [${d.id}] ${recorta(d.data())}`);
-  }
-  // Ejemplos de otras empresas para colecciones habituales (forma de los datos)
-  console.log('\n===== Ejemplos globales =====');
-  for (const g of ['fichajes', 'turnos', 'proveedores', 'facturas_recibidas', 'catalogo', 'mesas', 'tickets', 'ventas_tpv', 'comandas', 'jornadas', 'ausencias', 'vacaciones', 'gastos', 'cajas', 'cierres_caja', 'citas']) {
-    const s = await db.collectionGroup(g).limit(2).get();
-    console.log(`  ${g}: ${s.size ? '' : '(vacío)'}`);
-    for (const d of s.docs) console.log(`      ${d.ref.path} ${recorta(d.data())}`);
   }
 })().catch((e) => { console.error(e); process.exit(1); });
