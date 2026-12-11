@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../../domain/modelos/mesa.dart';
+import '../models/mesa_color_theme.dart';
 import '../providers/mesa_theme_provider.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -275,20 +276,23 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
 
             return Stack(
               children: [
-                _GridBackground(width: canvasW, height: canvasH, fondoColor: theme.fondoApp),
+                _GridBackground(width: canvasW, height: canvasH, fondoColor: theme.fondoApp, puntosColor: theme.colorPuntos),
 
                 if (widget.mesas.isEmpty)
-                  const Center(
+                  Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.table_restaurant, size: 48, color: Colors.white24),
-                        SizedBox(height: 12),
+                        Icon(Icons.table_restaurant, size: 48,
+                            color: theme.textoSecundario.withValues(alpha: 0.4)),
+                        const SizedBox(height: 12),
                         Text('Sin mesas configuradas',
-                            style: TextStyle(color: Colors.white38, fontSize: 14)),
-                        SizedBox(height: 4),
+                            style: TextStyle(color: theme.textoSecundario, fontSize: 14)),
+                        const SizedBox(height: 4),
                         Text('Pulsa + para añadir una mesa',
-                            style: TextStyle(color: Colors.white24, fontSize: 12)),
+                            style: TextStyle(
+                                color: theme.textoSecundario.withValues(alpha: 0.7),
+                                fontSize: 12)),
                       ],
                     ),
                   ),
@@ -304,7 +308,7 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
   }
 
   Widget _buildMesaWidget(
-      Mesa mesa, double canvasW, double canvasH, mesaTheme, Map<String, int> subTickets) {
+      Mesa mesa, double canvasW, double canvasH, MesaColorTheme mesaTheme, Map<String, int> subTickets) {
     final override = _posOverride[mesa.id];
     final posX = override?.dx ?? mesa.posX;
     final posY = override?.dy ?? mesa.posY;
@@ -321,25 +325,49 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
     // Color de fondo por estado usando el tema activo
     final Color colorEstado;
     final Color colorTexto;
+    final Color? fondoTema;
+    final Color? bordeTema;
     switch (mesa.estado) {
       case 'ocupada':
         colorEstado = mesaTheme.mesaOcupada;
         colorTexto  = mesaTheme.textoOcupada;
+        fondoTema   = mesaTheme.fondoMesaOcupada;
+        bordeTema   = mesaTheme.bordeMesaOcupada;
         break;
       case 'reservada':
-        colorEstado = const Color(0xFFEF9F27);
-        colorTexto  = Colors.white;
+        colorEstado = mesaTheme.mesaReservada;
+        colorTexto  = mesaTheme.esClaro ? mesaTheme.textoLibre : Colors.white;
+        fondoTema   = mesaTheme.fondoMesaReservada;
+        bordeTema   = mesaTheme.bordeMesaReservada;
         break;
       default:
         colorEstado = mesaTheme.mesaLibre;
         colorTexto  = mesaTheme.textoLibre;
+        fondoTema   = mesaTheme.fondoMesaLibre;
+        bordeTema   = mesaTheme.bordeMesaLibre;
     }
+    final colorFondo = fondoTema ?? colorEstado.withValues(alpha: 0.18);
+    final colorBorde = bordeTema ?? colorEstado;
+    final sombra = mesaTheme.esClaro
+        ? BoxShadow(
+            color: seleccionada
+                ? mesaTheme.colorSeleccion.withValues(alpha: 0.18)
+                : Colors.black.withValues(alpha: 0.05),
+            blurRadius: seleccionada ? 0 : 4,
+            spreadRadius: seleccionada ? 4 : 0,
+            offset: seleccionada ? Offset.zero : const Offset(0, 1),
+          )
+        : BoxShadow(
+            color: colorEstado.withValues(alpha: seleccionada ? 0.5 : 0.25),
+            blurRadius: seleccionada ? 12 : 6,
+            offset: const Offset(0, 3),
+          );
 
     // Border radius según forma
     final BorderRadius borderRadius = switch (mesa.forma) {
       'circle'  => BorderRadius.circular(9999),
-      'bar'     => BorderRadius.circular(5),
-      _         => BorderRadius.circular(8), // 'rect' y defecto
+      'bar'     => BorderRadius.circular(mesaTheme.esClaro ? 8 : 5),
+      _         => BorderRadius.circular(mesaTheme.esClaro ? 12 : 8), // 'rect' y defecto
     };
 
     // Sub-tickets para mesas de tipo barra
@@ -359,9 +387,9 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
                 width: ticketW,
                 height: 28,
                 decoration: BoxDecoration(
-                  color: colorEstado.withValues(alpha: 0.22),
+                  color: fondoTema ?? colorEstado.withValues(alpha: 0.22),
                   borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: colorEstado, width: 1.2),
+                  border: Border.all(color: colorBorde, width: 1.2),
                 ),
                 child: Center(
                   child: Text(
@@ -390,21 +418,23 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
             width: w,
             height: h,
             decoration: BoxDecoration(
-              color: colorEstado.withValues(alpha: 0.18),
+              color: colorFondo,
               borderRadius: borderRadius,
               border: seleccionada
-                  ? Border.all(color: Colors.white, width: 2.5)
-                  : Border.all(color: colorEstado, width: 1.5),
-              boxShadow: [
-                BoxShadow(
-                  color: colorEstado.withValues(alpha: seleccionada ? 0.5 : 0.25),
-                  blurRadius: seleccionada ? 12 : 6,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+                  ? Border.all(color: mesaTheme.colorSeleccion, width: 2)
+                  : Border.all(color: colorBorde, width: mesaTheme.esClaro ? 1 : 1.5),
+              boxShadow: [sombra],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-            child: _MesaContent(mesa: mesa, colorTexto: colorTexto),
+            padding: mesaTheme.esClaro
+                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+                : const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+            child: _MesaContent(
+              mesa: mesa,
+              colorTexto: colorTexto,
+              colorSecundario: mesaTheme.esClaro
+                  ? mesaTheme.textoSecundario
+                  : colorTexto.withValues(alpha: 0.7),
+            ),
           ),
           // ── Badge de estado (siempre visible) ─────────────────────────
           Positioned(
@@ -418,7 +448,9 @@ class _FloorPlanWidgetState extends State<FloorPlanWidget> {
                 decoration: BoxDecoration(
                   color: colorEstado,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.black26, width: 0.5),
+                  border: mesaTheme.esClaro
+                      ? Border.all(color: Colors.white, width: 2)
+                      : Border.all(color: Colors.black26, width: 0.5),
                 ),
               ),
             ),
@@ -663,8 +695,13 @@ class _EditBtn extends StatelessWidget {
 class _MesaContent extends StatelessWidget {
   final Mesa mesa;
   final Color colorTexto;
+  final Color colorSecundario;
 
-  const _MesaContent({required this.mesa, required this.colorTexto});
+  const _MesaContent({
+    required this.mesa,
+    required this.colorTexto,
+    required this.colorSecundario,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -678,20 +715,25 @@ class _MesaContent extends StatelessWidget {
       tercerLinea = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.people, size: 9, color: colorTexto.withValues(alpha: 0.7)),
+          Icon(Icons.people, size: 9, color: colorSecundario),
           const SizedBox(width: 2),
           Text(
             '${mesa.comensales}',
             style: TextStyle(
                 fontSize: 9,
-                color: colorTexto.withValues(alpha: 0.7),
+                color: colorSecundario,
                 fontWeight: FontWeight.w500),
           ),
         ],
       );
     }
 
-    return Column(
+    // FittedBox: en mesas pequeñas el texto se reduce en vez de desbordar.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -701,8 +743,8 @@ class _MesaContent extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: colorTexto,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
             height: 1.2,
           ),
         ),
@@ -712,8 +754,8 @@ class _MesaContent extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: colorTexto.withValues(alpha: 0.7),
-              fontSize: 9,
+              color: colorSecundario,
+              fontSize: 9.5,
               height: 1.2,
             ),
           ),
@@ -723,9 +765,10 @@ class _MesaContent extends StatelessWidget {
         ],
         if (mesa.esOcupada) ...[
           const SizedBox(height: 1),
-          _ImporteComanda(mesa: mesa),
+          _ImporteComanda(mesa: mesa, color: colorTexto),
         ],
       ],
+      ),
     );
   }
 }
@@ -733,8 +776,9 @@ class _MesaContent extends StatelessWidget {
 // ── Importe de la comanda (cargado desde Firestore) ──────────────────────────
 class _ImporteComanda extends StatelessWidget {
   final Mesa mesa;
+  final Color color;
 
-  const _ImporteComanda({required this.mesa});
+  const _ImporteComanda({required this.mesa, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -754,9 +798,13 @@ class _ImporteComanda extends StatelessWidget {
         final total = (d?['importe_total'] as num?)?.toDouble() ?? 0.0;
         if (total <= 0) return const SizedBox.shrink();
         return Text(
-          NumberFormat.currency(symbol: '€', decimalDigits: 2).format(total),
-          style: const TextStyle(
-              fontSize: 9, color: Colors.white, fontWeight: FontWeight.w700),
+          NumberFormat.currency(locale: 'es_ES', symbol: '€', decimalDigits: 2)
+              .format(total),
+          style: TextStyle(
+              fontSize: 10.5,
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()]),
         );
       },
     );
@@ -784,25 +832,28 @@ class _GridBackground extends StatelessWidget {
   final double width;
   final double height;
   final Color fondoColor;
+  final Color puntosColor;
 
   const _GridBackground({
     required this.width,
     required this.height,
     required this.fondoColor,
+    required this.puntosColor,
   });
 
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
       size: Size(width, height),
-      painter: _DotGridPainter(fondoColor: fondoColor),
+      painter: _DotGridPainter(fondoColor: fondoColor, puntosColor: puntosColor),
     );
   }
 }
 
 class _DotGridPainter extends CustomPainter {
   final Color fondoColor;
-  const _DotGridPainter({required this.fondoColor});
+  final Color puntosColor;
+  const _DotGridPainter({required this.fondoColor, required this.puntosColor});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -814,7 +865,7 @@ class _DotGridPainter extends CustomPainter {
 
     // Grid de puntos cada 40px
     final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.07)
+      ..color = puntosColor
       ..strokeWidth = 1.5
       ..style = PaintingStyle.fill;
 
@@ -828,7 +879,8 @@ class _DotGridPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DotGridPainter oldDelegate) =>
-      oldDelegate.fondoColor != fondoColor;
+      oldDelegate.fondoColor != fondoColor ||
+      oldDelegate.puntosColor != puntosColor;
 }
 
 

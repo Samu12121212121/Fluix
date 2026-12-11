@@ -9,6 +9,20 @@ class MesaColorTheme {
   final Color textoLibre;
   final Color textoOcupada;
 
+  // ── Opcionales: si son null se usa el estilo clásico (relleno translúcido
+  //    del color de estado + borde del mismo color) ──────────────────────────
+  final Color? fondoMesaLibre;
+  final Color? fondoMesaOcupada;
+  final Color? fondoMesaReservada;
+  final Color? bordeMesaLibre;
+  final Color? bordeMesaOcupada;
+  final Color? bordeMesaReservada;
+  final Color mesaReservada;
+  final Color colorSeleccion;
+  final Color colorPuntos;
+  final Color textoSecundario;
+  final bool esClaro;
+
   const MesaColorTheme({
     required this.id,
     required this.nombre,
@@ -17,9 +31,43 @@ class MesaColorTheme {
     required this.mesaOcupada,
     required this.textoLibre,
     required this.textoOcupada,
+    this.fondoMesaLibre,
+    this.fondoMesaOcupada,
+    this.fondoMesaReservada,
+    this.bordeMesaLibre,
+    this.bordeMesaOcupada,
+    this.bordeMesaReservada,
+    this.mesaReservada = const Color(0xFFEF9F27),
+    this.colorSeleccion = const Color(0xFFFFFFFF),
+    this.colorPuntos = const Color(0x12FFFFFF),
+    this.textoSecundario = const Color(0xB3FFFFFF),
+    this.esClaro = false,
   });
 
-  // ── 5 paletas predefinidas ────────────────────────────────────────────────
+  // ── Paletas predefinidas ─────────────────────────────────────────────────
+
+  /// Plano claro y sobrio: mesas blancas, estado indicado por un punto y un
+  /// tinte suave; un único acento (verde petróleo) para la selección.
+  static const salaClara = MesaColorTheme(
+    id: 'sala_clara',
+    nombre: 'Sala Clara',
+    fondoApp:           Color(0xFFF7F8FA),
+    mesaLibre:          Color(0xFF2F8F6B),
+    mesaOcupada:        Color(0xFFB3412F),
+    mesaReservada:      Color(0xFFC98A1B),
+    textoLibre:         Color(0xFF111827),
+    textoOcupada:       Color(0xFF111827),
+    textoSecundario:    Color(0xFF6B7280),
+    fondoMesaLibre:     Color(0xFFFFFFFF),
+    fondoMesaOcupada:   Color(0xFFFBEFEC),
+    fondoMesaReservada: Color(0xFFFDF6E8),
+    bordeMesaLibre:     Color(0xFFDDE3E0),
+    bordeMesaOcupada:   Color(0xFFEFC9C1),
+    bordeMesaReservada: Color(0xFFEED9AE),
+    colorSeleccion:     Color(0xFF0F5E57),
+    colorPuntos:        Color(0x14000000),
+    esClaro: true,
+  );
 
   // Fondo unificado para que coincida con la columna izquierda del TPV
   static const _fondo = Color(0xFF1A1A1A);
@@ -75,6 +123,7 @@ class MesaColorTheme {
   );
 
   static const List<MesaColorTheme> todos = [
+    salaClara,
     slateSage,
     navyAmber,
     charcoalMint,
@@ -83,6 +132,6 @@ class MesaColorTheme {
   ];
 
   static MesaColorTheme porId(String id) {
-    return todos.firstWhere((t) => t.id == id, orElse: () => warmDark);
+    return todos.firstWhere((t) => t.id == id, orElse: () => salaClara);
   }
 }

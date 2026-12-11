@@ -35,6 +35,8 @@ import '../widgets/tpv_type_switcher.dart';
 import '../widgets/dialogo_devoluciones.dart';
 import '../widgets/empleados_banner_widget.dart';
 import '../widgets/floor_plan_widget.dart';
+import '../providers/mesa_theme_provider.dart';
+import 'package:provider/provider.dart';
 import '../widgets/mesa_theme_selector_bottom_sheet.dart';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -1572,6 +1574,7 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
               final hasMesa    = widget.mesaSeleccionadaId != null;
 
               final tema = _TpvRootTemaScope.of(context);
+              final temaMesas = context.watch<MesaThemeProvider>().temaActual;
               return ClipRect(
                 child: Column(
                 children: [
@@ -1595,11 +1598,11 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
                                       color: tema.textoMuted, letterSpacing: 1.2)),
                               const SizedBox(height: 8),
                               Row(children: [
-                                _StatTile(count: libres,     label: 'Libres',     color: const Color(0xFF22C55E)),
+                                _StatTile(count: libres,     label: 'Libres',     color: temaMesas.mesaLibre),
                                 const SizedBox(width: 8),
-                                _StatTile(count: ocupadas,   label: 'Ocupadas',   color: const Color(0xFFEF4444)),
+                                _StatTile(count: ocupadas,   label: 'Ocupadas',   color: temaMesas.mesaOcupada),
                                 const SizedBox(width: 8),
-                                _StatTile(count: reservadas, label: 'Reservadas', color: const Color(0xFFF59E0B)),
+                                _StatTile(count: reservadas, label: 'Reservadas', color: temaMesas.mesaReservada),
                                 const SizedBox(width: 8),
                                 _StatTile(count: bloqueadas, label: 'Bloqueadas', color: const Color(0xFF94A3B8)),
                               ]),
@@ -1734,10 +1737,10 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
-                        _LeyendaItem(color: const Color(0xFF4CAF50), label: 'Libre', muted: tema.textoMuted),
-                        _LeyendaItem(color: Colors.redAccent, label: 'Ocupada', muted: tema.textoMuted),
-                        _LeyendaItem(color: Colors.orange, label: 'Reservada', muted: tema.textoMuted),
-                        _LeyendaItem(color: Colors.grey, label: 'Bloqueada', muted: tema.textoMuted),
+                        _LeyendaItem(color: temaMesas.mesaLibre, label: 'Libre', muted: tema.textoMuted),
+                        _LeyendaItem(color: temaMesas.mesaOcupada, label: 'Ocupada', muted: tema.textoMuted),
+                        _LeyendaItem(color: temaMesas.mesaReservada, label: 'Reservada', muted: tema.textoMuted),
+                        _LeyendaItem(color: const Color(0xFF9CA3AF), label: 'Bloqueada', muted: tema.textoMuted),
                       ],
                     ),
                   ),
@@ -1754,8 +1757,12 @@ class _ColumnaListaMesasState extends State<_ColumnaListaMesas> {
           right: 16,
           bottom: 16,
           child: FloatingActionButton(
-            backgroundColor: const Color(0xFF00FFC8),
-            foregroundColor: const Color(0xFF0A0F23),
+            backgroundColor: context.watch<MesaThemeProvider>().temaActual.esClaro
+                ? context.watch<MesaThemeProvider>().temaActual.colorSeleccion
+                : const Color(0xFF00FFC8),
+            foregroundColor: context.watch<MesaThemeProvider>().temaActual.esClaro
+                ? Colors.white
+                : const Color(0xFF0A0F23),
             onPressed: () => mostrarDialogoCrearMesa(context, widget.empresaId,
                 empleadoFiltroUid: widget.empleadoFiltroUid,
                 zonaInicial: widget.zonaFiltro.isEmpty ? null : widget.zonaFiltro),
@@ -1787,16 +1794,16 @@ class _ZonaChip extends StatelessWidget {
           duration: const Duration(milliseconds: 130),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(
-            color: seleccionada ? const Color(0xFFFFA000) : tema.superficie,
+            color: seleccionada ? const Color(0xFF0F5E57) : tema.superficie,
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: seleccionada ? const Color(0xFFFFA000) : tema.borde,
+              color: seleccionada ? const Color(0xFF0F5E57) : tema.borde,
             ),
           ),
           child: Text(
             zona,
             style: TextStyle(
-              color: seleccionada ? Colors.black : tema.textoMuted,
+              color: seleccionada ? Colors.white : tema.textoMuted,
               fontSize: 11,
               fontWeight: seleccionada ? FontWeight.w700 : FontWeight.w500,
             ),

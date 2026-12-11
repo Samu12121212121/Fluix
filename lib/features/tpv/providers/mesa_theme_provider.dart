@@ -5,13 +5,13 @@ import '../models/mesa_color_theme.dart';
 class MesaThemeProvider extends ChangeNotifier {
   static const _prefKey = 'mesa_color_theme_id';
 
-  MesaColorTheme _temaActual = MesaColorTheme.warmDark;
+  MesaColorTheme _temaActual = MesaColorTheme.salaClara;
 
   MesaColorTheme get temaActual => _temaActual;
 
   Future<void> cargarTema() async {
     final prefs = await SharedPreferences.getInstance();
-    final id = prefs.getString(_prefKey) ?? MesaColorTheme.warmDark.id;
+    final id = prefs.getString(_prefKey) ?? MesaColorTheme.salaClara.id;
     _temaActual = MesaColorTheme.porId(id);
     notifyListeners();
   }
